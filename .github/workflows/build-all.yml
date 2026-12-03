@@ -123,7 +123,7 @@ jobs:
           - arch: x64
             runner: macos-15-intel
           - arch: arm64
-            runner: macos-26
+            runner: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -137,6 +137,8 @@ jobs:
           node -e "require('fs').writeFileSync('firebase.config.json', Buffer.from(process.env.FIREBASE_CONFIG_JSON_BASE64, 'base64'))"
           node scripts/validate-firebase-config.js firebase.config.json --require-google
       - name: Install dependencies
+        env:
+          npm_config_arch: ${{ matrix.arch }}
         run: npm install --no-audit --no-fund
       - name: Set package version
         env:
@@ -168,7 +170,11 @@ jobs:
         run: |
           arch="${{ matrix.arch }}"
           if [[ "$arch" == "x64" ]]; then arch=x86_64; fi
-          lipo -verify_arch "$arch" dist/mac*/DeployerX.app/Contents/MacOS/DeployerX
+          app=(dist/mac*/DeployerX.app)
+          lipo "${app[0]}/Contents/MacOS/DeployerX" -verify_arch "$arch"
+          while IFS= read -r -d '' addon; do
+            lipo "$addon" -verify_arch "$arch"
+          done < <(find "${app[0]}/Contents/Resources" -name '*.node' -type f -print0)
       - uses: actions/upload-artifact@v4
         with:
           name: DeployerX-macOS-${{ matrix.arch }}
