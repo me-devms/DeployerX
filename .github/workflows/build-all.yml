@@ -123,7 +123,7 @@ jobs:
           - arch: x64
             runner: macos-15-intel
           - arch: arm64
-            runner: macos-15
+            runner: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -163,6 +163,12 @@ jobs:
           done
       - name: Verify packaged authentication configuration
         run: node scripts/validate-firebase-config.js dist/mac*/DeployerX.app/Contents/Resources/firebase.config.json --require-google
+      - name: Verify packaged macOS architecture
+        shell: bash
+        run: |
+          arch="${{ matrix.arch }}"
+          if [[ "$arch" == "x64" ]]; then arch=x86_64; fi
+          lipo -verify_arch "$arch" dist/mac*/DeployerX.app/Contents/MacOS/DeployerX
       - uses: actions/upload-artifact@v4
         with:
           name: DeployerX-macOS-${{ matrix.arch }}
