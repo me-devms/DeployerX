@@ -23,7 +23,17 @@ function createVncKeyboard(window, { onKey, onError, spawnProcess = spawn } = {}
   const write = () => {
     if (child?.stdin.writable) child.stdin.write(enabled && window.isFocused() ? 'on\n' : 'off\n');
   };
+  const stopCapture = () => {
+    enabled = false;
+    ready = false;
+    clearTimeout(startupTimer);
+    release();
+    const previous = child;
+    child = null;
+    previous?.kill();
+  };
   return {
+    stopCapture,
     setEnabled(value) {
       enabled = Boolean(value);
       window.webContents.setIgnoreMenuShortcuts(enabled);
@@ -35,8 +45,9 @@ function createVncKeyboard(window, { onKey, onError, spawnProcess = spawn } = {}
         const script = `& {\n${readFileSync(path.join(__dirname, 'vnc-keyboard.ps1'), 'utf8')}\n} -WindowHandle ${hwnd}`;
         child = spawnProcess('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand',
           Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+        const startedChild = child;
         const report = () => {
-          if (failed) return;
+          if (failed || child !== startedChild) return;
           failed = true;
           clearTimeout(startupTimer);
           child?.kill();
@@ -48,7 +59,7 @@ function createVncKeyboard(window, { onKey, onError, spawnProcess = spawn } = {}
         child.stderr.resume();
         startupTimer = setTimeout(report, 10000);
         createInterface({ input: child.stdout }).on('line', (line) => {
-          if (failed) return;
+          if (failed || child !== startedChild) return;
           if (line === 'ready') { ready = true; clearTimeout(startupTimer); write(); return; }
           const match = /^(\d+):([01])$/.exec(line);
           if (!match || !ready) return;
@@ -65,12 +76,8 @@ function createVncKeyboard(window, { onKey, onError, spawnProcess = spawn } = {}
       write();
     },
     close() {
-      enabled = false;
       failed = true;
-      clearTimeout(startupTimer);
-      release();
-      child?.kill();
-      child = null;
+      stopCapture();
     }
   };
 }

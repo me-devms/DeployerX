@@ -9,8 +9,7 @@
 </p>
 
 <p align="center">
-  A local-first Windows workspace for SSH, SFTP, deployments, uptime monitoring,
-  backups, and remote server administration.
+  A local-first Windows workspace for SSH, SFTP, real-time server monitoring, and remote server administration.
 </p>
 
 <p align="center">
@@ -28,45 +27,41 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/deployerx-command-center.png" alt="DeployerX Command Center showing server, uptime, backup, and fleet health" width="100%" />
+  <img src="assets/screenshots/deployerx-command-center.png" alt="DeployerX Command Center showing server inventory and fleet health" width="100%" />
 </p>
 
 <p align="center"><sub>The DeployerX Command Center with sample infrastructure data.</sub></p>
 
 ## One workspace for infrastructure work
 
-DeployerX brings the tools used throughout a server's lifecycle into one focused desktop application. Register a host once, then connect over SSH, browse files, run repeatable commands, watch availability, and manage protection workflows without moving between unrelated tools.
+Register a host once to connect over SSH, browse files, run saved commands, and review live server metrics.
 
 | Workspace | What it gives you |
 | --- | --- |
-| **Command Center** | Fleet health, active SSH sessions, uptime alerts, backup status, and quick navigation |
+| **Command Center** | Fleet health, active SSH sessions, server groups, and quick navigation |
 | **Hosts** | Searchable server inventory, groups, favorites, connection details, and saved commands |
 | **SSH & SFTP** | Multi-tab terminals, per-user sessions, file browsing, transfers, folders, rename, and delete |
 | **Real-Time Monitor** | Live CPU, memory, disk, network, process, and service visibility |
-| **Uptime** | HTTP, TCP, and TLS checks with incidents, maintenance windows, reports, and notifications |
-| **Backup Manager** | Jobs, sources, repositories, recovery points, retention policies, and verification |
 
 ## Built for daily operations
 
 - Open an SSH terminal directly from the top navigation.
 - Keep simultaneous terminal sessions clearly labeled by sequence and username.
-- Save deployment commands per server and stream their output as they run.
+- Save commands per server and stream their output as they run.
 - Browse remote files over SFTP without exposing plain FTP.
 - Organize Linux and Windows hosts into groups and favorites.
 - Connect to compatible Windows hosts through the embedded VNC workspace.
-- Track endpoint incidents and backup health from the same command center.
 - Work locally without an account, or configure an optional Firebase workspace for team sync.
-- Expose bounded SSH, SFTP, monitoring, and uptime tools to trusted AI clients through a loopback-only MCP endpoint.
+- Expose bounded SSH, SFTP, and live metrics tools to trusted AI clients through a loopback-only MCP endpoint.
 - Choose from light and dark themes designed for long operational sessions.
 
-## What's new in v0.2.12
+## What's new in v0.2.13
 
-- Redesigns all nine Settings pages with consistent responsive layouts, bounded lists, dialogs, and reachable actions.
-- Adds searchable workspace scope controls for large server catalogs, all modules, all/none selection, and saved hidden assignments.
-- Hardens workspace access updates so profile fields survive permission edits and unauthorized grants remain blocked.
-- Adds paginated and scoped Firestore reads with emulator-backed authorization coverage.
+- Adds file copy and paste between the local computer and a connected RDP session.
+- Pauses requests to a Firestore database when it reaches its quota and retries after a cooldown.
+- Removes Backup Manager, Uptime Monitor, and AI Deployment. The Windows installer stops the legacy uptime worker during upgrades.
 
-Read the complete changes on the [v0.2.12 release page](https://github.com/me-devms/DeployerX/releases/tag/v0.2.12).
+Read the complete changes on the [v0.2.13 release page](https://github.com/me-devms/DeployerX/releases/tag/v0.2.13).
 
 ## What's new in v0.2.2
 
@@ -84,15 +79,15 @@ DeployerX is distributed for 64-bit Windows and Linux, plus Intel and Apple Sili
 
 | Platform | Package | Download |
 | --- | --- | --- |
-| **Windows x64** | Setup | [DeployerX-0.2.12-Setup-x64.exe](https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-Setup-x64.exe) |
-| **Windows x64** | Portable | [DeployerX-0.2.12-Portable-x64.exe](https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-Portable-x64.exe) |
-| **Linux x64** | AppImage | [DeployerX-0.2.12-x86_64.AppImage](https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-x86_64.AppImage) |
-| **Linux x64** | Debian/Ubuntu | [DeployerX-0.2.12-amd64.deb](https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-amd64.deb) |
-| **Linux x64** | Fedora/RHEL | [DeployerX-0.2.12-x86_64.rpm](https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-x86_64.rpm) |
-| **macOS Intel** | DMG | [DeployerX-0.2.12-x64.dmg](https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-x64.dmg) |
-| **macOS Intel** | ZIP | [DeployerX-0.2.12-x64.zip](https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-x64.zip) |
-| **macOS Apple Silicon** | DMG | [DeployerX-0.2.12-arm64.dmg](https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-arm64.dmg) |
-| **macOS Apple Silicon** | ZIP | [DeployerX-0.2.12-arm64.zip](https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-arm64.zip) |
+| **Windows x64** | Setup | [DeployerX-0.2.13-Setup-x64.exe](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-Setup-x64.exe) |
+| **Windows x64** | Portable | [DeployerX-0.2.13-Portable-x64.exe](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-Portable-x64.exe) |
+| **Linux x64** | AppImage | [DeployerX-0.2.13-x86_64.AppImage](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x86_64.AppImage) |
+| **Linux x64** | Debian/Ubuntu | [DeployerX-0.2.13-amd64.deb](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-amd64.deb) |
+| **Linux x64** | Fedora/RHEL | [DeployerX-0.2.13-x86_64.rpm](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x86_64.rpm) |
+| **macOS Intel** | DMG | [DeployerX-0.2.13-x64.dmg](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x64.dmg) |
+| **macOS Intel** | ZIP | [DeployerX-0.2.13-x64.zip](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x64.zip) |
+| **macOS Apple Silicon** | DMG | [DeployerX-0.2.13-arm64.dmg](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-arm64.dmg) |
+| **macOS Apple Silicon** | ZIP | [DeployerX-0.2.13-arm64.zip](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-arm64.zip) |
 
 Windows may show a SmartScreen warning and macOS may require manual approval because the current release artifacts are unsigned. Confirm that every file came from this repository's release page before running it.
 
@@ -134,11 +129,10 @@ Optional cloud workspaces support team membership and synchronized workspace dat
 
 - SSH and MCP credentials are resolved inside the desktop main process, not exposed as browser state.
 - The MCP integration listens on `127.0.0.1` by default and requires bearer authentication.
-- Remote backup connections support trusted SSH host-key checks.
 - Cloud workspace secrets use authenticated encryption before synchronization.
 - Emergency Stop provides one place to interrupt active operations.
 
-Use least-privilege accounts, prefer SSH keys, verify host keys, review deployment commands, and test restores before relying on any backup workflow in production.
+Use least-privilege accounts, prefer SSH keys, verify host keys, and review saved commands before executing them.
 
 ## Technology
 
@@ -148,9 +142,7 @@ DeployerX is built with Electron and Node.js. Its operational stack includes xte
 DeployerX/
 |-- assets/                  Brand assets and product screenshots
 |-- src/
-|   |-- backup-manager/      Backup, retention, repository, and recovery workflows
 |   |-- renderer/            Desktop interface, terminal, SFTP, and VNC views
-|   |-- uptime-monitor/      Checks, incidents, workers, reports, and storage
 |   |-- main.js              Electron lifecycle and IPC composition
 |   |-- mcp-server.js        Authenticated local MCP endpoint
 |   `-- preload.js           Sandboxed renderer bridge

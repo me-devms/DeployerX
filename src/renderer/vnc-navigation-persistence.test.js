@@ -11,7 +11,7 @@ test('keeps a VNC session alive while navigating between servers', async () => {
   );
   const renderStatus = renderer.slice(
     renderer.indexOf('function renderRdpStatus(status, message'),
-    renderer.indexOf('function setRdpStatus(status, message)')
+    renderer.indexOf('function setRdpStatus(')
   );
 
   assert.doesNotMatch(openProject, /disconnectRdp|stopRemoteSession/, 'server navigation must not stop a remote session');

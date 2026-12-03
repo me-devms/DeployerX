@@ -59,7 +59,7 @@ app.whenReady().then(async () => {
     const initial = await win.webContents.executeJavaScript(`({servers:servers.querySelectorAll('[data-workspace-server]').length,modules:[...modules.querySelectorAll('[data-workspace-module]')].map(el=>el.dataset.workspaceModule),all:addWorkspaceUserAccess().serverIds})`);
     assert.equal(initial.servers, 100);
     assert.deepEqual(initial.modules, WORKSPACE_MODULE_CATALOG.map(item=>item.key));
-    assert.ok(initial.modules.includes('uptime') && initial.modules.includes('backups'));
+    assert.ok(initial.modules.includes('hosts') && initial.modules.includes('monitoring'));
     assert.deepEqual(initial.all, ['*']);
     const selected = await win.webContents.executeJavaScript(`
       els.addWorkspaceUserAllServers.click();servers.querySelector('[data-scope-clear]').click();
@@ -74,10 +74,10 @@ app.whenReady().then(async () => {
     assert.match(selected.summary,/12 selected.*0 of 100/);
     const none = await win.webContents.executeJavaScript(`servers.querySelector('[data-scope-clear]').click();addWorkspaceUserAccess().serverIds`);
     assert.deepEqual(none, []);
-    await win.webContents.executeJavaScript(`filter('server-99');servers.querySelector('[data-scope-select]').click();filter('');els.addWorkspaceUserAllModules.click();modules.querySelector('[data-scope-clear]').click();modules.querySelector('[data-workspace-module="uptime"]').click();modules.querySelector('[data-workspace-module="backups"]').click();setAddWorkspaceUserStep(4);setAddWorkspaceUserStep(3);`);
+    await win.webContents.executeJavaScript(`filter('server-99');servers.querySelector('[data-scope-select]').click();filter('');els.addWorkspaceUserAllModules.click();modules.querySelector('[data-scope-clear]').click();modules.querySelector('[data-workspace-module="hosts"]').click();modules.querySelector('[data-workspace-module="monitoring"]').click();setAddWorkspaceUserStep(4);setAddWorkspaceUserStep(3);`);
     const payload=await win.webContents.executeJavaScript('addWorkspaceUserAccess()');
     assert.deepEqual(payload.serverIds,['server-99']);
-    assert.deepEqual(payload.visibleModules,['uptime','backups']);
+    assert.deepEqual(payload.visibleModules,['hosts','monitoring']);
     assert.deepEqual(payload.permissions,['server.view']);
     for (const [width,height] of [[1200,900],[700,800]]) {
       win.setContentSize(width,height);
@@ -106,10 +106,10 @@ app.whenReady().then(async () => {
     const empty=await win.webContents.executeJavaScript(`renderWorkspaceScopeInputs(servers,[],[],'server');syncWorkspaceScopeAll(els.addWorkspaceUserAllServers,servers);({ids:addWorkspaceUserAccess().serverIds,text:servers.querySelector('[data-scope-empty]').textContent})`);
     assert.deepEqual(empty.ids,[]);
     assert.match(empty.text,/No servers available/);
-    const restricted=await win.webContents.executeJavaScript(`state.teams.activeTeam={role:'admin',visibleModules:['uptime'],serverIds:['server-99'],blockedCommands:['reboot']};state.projects=state.projects.filter(p=>p.id==='server-99');openAddWorkspaceUserModal();({access:addWorkspaceUserAccess(),allServersDisabled:els.addWorkspaceUserAllServers.disabled,modules:[...modules.querySelectorAll('[data-workspace-module]')].map(el=>el.dataset.workspaceModule)})`);
+    const restricted=await win.webContents.executeJavaScript(`state.teams.activeTeam={role:'admin',visibleModules:['hosts'],serverIds:['server-99'],blockedCommands:['reboot']};state.projects=state.projects.filter(p=>p.id==='server-99');openAddWorkspaceUserModal();({access:addWorkspaceUserAccess(),allServersDisabled:els.addWorkspaceUserAllServers.disabled,modules:[...modules.querySelectorAll('[data-workspace-module]')].map(el=>el.dataset.workspaceModule)})`);
     assert.equal(restricted.allServersDisabled,true);
     assert.deepEqual(restricted.access.serverIds,['server-99']);
-    assert.deepEqual(restricted.modules,['uptime']);
+    assert.deepEqual(restricted.modules,['hosts']);
     assert.deepEqual(restricted.access.blockedCommands,['reboot']);
     console.log('Add-user UI: 100 servers, all modules, search-safe selections, empty scope, unavailable IDs, restricted grants, review persistence and responsive layout passed.');
   } finally {

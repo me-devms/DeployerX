@@ -16,12 +16,9 @@ const WORKSPACE_PERMISSION_CATALOG = Object.freeze([
 
 const WORKSPACE_MODULE_CATALOG = Object.freeze([
   { key: 'overview', label: 'Overview' },
-  { key: 'deployments', label: 'Deployment' },
   { key: 'hosts', label: 'Hosts' },
   { key: 'ssh', label: 'SSH' },
   { key: 'monitoring', label: 'Real-time Monitor' },
-  { key: 'uptime', label: 'Uptime' },
-  { key: 'backups', label: 'Backup Manager' }
 ]);
 
 const PERMISSION_KEYS = Object.freeze(WORKSPACE_PERMISSION_CATALOG.map(({ key }) => key));

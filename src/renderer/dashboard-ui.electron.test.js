@@ -24,8 +24,8 @@ async function prepare(window) {
     state.setup.mode = 'offline';
     state.setup.complete = true;
     state.projects = [
-      { id: 'server-1', name: 'API edge', group: 'Production', serverType: 'ubuntu', ssh: { host: 'api.example.com', username: 'root', port: 22 }, ftp: {}, commands: [], uptimeMonitors: [] },
-      { id: 'server-2', name: 'Worker east', group: 'Production', serverType: 'ubuntu', ssh: { host: 'worker.example.com', username: 'root', port: 22 }, ftp: {}, commands: [], uptimeMonitors: [] }
+      { id: 'server-1', name: 'API edge', group: 'Production', serverType: 'ubuntu', ssh: { host: 'api.example.com', username: 'root', port: 22 }, ftp: {}, commands: [] },
+      { id: 'server-2', name: 'Worker east', group: 'Production', serverType: 'ubuntu', ssh: { host: 'worker.example.com', username: 'root', port: 22 }, ftp: {}, commands: [] }
     ];
     state.featureFlags.databaseManager = true;
     syncDatabaseManagerFeatureVisibility();
@@ -33,18 +33,6 @@ async function prepare(window) {
     state.terminalSessionProjectIds = { 'ssh-1': 'server-1' };
     window.__dashboardCalls = { listDatabaseProfiles: 0, listDatabaseConnectionStatuses: 0 };
     Object.defineProperty(window, 'deployerx', { configurable: true, value: {
-      listUptimeMonitors: async () => [
-        { id: 'monitor-api', name: 'API health', state: 'enabled', runtime: { status: 'down' } },
-        { id: 'monitor-worker', name: 'Worker health', state: 'enabled', runtime: { status: 'up' } }
-      ],
-      listUptimeIncidents: async () => [{ id: 'incident-api', monitorId: 'monitor-api', state: 'open', severity: 'critical', summary: 'HTTP 503 from upstream', openedAt: '2026-08-06T10:00:00.000Z' }],
-      getUptimeWorkerStatus: async () => ({ active: true }),
-      listBackupJobs: async () => [{ id: 'backup-job', name: 'Nightly production' }],
-      listBackupRuns: async () => [
-        { id: 'backup-run-active', jobId: 'backup-job', state: 'running', createdAt: '2026-08-06T10:05:00.000Z' },
-        { id: 'backup-run-success', jobId: 'backup-job', state: 'succeeded', createdAt: '2026-08-05T10:05:00.000Z', completedAt: '2026-08-05T10:22:00.000Z' }
-      ],
-      getBackupWorkerStatus: async () => ({ online: true, nextRunAt: '2026-08-06T11:00:00.000Z' }),
       listDatabaseProfiles: async () => {
         window.__dashboardCalls.listDatabaseProfiles += 1;
         return [{ id: 'db-prod', name: 'Production PostgreSQL', driverId: 'postgresql' }, { id: 'db-reporting', name: 'Reporting replica', driverId: 'mysql' }];
@@ -86,12 +74,10 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     const text = await window.webContents.executeJavaScript(`({
       stats: document.getElementById('dashboardStatsGrid').innerText,
-      uptime: document.getElementById('dashboardUptimeAlerts').innerText,
-      backup: document.getElementById('dashboardBackupStatus').innerText,
       database: document.getElementById('dashboardDatabaseStatus').innerText,
       cards: document.querySelectorAll('.dashboard-operations-panel').length,
       databaseSurfacesAvailable: !document.getElementById('topDatabasesButton').hidden
-        && document.querySelector('[data-settings-tab="database"]').hidden
+        && !document.querySelector('[data-settings-tab="database"]:not([hidden])')
         && !document.querySelector('[data-settings-panel="database"]').hidden
     })`);
     const desktop = await measure(window);
@@ -146,14 +132,8 @@ app.whenReady().then(async () => {
     await window.webContents.executeJavaScript(`document.documentElement.dataset.theme = 'deployerx-light'; activeThemeId = 'deployerx-light';`);
 
     const navigation = await window.webContents.executeJavaScript(`(() => {
-      document.querySelector('[data-dashboard-uptime-incident]')?.click();
-      const uptime = { view: state.currentView, tab: state.uptime.activeTab };
-      showView('dashboard');
-      document.querySelector('[data-dashboard-backup-run]')?.click();
-      const backup = { view: state.currentView, tab: state.backupManagerTab };
-      showView('dashboard');
       document.querySelector('[data-dashboard-database-profile]')?.click();
-      return { uptime, backup, databaseView: state.currentView };
+      return { databaseView: state.currentView };
     })()`);
 
     const hiddenDatabase = await window.webContents.executeJavaScript(`(async () => {
@@ -175,24 +155,20 @@ app.whenReady().then(async () => {
         cards: document.querySelectorAll('.dashboard-operations-panel:not(.hidden)').length,
         databasePanelHidden: document.querySelector('.dashboard-database-panel')?.classList.contains('hidden'),
         topNavigationHidden: document.getElementById('topDatabasesButton').hidden,
-        settingsNavigationHidden: document.querySelector('[data-settings-tab="database"]').hidden,
+        settingsNavigationHidden: !document.querySelector('[data-settings-tab="database"]:not([hidden])'),
         settingsPanelHidden: document.querySelector('[data-settings-panel="database"]').hidden,
         blockedDatabaseView,
         blockedDatabaseSettings,
         layout: (() => {
           const grid = document.querySelector('.dashboard-operations-grid');
-          const gridRect = grid.getBoundingClientRect();
-          const visibleCards = [...grid.querySelectorAll('.dashboard-operations-panel:not(.hidden)')].map((card) => card.getBoundingClientRect());
           const statsGrid = document.getElementById('dashboardStatsGrid');
           const statsRect = statsGrid.getBoundingClientRect();
           const statCards = [...statsGrid.querySelectorAll('.dashboard-stat-card')].map((card) => card.getBoundingClientRect());
           return {
             databaseHiddenClass: grid.classList.contains('database-hidden'),
-            cardWidths: visibleCards.map((card) => card.width),
-            rightGap: gridRect.right - visibleCards.at(-1).right,
             statsDatabaseHiddenClass: statsGrid.classList.contains('database-hidden'),
             statWidths: statCards.map((card) => card.width),
-            statsRightGap: statsRect.right - statCards.at(-1).right
+            statsRightGap: statsRect.right - parseFloat(getComputedStyle(statsGrid).borderRightWidth) - statCards.at(-1).right
           };
         })()
       };
@@ -207,19 +183,17 @@ app.whenReady().then(async () => {
 
     const normalizedText = {
       stats: text.stats.toLowerCase(),
-      uptime: text.uptime.toLowerCase(),
-      backup: text.backup.toLowerCase(),
       database: text.database.toLowerCase(),
       hiddenStats: hiddenDatabase.stats.toLowerCase()
     };
     const themesValid = themeAudit.every((result) => {
       const controlsMatch = result.statsBackground === result.surface
-        && result.panelBackgrounds.length === 3
+        && result.panelBackgrounds.length === 1
         && result.panelBackgrounds.every((color) => color === result.surface)
-        && result.statIconBackgrounds.length === 6
+        && result.statIconBackgrounds.length === 4
         && result.statIconBackgrounds.every((color) => color === result.surfaceSubtle)
-        && result.rowBackgrounds.length === 3
-        && result.metricBackgrounds.length === 4
+        && result.rowBackgrounds.length === 1
+        && result.metricBackgrounds.length === 2
         && result.rowBackgrounds.every((color) => color === result.surfaceSubtle)
         && result.rowBorders.every((color) => color === result.line)
         && result.rowForegrounds.every((color) => color === result.ink)
@@ -231,16 +205,12 @@ app.whenReady().then(async () => {
           .includes('rgb(255, 255, 255)');
       return controlsMatch && darkSurfacesAreNotWhite;
     });
-    const valid = text.cards === 3 && text.databaseSurfacesAvailable
+    const valid = text.cards === 1 && text.databaseSurfacesAvailable
       && themesValid
-      && normalizedText.stats.includes('uptime alerts') && normalizedText.stats.includes('active backups') && normalizedText.stats.includes('databases')
-      && normalizedText.uptime.includes('api health') && normalizedText.uptime.includes('http 503 from upstream')
-      && normalizedText.backup.includes('1 backup in progress') && normalizedText.backup.includes('nightly production')
+      && normalizedText.stats.includes('fleet nodes') && normalizedText.stats.includes('databases')
       && normalizedText.database.includes('1 of 2 profiles connected') && normalizedText.database.includes('connection failed')
-      && navigation.uptime.view === 'uptime' && navigation.uptime.tab === 'incidents'
-      && navigation.backup.view === 'backup' && navigation.backup.tab === 'jobs'
       && navigation.databaseView === 'database'
-      && hiddenDatabase.cards === 2
+      && hiddenDatabase.cards === 0
       && hiddenDatabase.databasePanelHidden === true
       && hiddenDatabase.topNavigationHidden === true
       && hiddenDatabase.settingsNavigationHidden === true
@@ -248,10 +218,8 @@ app.whenReady().then(async () => {
       && hiddenDatabase.blockedDatabaseView === 'dashboard'
       && hiddenDatabase.blockedDatabaseSettings === 'workspace'
       && hiddenDatabase.layout.databaseHiddenClass === true
-      && Math.abs(hiddenDatabase.layout.cardWidths[0] - hiddenDatabase.layout.cardWidths[1]) <= 1
-      && hiddenDatabase.layout.rightGap <= 1
       && hiddenDatabase.layout.statsDatabaseHiddenClass === true
-      && hiddenDatabase.layout.statWidths.length === 5
+      && hiddenDatabase.layout.statWidths.length === 3
       && hiddenDatabase.layout.statWidths.every((width) => Math.abs(width - hiddenDatabase.layout.statWidths[0]) <= 1)
       && hiddenDatabase.layout.statsRightGap <= 1
       && !normalizedText.hiddenStats.includes('databases')

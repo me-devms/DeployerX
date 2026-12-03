@@ -1,13 +1,8 @@
 const crypto = require('node:crypto');
 
-const SHARED_CONTROL_ENTITY_TYPES = Object.freeze([
-  'connection',
-  'source',
-  'repository',
-  'notificationRoute',
-  'policy',
-  'backupJob'
-]);
+const { DATABASE_CONNECTION_ADAPTER_PREFIX } = require('./database-manager/profile-store');
+
+const SHARED_CONTROL_ENTITY_TYPES = Object.freeze(['connection']);
 
 const SHARED_CONTROL_ENTITY_SET = new Set(SHARED_CONTROL_ENTITY_TYPES);
 
@@ -24,7 +19,7 @@ function removeLocalPathFields(value) {
 }
 
 function projectWorkspaceControlRecord(type, input) {
-  if (!SHARED_CONTROL_ENTITY_SET.has(type)) return null;
+  if (!SHARED_CONTROL_ENTITY_SET.has(type) || !String(input?.adapterId || '').startsWith(DATABASE_CONNECTION_ADAPTER_PREFIX)) return null;
   const record = clone(input);
   if (type === 'connection') {
     record.secretRefIds = [];
@@ -33,26 +28,6 @@ function projectWorkspaceControlRecord(type, input) {
     if (record.scope === 'device' || String(record.adapterId || '').includes('.local')) {
       record.endpoint = removeLocalPathFields(record.endpoint);
     }
-  } else if (type === 'repository') {
-    record.secretRefIds = [];
-    record.encryptionKeyRefId = null;
-    record.workerAffinity = [];
-    delete record.lastVerification;
-    if (String(record.adapterId || '').includes('.local')) record.location = removeLocalPathFields(record.location);
-  } else if (type === 'source') {
-    if (String(record.adapterId || '').includes('.local')) {
-      record.selector = { ...(removeLocalPathFields(record.selector) || {}), roots: [] };
-      record.localSelectionRequired = true;
-    }
-    delete record.lastDiscovery;
-  } else if (type === 'notificationRoute') {
-    record.secretRefIds = [];
-    delete record.deliveryHistory;
-  } else if (type === 'backupJob') {
-    record.workerId = null;
-    record.workerAffinity = [];
-    record.lastSuccessfulRunId = null;
-    delete record.scheduleState;
   }
   return record;
 }
@@ -67,26 +42,6 @@ function mergeWorkspaceControlRecord(type, local, remote) {
     if (local.scope === 'device' || String(local.adapterId || '').includes('.local')) {
       merged.endpoint = { ...(remote.endpoint || {}), ...(local.endpoint || {}) };
     }
-  } else if (type === 'repository') {
-    merged.secretRefIds = clone(local.secretRefIds || []);
-    merged.encryptionKeyRefId = local.encryptionKeyRefId || null;
-    merged.workerAffinity = clone(local.workerAffinity || []);
-    if (local.lastVerification !== undefined) merged.lastVerification = clone(local.lastVerification);
-    if (String(local.adapterId || '').includes('.local')) merged.location = { ...(remote.location || {}), ...(local.location || {}) };
-  } else if (type === 'source') {
-    if (String(local.adapterId || '').includes('.local')) {
-      merged.selector = clone(local.selector);
-      merged.localSelectionRequired = false;
-    }
-    if (local.lastDiscovery !== undefined) merged.lastDiscovery = clone(local.lastDiscovery);
-  } else if (type === 'notificationRoute') {
-    merged.secretRefIds = clone(local.secretRefIds || []);
-    if (local.deliveryHistory !== undefined) merged.deliveryHistory = clone(local.deliveryHistory);
-  } else if (type === 'backupJob') {
-    merged.workerId = local.workerId || null;
-    merged.workerAffinity = clone(local.workerAffinity || []);
-    merged.lastSuccessfulRunId = local.lastSuccessfulRunId || null;
-    if (local.scheduleState !== undefined) merged.scheduleState = clone(local.scheduleState);
   }
   return merged;
 }

@@ -178,36 +178,50 @@ function parseCollectorOutput(output, { previousCounters = {}, previousSample = 
   };
 }
 
-function executeCollectorCommand(connection, command, { timeoutMs = 8000 } = {}) {
+function executeCollectorCommand(connection, command, { timeoutMs = 8000, signal } = {}) {
   return new Promise((resolve, reject) => {
-    connection.exec(command, (error, stream) => {
-      if (error) return reject(error);
-      let stdout = '';
-      let stderr = '';
-      let settled = false;
-      const finish = (callback, value) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        callback(value);
-      };
-      const timer = setTimeout(() => {
-        stream.close?.();
-        finish(reject, new Error('The monitoring command timed out.'));
-      }, timeoutMs);
-      stream.on('data', (data) => {
-        stdout += data.toString();
-        if (Buffer.byteLength(stdout) > MAX_OUTPUT_BYTES) {
-          stream.close?.();
-          finish(reject, new Error('The monitoring response exceeded the safety limit.'));
-        }
+    let stream;
+    let settled = false;
+    const stdout = [];
+    const stderr = [];
+    let totalBytes = 0;
+    function finish(error, value) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      if (error) {
+        stream?.close?.();
+        reject(error);
+      } else resolve(value);
+    }
+    function abort() { finish(new Error('Monitoring stopped.')); }
+    function collect(chunks, data) {
+      if (settled) return;
+      const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data);
+      totalBytes += bytes.length;
+      if (totalBytes > MAX_OUTPUT_BYTES) finish(new Error('The monitoring response exceeded the safety limit.'));
+      else chunks.push(bytes);
+    }
+    const timer = setTimeout(() => finish(new Error('The monitoring command timed out.')), timeoutMs);
+    if (signal?.aborted) return abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      connection.exec(command, (error, channel) => {
+        if (error) return finish(error);
+        channel.on('error', finish);
+        if (settled) return channel.close?.();
+        stream = channel;
+        channel.on('data', data => collect(stdout, data));
+        channel.stderr?.on('data', data => collect(stderr, data));
+        channel.once('close', code => {
+          if (settled) return;
+          const output = Buffer.concat(stdout).toString();
+          if (code === 0 || output.includes(SECTION_PREFIX)) finish(null, output);
+          else finish(new Error(Buffer.concat(stderr).toString().trim() || 'The monitoring command exited with code ' + code + '.'));
+        });
       });
-      stream.stderr?.on('data', (data) => { stderr += data.toString(); });
-      stream.on('close', (code) => {
-        if (code === 0 || stdout.includes(SECTION_PREFIX)) finish(resolve, stdout);
-        else finish(reject, new Error(stderr.trim() || `The monitoring command exited with code ${code}.`));
-      });
-    });
+    } catch (error) { finish(error); }
   });
 }
 

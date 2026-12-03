@@ -3,13 +3,13 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { BackupControlDatabase } = require('../backup-manager/control-database');
+const { ControlDatabase } = require('./control-database');
 const { DatabaseQueryWorkspaceStore } = require('./query-workspace-store');
 
 async function fixture(context, historyLimit = 3) {
   const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), 'deployerx-query-workspace-test-'));
   let currentMs = Date.parse('2026-08-05T14:00:00.000Z');
-  const controlDatabase = new BackupControlDatabase({ rootPath, clock: () => new Date(currentMs).toISOString() });
+  const controlDatabase = new ControlDatabase({ rootPath, clock: () => new Date(currentMs).toISOString() });
   await controlDatabase.initialize();
   const connection = await controlDatabase.repository('connection').create({
     workspaceId: 'workspace-a', actorId: 'tester', name: 'Orders database', kind: 'database',
@@ -43,7 +43,7 @@ test('creates, searches, updates, and soft-deletes revisioned saved queries', as
   values.advance();
   const updated = await values.store.updateSavedQuery('workspace-a', 'editor', created.id, { name: 'Recent paid orders', query: "SELECT * FROM orders WHERE status = 'paid'" }, created.revision);
   assert.equal(updated.revision, 2);
-  await assert.rejects(values.store.updateSavedQuery('workspace-a', 'editor', created.id, { name: 'Stale' }, 1), (error) => error.code === 'BACKUP_CONTROL_REVISION_CONFLICT');
+  await assert.rejects(values.store.updateSavedQuery('workspace-a', 'editor', created.id, { name: 'Stale' }, 1), (error) => error.code === 'DATABASE_CONTROL_REVISION_CONFLICT');
   await assert.rejects(values.store.createSavedQuery('workspace-a', 'tester', { profileId: values.profile.id, name: 'RECENT PAID ORDERS', query: 'SELECT 1' }), (error) => error.code === 'DATABASE_MANAGER_SAVED_QUERY_NAME_EXISTS');
   await values.store.deleteSavedQuery('workspace-a', 'editor', created.id, updated.revision);
   assert.equal((await values.store.listSavedQueries('workspace-a')).length, 0);
@@ -89,7 +89,7 @@ test('persists revisioned notebooks without execution results', async (context) 
   }, created.revision);
   assert.equal(updated.revision, 2);
   assert.equal(updated.cells[0].content, 'SELECT id FROM orders');
-  await assert.rejects(values.store.updateNotebook('workspace-a', 'editor', created.id, { name: 'Stale' }, 1), (error) => error.code === 'BACKUP_CONTROL_REVISION_CONFLICT');
+  await assert.rejects(values.store.updateNotebook('workspace-a', 'editor', created.id, { name: 'Stale' }, 1), (error) => error.code === 'DATABASE_CONTROL_REVISION_CONFLICT');
   await assert.rejects(values.store.createNotebook('workspace-a', 'tester', { profileId: values.profile.id, name: 'OPERATIONS REVIEW V2', cells: [{ id: 'x', type: 'sql', content: '' }] }), (error) => error.code === 'DATABASE_MANAGER_NOTEBOOK_NAME_EXISTS');
   await values.store.deleteNotebook('workspace-a', 'editor', created.id, updated.revision);
   assert.equal((await values.store.listNotebooks('workspace-a')).length, 0);

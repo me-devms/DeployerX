@@ -16,7 +16,7 @@ app.whenReady().then(async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(),'deployerx-access-ui-'));
   try {
     const file = path.join(temporary,'index.html');
-    await fs.writeFile(file,`<!doctype html><html data-theme="termius-dark"><head><base href="${pathToFileURL(path.join(root,'src/renderer')+path.sep).href}"><style>${styles}</style></head><body style="display:block;padding:28px;overflow:auto"><h2>Users &amp; Permissions</h2><table class="uptime-table workspace-users-table" style="width:100%;margin-top:20px"><tbody id="teamMembersList"></tbody></table></body></html>`);
+    await fs.writeFile(file,`<!doctype html><html data-theme="termius-dark"><head><base href="${pathToFileURL(path.join(root,'src/renderer')+path.sep).href}"><style>${styles}</style></head><body style="display:block;padding:28px;overflow:auto"><h2>Users &amp; Permissions</h2><table class="workspace-users-table" style="width:100%;margin-top:20px"><tbody id="teamMembersList"></tbody></table></body></html>`);
     await window.loadFile(file);
     function definition(name) {
       const start=source.search(new RegExp(`(?:async )?function ${name}\\(`));

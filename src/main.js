@@ -11,17 +11,17 @@ const net = require('net');
 const tls = require('tls');
 const { execFile, spawn } = require('child_process');
 const { promisify } = require('util');
+const execFileAsync = promisify(execFile);
 const { autoUpdater } = require('electron-updater');
-const nodemailer = require('nodemailer');
+
 const { Client } = require('ssh2');
 const { Client: FtpClient } = require('basic-ftp');
 const { assertFirebaseConfig, sanitizeFirebaseConfigForRuntime, validateFirebaseConfig } = require('./firebase-config');
+const { createFirestoreQuotaGuard } = require('./firestore-quota');
+const firestoreQuotaGuard = createFirestoreQuotaGuard();
 const { ServerMonitoringSessionManager } = require('./server-monitoring/session-manager');
 const { DeployerXMcpServer } = require('./mcp-server');
 const { listMcpClients, connectMcpClient, disconnectMcpClient, readMcpClientToken } = require('./mcp-clients');
-const { directAgentArguments, parseAgentEvent, buildAgentPrompt, createProjectArchive, normalizeAiDeployment, normalizeAiDeploymentRunOptions, validateAiDeployment } = require('./ai-deployment');
-const { listLocalAgents } = require('./local-agents');
-const { createDeploymentSshBridge, executeDeploymentSsh } = require('./deployment-ssh');
 const {
   WORKSPACE_PERMISSION_CATALOG,
   WORKSPACE_MODULE_CATALOG,
@@ -38,126 +38,19 @@ const {
 } = require('./workspace-permissions');
 
 const CODEX_ICON_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACwAAAAsCAYAAAAehFoBAAAACXBIWXMAAAsTAAALEwEAmpwYAAAFSUlEQVR4nM2Ze4hVVRTG7x3TsqzUzIIym4wkdSytQDBnpmjSAqs/svorigR7KNlLykykZEroZSUjWT4qIiJEo6AosCgoreglvaR0pJE0x9IsJpvpFyvXdtasu8+558y9NH0wDOy91jrfOXvttb69b6FQAYDDgQuAm4D7gLnA1cCIwv8JwGjgGeB34vgb+Ai4Bij2JdF+wHzgANmxCajtC7KHAS8ZIl3AWuBaYBxwAjASuAR4EthnbH8GFgNvAtt1rk1X4RGgoeorAaxwX21sGfthwIYcK7ERaKwW2StN4NeAI8rYHwcsAzodqW/Vf43+/97Nd+nmLVaaCls04NfAoDK2c4B2R2IVMDHBZyywUu0CHq+E8BUm0OUpdk3AZvfF3gUmZHxOg3vRmb0l/KwGaIstFTAKWOeIbgNm9OJZZ5tS+YukVh7nqVoVOjTA6sjyN5t5wX5gATAwIeaxWkWGpDz3ZhNvSRaitcDblOJ+Z3eXaxTPAyel1O8bgd1qvweYLS8dse0P/GBWKnkDAudrzbREAm53ti3GpqFMbn5GHF9Ia4/4PGhsxhVSduuvxnA9MCUD4b0J8aSJvOwItmtL3+XGxe4U4ytpE3BZLPgA4CtjNF/HT8xLGDgSWAT8YXz/Ap4AhqrNYOBR1+Jlsy2U/AfGm/FZMcLzjMFSM56LMHAV0Oq+3nZgTIqIet3Zb1W9EnBDIbLbfzRJPjAvYeAs4B2S8V5S49BY09wKW1zsjS80k7e5uSyEu1wL3q3dTv5CVQh2TwPHJ5CW6nCrVhCLyd5Q8i3g1F4QDvhTldehGgsM0TGZwzQEEfr9U3SItHKbUidbAxEi0d2eg/ArwOkxAgKZUxsLSYGphQToSwV8CNSECdG0gh0Rp9xVIg0czHeP9Ukvaz6m4LowuFwHJA8HpBCeV0XCW7SNB3Ros+ihBIGjgZ1qI92vKIP3GsceohwYbuZEu06pEuEWaePazm03/fzQ0nf7PGTmz5WB88xAc+Qhn5p5Cf6ibIJKCRe6xyYB35hnjHQ+dWbuHhkoGrHxU2RZjgEedjt9vxH1FREWALeY2KcVSq8SgrhfHgavNw5rrINxPCPSlapFeFYSYZ3foXNrw0CNHgID5qY89FK3hL0pay05Cf9Wosk1L6VIB6xOUvzale5w6i5r48hFWE80AQs9kcn0xB5tl0ldabge/7sytOZOY5eHsHyYgMbYsSgG6UrTYqTV7xzgfZKxQQVSrhxWqRnUX2vJCUWknHFc7FIE3XSjE0iPidhvlTsNY5OX8NIkYRYM5NwVUGfEuL30O6Die7D6DFVxLiLdlj1pSD0uXPIQdg3ty2hayr2DMWoy4yP0BG270i497rTnOIzuzUC4SfWF3UdnxuIV3NFkUWReznifEIeUxUnRwIV/fRvNC6cRth9lZ1rM0PVazUaridhIzZ5pREmb3mBGj+Mc1AzPOSJ3Opu7Ix/gDd+mk0gvKZF0cbujgHrJ84R52eELIqqs2e92oxg7VKtcVJaoK/YhL+Uety6zc3eM6UafBLyVlIvGdkXeZ4UAsuQBsvT1Gf0m6AWgxWa7gRNafcD0XhHWQI+5LrUy5bg+MXJlKqs0J3YdZfwGmdOyXOX2q4RwUWuhJYEuX7iUlkbynZvv1Mvs1JtHqdHAq1mucvMSl1L2AdkhbXhYmZjjgY+Nz7KqkHUPqVchv1EvXvZpK5by84C7RJS5pzQ/a/VsWKe6e51btRcqSoUKXqjWaepy6NArspJa/1+SLuqPiZtco8BAxLjU3VF9RjQGPRDMUD0tvwxJ+5W06nGVkBf/APLOOieCuT2TAAAAAElFTkSuQmCC';
+const { registerRdpClipboard } = require('./rdp-clipboard-files');
 const { RdpSessionManager } = require('./rdp-session');
 const { VncSessionManager } = require('./vnc-session');
 const { createVncKeyboard } = require('./vnc-keyboard');
 const { registerVncFileIpc } = require('./vnc-local-files');
-const { BackupAuditStore, StructuredLogStore } = require('./backup-manager/audit');
-const { BackupJobService } = require('./backup-manager/backup-job');
-const { BackupControlDatabase } = require('./backup-manager/control-database');
-const { CORE_DATABASE_ADAPTER_IDS, isCoreDatabaseAdapterId } = require('./backup-manager/core-database-scope');
-const { DatabaseAdapterRegistry } = require('./backup-manager/database-adapter');
-const { DatabaseSourceService } = require('./backup-manager/database-source');
-const { ADAPTER_ID: CASSANDRA_SCYLLA_ADAPTER_ID, CassandraScyllaAdapter, CassandraScyllaConnectionService } = require('./backup-manager/cassandra-scylla');
-const { CassandraScyllaRestoreService } = require('./backup-manager/cassandra-scylla-restore');
-const { CassandraScyllaSourceReaderService } = require('./backup-manager/cassandra-scylla-source-reader');
-const { FileSourceService } = require('./backup-manager/file-selection');
-const { FileSourceReaderService } = require('./backup-manager/file-source-reader');
-const { FileRestoreService, createConnectionRestoreTarget } = require('./backup-manager/file-restore');
-const { createBuiltInStorageBackendRegistry } = require('./backup-manager/built-in-storage-backends');
-const { LocalConnectionService, loadOrCreateBackupDeviceId } = require('./backup-manager/local-connection');
-const { LocalRepositoryService } = require('./backup-manager/local-repository');
-const { ManualBackupService } = require('./backup-manager/manual-backup');
-const { StorageConnectionService, StorageDestinationService } = require('./backup-manager/storage-backend-registry');
-const { ADAPTER_ID: MARIADB_ADAPTER_ID, MariadbConnectionService, MariadbLogicalAdapter } = require('./backup-manager/mariadb-logical');
-const { MariadbRestoreService, RESTORE_CONFIRMATIONS: MARIADB_RESTORE_CONFIRMATIONS } = require('./backup-manager/mariadb-restore');
-const { MariadbSourceReaderService } = require('./backup-manager/mariadb-source-reader');
-const { ADAPTER_ID: MYSQL_ADAPTER_ID, MysqlConnectionService, MysqlLogicalAdapter } = require('./backup-manager/mysql-logical');
-const { NativeToolManager } = require('./backup-manager/native-tool-manager');
-const { MysqlRestoreService, RESTORE_CONFIRMATIONS: MYSQL_RESTORE_CONFIRMATIONS } = require('./backup-manager/mysql-restore');
-const { MysqlPhysicalRestoreService, RESTORE_CONFIRMATIONS: MYSQL_PHYSICAL_RESTORE_CONFIRMATIONS } = require('./backup-manager/mysql-physical-restore');
-const { MariadbPointInTimeRestoreService, MysqlPointInTimeRestoreService, PROFILES: MYSQL_FAMILY_PITR_PROFILES } = require('./backup-manager/mysql-family-pitr');
-const { BackupSourceReaderRouter, MysqlSourceReaderService } = require('./backup-manager/mysql-source-reader');
-const execFileAsync = promisify(execFile);
-const { BackupNotificationService } = require('./backup-manager/notifications');
-const { BackupObjectiveStatusService } = require('./backup-manager/objectives');
-const { ADAPTER_ID: MONGODB_ADAPTER_ID, MongoDbConnectionService, MongoDbNativeAdapter } = require('./backup-manager/mongodb');
-const { MongoDbRestoreService, RESTORE_CONFIRMATIONS: MONGODB_RESTORE_CONFIRMATIONS } = require('./backup-manager/mongodb-restore');
-const { MongoDbSourceReaderService } = require('./backup-manager/mongodb-source-reader');
-const { ADAPTER_ID: NEO4J_ADAPTER_ID, Neo4jAdapter, Neo4jConnectionService } = require('./backup-manager/neo4j');
-const { ADAPTER_ID: CLICKHOUSE_ADAPTER_ID, DESTINATION_CONFIRMATION: CLICKHOUSE_DESTINATION_CONFIRMATION, ClickHouseAdapter, ClickHouseConnectionService } = require('./backup-manager/clickhouse');
-const { ADAPTER_ID: COCKROACHDB_ADAPTER_ID, BACKUP_DESTINATION_CONFIRMATION: COCKROACHDB_BACKUP_DESTINATION_CONFIRMATION, CockroachDbAdapter, CockroachDbConnectionService } = require('./backup-manager/cockroachdb');
-const { CockroachDbSourceReaderService } = require('./backup-manager/cockroachdb-source-reader');
-const { CockroachDbRetentionService } = require('./backup-manager/cockroachdb-retention');
-const { createCockroachDbRetentionAdapters } = require('./backup-manager/cockroachdb-retention-adapters');
-const { RESTORE_CONFIRMATION: COCKROACHDB_RESTORE_CONFIRMATION } = require('./backup-manager/cockroachdb-restore');
-const { CockroachDbRestoreRunService } = require('./backup-manager/cockroachdb-restore-run');
-const { CockroachDbScheduleService } = require('./backup-manager/cockroachdb-schedule-service');
-const { DRILL_CONFIRMATION: COCKROACHDB_DRILL_CONFIRMATION, DRILL_MODE: COCKROACHDB_DRILL_MODE, METADATA_MODE: COCKROACHDB_METADATA_MODE, CockroachDbRecoveryTestService } = require('./backup-manager/cockroachdb-verification');
-const { ADAPTER_ID: INFLUXDB_ADAPTER_ID, InfluxDbConnectionService, InfluxDbOssV2Adapter } = require('./backup-manager/influxdb');
-const { ADAPTER_ID: INFLUXDB3_CORE_ADAPTER_ID, InfluxDb3CoreAdapter, InfluxDb3CoreConnectionService } = require('./backup-manager/influxdb3-core');
-const { ADAPTER_ID: INFLUXDB3_ENTERPRISE_ADAPTER_ID, InfluxDb3EnterpriseAdapter, InfluxDb3EnterpriseConnectionService } = require('./backup-manager/influxdb3-enterprise');
-const { InfluxDb3EnterpriseSourceReaderService } = require('./backup-manager/influxdb3-enterprise-source-reader');
-const { InfluxDb3EnterpriseLegacySourceReaderService } = require('./backup-manager/influxdb3-enterprise-legacy-source-reader');
-const { InfluxDb3EnterpriseSourceReaderRouter } = require('./backup-manager/influxdb3-enterprise-source-router');
-const { InfluxDb3EnterpriseRestoreService, RESTORE_CONFIRMATION: INFLUXDB3_ENTERPRISE_RESTORE_CONFIRMATION } = require('./backup-manager/influxdb3-enterprise-restore');
-const { DELETE_CONFIRMATION: INFLUXDB3_ENTERPRISE_DELETE_CONFIRMATION, InfluxDb3EnterpriseRetentionService } = require('./backup-manager/influxdb3-enterprise-retention');
-const { InfluxDb3EnterpriseLegacyRetentionService } = require('./backup-manager/influxdb3-enterprise-legacy-retention');
-const { InfluxDb3EnterpriseLegacyRestoreService } = require('./backup-manager/influxdb3-enterprise-legacy-restore');
-const { RESTORE_CONFIRMATION: INFLUXDB3_ENTERPRISE_LEGACY_RESTORE_CONFIRMATION } = require('./backup-manager/influxdb3-enterprise-legacy');
-const { InfluxDb3EnterpriseLegacyStopBindingService } = require('./backup-manager/influxdb3-enterprise-legacy-stop-binding');
-const { InfluxDb3EnterpriseLegacyStopProofService } = require('./backup-manager/influxdb3-enterprise-legacy-stop-proof');
-const { DRILL_CONFIRMATION: INFLUXDB3_ENTERPRISE_LEGACY_DRILL_CONFIRMATION, DRILL_MODE: INFLUXDB3_ENTERPRISE_LEGACY_DRILL_MODE, METADATA_MODE: INFLUXDB3_ENTERPRISE_LEGACY_METADATA_MODE, InfluxDb3EnterpriseLegacyRecoveryTestService } = require('./backup-manager/influxdb3-enterprise-legacy-verification');
-const { METADATA_MODE: INFLUXDB3_ENTERPRISE_METADATA_MODE, InfluxDb3EnterpriseRecoveryTestService } = require('./backup-manager/influxdb3-enterprise-verification');
-const { InfluxDb3CoreSourceReaderService } = require('./backup-manager/influxdb3-core-source-reader');
-const { InfluxDb3CoreRestoreService, RESTORE_CONFIRMATION: INFLUXDB3_CORE_RESTORE_CONFIRMATION } = require('./backup-manager/influxdb3-core-restore');
-const { DRILL_CONFIRMATION: INFLUXDB3_CORE_DRILL_CONFIRMATION, DRILL_MODE: INFLUXDB3_CORE_DRILL_MODE, InfluxDb3CoreRecoveryTestService } = require('./backup-manager/influxdb3-core-verification');
-const { InfluxDbRestoreService, RESTORE_CONFIRMATION: INFLUXDB_RESTORE_CONFIRMATION } = require('./backup-manager/influxdb-restore');
-const { InfluxDbSourceReaderService } = require('./backup-manager/influxdb-source-reader');
-const { DRILL_CONFIRMATION: INFLUXDB_DRILL_CONFIRMATION, DRILL_MODE: INFLUXDB_DRILL_MODE, InfluxDbRecoveryTestService } = require('./backup-manager/influxdb-verification');
-const { ClickHouseRestoreService, RESTORE_CONFIRMATION: CLICKHOUSE_RESTORE_CONFIRMATION } = require('./backup-manager/clickhouse-restore');
-const { ClickHouseSourceReaderService } = require('./backup-manager/clickhouse-source-reader');
-const { DRILL_CONFIRMATION: CLICKHOUSE_DRILL_CONFIRMATION, DRILL_MODE: CLICKHOUSE_DRILL_MODE, ClickHouseRecoveryTestService } = require('./backup-manager/clickhouse-verification');
-const { AGGREGATION_CONFIRMATION: NEO4J_AGGREGATION_CONFIRMATION, Neo4jAggregationService } = require('./backup-manager/neo4j-aggregation');
-const { Neo4jRestoreService, RESTORE_CONFIRMATION: NEO4J_RESTORE_CONFIRMATION } = require('./backup-manager/neo4j-restore');
-const { Neo4jSourceReaderService } = require('./backup-manager/neo4j-source-reader');
-const { DRILL_CONFIRMATION: NEO4J_DRILL_CONFIRMATION, DRILL_MODE: NEO4J_DRILL_MODE, Neo4jRecoveryTestService } = require('./backup-manager/neo4j-verification');
-const { ADAPTER_ID: REDIS_ADAPTER_ID, RedisConnectionService, RedisNativeAdapter } = require('./backup-manager/redis');
-const { RedisRestoreService, RESTORE_CONFIRMATIONS: REDIS_RESTORE_CONFIRMATIONS } = require('./backup-manager/redis-restore');
-const { RedisSourceReaderService } = require('./backup-manager/redis-source-reader');
-const { ADAPTER_ID: SEARCH_SNAPSHOT_ADAPTER_ID, SearchSnapshotAdapter, SearchSnapshotConnectionService } = require('./backup-manager/search-snapshot');
-const {
-  CLEANUP_CONFIRMATION: SEARCH_CLEANUP_CONFIRMATION,
-  DRILL_CONFIRMATION: SEARCH_DRILL_CONFIRMATION,
-  RESTORE_CONFIRMATION: SEARCH_RESTORE_CONFIRMATION,
-  SearchSnapshotMaintenanceService,
-  SearchSnapshotRecoveryTestService,
-  SearchSnapshotRestoreService
-} = require('./backup-manager/search-snapshot-operations');
-const { SearchSnapshotSourceReaderService } = require('./backup-manager/search-snapshot-source-reader');
-const { ADAPTER_ID: SCYLLA_MANAGER_ADAPTER_ID, ScyllaManagerAdapter, ScyllaManagerConnectionService } = require('./backup-manager/scylla-manager');
-const { RESTORE_CONFIRMATION: SCYLLA_MANAGER_RESTORE_CONFIRMATION, ScyllaManagerRestoreService } = require('./backup-manager/scylla-manager-restore');
-const { ScyllaManagerSourceReaderService } = require('./backup-manager/scylla-manager-source-reader');
-const { DRILL_CONFIRMATION: SCYLLA_MANAGER_DRILL_CONFIRMATION, ScyllaManagerRecoveryTestService } = require('./backup-manager/scylla-manager-verification');
-const { ADAPTER_ID: SQLITE_ADAPTER_ID, SqliteConnectionService, SqliteNativeAdapter } = require('./backup-manager/sqlite');
-const { RESTORE_CONFIRMATIONS: SQLITE_RESTORE_CONFIRMATIONS, SqliteRestoreService } = require('./backup-manager/sqlite-restore');
-const { SqliteSourceReaderService } = require('./backup-manager/sqlite-source-reader');
-const { ADAPTER_ID: ORACLE_ADAPTER_ID, OracleConnectionService, OracleRmanAdapter } = require('./backup-manager/oracle');
-const { OracleRestoreService, RESETLOGS_CONFIRMATION: ORACLE_RESETLOGS_CONFIRMATION, RESTORE_CONFIRMATIONS: ORACLE_RESTORE_CONFIRMATIONS } = require('./backup-manager/oracle-restore');
-const { OracleSourceReaderService } = require('./backup-manager/oracle-source-reader');
-const { ADAPTER_ID: POSTGRESQL_ADAPTER_ID, PostgresqlConnectionService, PostgresqlLogicalAdapter } = require('./backup-manager/postgresql-logical');
-const { PostgresqlRestoreService, RESTORE_CONFIRMATIONS: POSTGRESQL_RESTORE_CONFIRMATIONS } = require('./backup-manager/postgresql-restore');
-const { PostgresqlPitrRestoreService, RESTORE_CONFIRMATIONS: POSTGRESQL_PITR_RESTORE_CONFIRMATIONS } = require('./backup-manager/postgresql-pitr-restore');
-const { PostgresqlSourceReaderService } = require('./backup-manager/postgresql-source-reader');
-const { ADAPTER_ID: SQLSERVER_ADAPTER_ID, SqlServerConnectionService, SqlServerNativeAdapter } = require('./backup-manager/sqlserver');
-const { SqlServerSourceReaderService } = require('./backup-manager/sqlserver-source-reader');
-const { DAMAGED_TAIL_CONFIRMATION: SQLSERVER_DAMAGED_TAIL_CONFIRMATION, RESTORE_CONFIRMATIONS: SQLSERVER_RESTORE_CONFIRMATIONS, SqlServerRestoreService, TAIL_CONFIRMATION: SQLSERVER_TAIL_CONFIRMATION } = require('./backup-manager/sqlserver-restore');
-const { RunCheckpointStore } = require('./backup-manager/run-checkpoint');
-const { RepositoryVerificationService } = require('./backup-manager/repository-verification');
-const { RepositoryPruningService } = require('./backup-manager/repository-pruning');
-const { ScheduledBackupWorkerService, effectiveJobDispatchTime } = require('./backup-manager/scheduled-backup-worker');
-const { SnapshotBrowserService } = require('./backup-manager/snapshot-browser');
-const { S3RepositoryService } = require('./backup-manager/s3-repository');
-const { S3StorageConnectionService } = require('./backup-manager/s3-storage-connection');
-const { BackupSecretStore } = require('./backup-manager/secrets');
-const { SftpRepositoryService } = require('./backup-manager/sftp-repository');
-const { SshConnectionService } = require('./backup-manager/ssh-connection');
+const { StructuredLogStore } = require('./database-manager/log-store');
+const { ControlDatabase } = require('./database-manager/control-database');
+const { CredentialStore } = require('./database-manager/credential-store');
 const {
   DatabaseAccessCompanionService,
   SUPPORTED_ACCESS_DRIVERS,
   resolveDatabaseAccessCompanionExecutablePath
 } = require('./database-manager/access-companion-service');
-const { DatabaseBackupHandoffService } = require('./database-manager/backup-handoff');
 const { releaseRuntimeConnection, resolveRuntimeConnection } = require('./database-manager/connection-context');
 const { DatabaseConnectionService } = require('./database-manager/connection-service');
 const { DirectDatabaseDriverRuntime } = require('./database-manager/direct-driver-runtime');
@@ -165,7 +58,6 @@ const { DatabaseDriverRuntimeRegistry, SidecarDriverRuntime, createInstalledPlug
 const { DatabaseDefinitionExecutor } = require('./database-manager/definition-executor');
 const { DatabaseExplainService } = require('./database-manager/explain-service');
 const { DatabaseTransferService } = require('./database-manager/transfer-service');
-const { DatabaseConnectionImportService } = require('./database-manager/connection-import');
 const { createDatabaseManagerEvent } = require('./database-manager/event-contract');
 const { wrapDatabaseManagerIpc } = require('./database-manager/ipc-contract');
 const { DatabaseLocalResourceStore } = require('./database-manager/local-resource-store');
@@ -198,23 +90,7 @@ const {
   workspaceControlRecordsEquivalent,
   workspaceControlDocumentId
 } = require('./workspace-control-sync');
-const { UptimeControlDatabase } = require('./uptime-monitor/control-database');
-const { runMonitorCheck } = require('./uptime-monitor/check-engine');
-const { normalizeMonitorInput } = require('./uptime-monitor/domain');
-const { UptimeIncidentPolicyService } = require('./uptime-monitor/incident-policy');
-const { wrapUptimeIpc } = require('./uptime-monitor/ipc-contract');
-const { migrateLegacyUptime } = require('./uptime-monitor/legacy-migration');
-const { buildUptimeReport, reportToCsv, uptimeReportHtml } = require('./uptime-monitor/reporting');
-const { ScheduledUptimeWorkerService, executeUptimeMonitorCheck } = require('./uptime-monitor/scheduled-worker');
-const { evaluateWorkerHeartbeat, workerHealthEvent } = require('./uptime-monitor/worker-health');
 const { selectDeployerXProcesses } = require('./process-lifecycle');
-const {
-  buildLinuxAutostartEntry,
-  buildLoginItemSettings,
-  buildWorkerLaunchArgs,
-  isWorkerLockLeaseActive
-} = require('./uptime-monitor/worker-launch');
-const { uptimeWindowCloseDisposition } = require('./uptime-monitor/window-lifecycle');
 const appPackage = require('../package.json');
 
 const STORE_FILE = 'projects.json';
@@ -222,12 +98,10 @@ const SETTINGS_FILE = 'settings.json';
 const MCP_TOKEN_FILE = 'mcp-token.enc';
 const MCP_AUTOSTART_ARGUMENT = '--mcp-autostart';
 const MCP_LOGIN_ITEM_NAME = 'DeployerX MCP';
-const UPTIME_WORKER_LOGIN_ITEM_NAME = 'DeployerX Uptime Worker';
 const APP_ICON = path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'deployerx-logo.ico' : 'deployerx-logo.png');
 const DATABASE_MANAGER_PACKAGED_SMOKE_ARGUMENT = '--database-manager-packaged-smoke';
 const DATABASE_MANAGER_PACKAGED_SMOKE_RELEASE_ARGUMENT = '--database-manager-packaged-smoke-release=';
 const DATABASE_MANAGER_PACKAGED_SMOKE_SCHEMA_VERSION = 1;
-const RDP_WASM_FILE = path.join(path.dirname(require.resolve('ironrdp-wasm')), 'rdp_client_bg.wasm');
 const AUTO_UPDATE_CHECK_DELAY_MS = 12000;
 const AUTO_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const GITHUB_API_BASE_URL = 'https://api.github.com';
@@ -236,8 +110,12 @@ let mainWindow;
 const databaseAccessFallbackWindows = new Map();
 let databaseManagerPackagedSmokePublished = false;
 let rdpSessionManager;
+let desktopStartGeneration = 0;
 let vncSessionManager;
 let vncKeyboard;
+const rdpClipboard = registerRdpClipboard({ ipcMain, clipboard,
+  getCacheDirectory: () => path.join(app.getPath('sessionData'), 'rdp-clipboard'),
+  getWindow: () => mainWindow, getSession: () => rdpSessionManager?.session });
 const vncLocalFiles = registerVncFileIpc({ ipcMain, dialog, clipboard,
   getWindow: () => mainWindow, getSession: () => vncSessionManager?.session });
 let vncRestoreWindowState = null;
@@ -246,21 +124,25 @@ let mainWindowFullscreenOwner = null;
 let tray;
 let isAppQuitting = false;
 let pendingSecondInstanceArguments = null;
+let desktopStartupReady = false;
+let mainWindowLoadPromise = null;
 let mcpServer;
 let mcpRestartTimer = null;
 let mcpRestorePromise = null;
 let mcpHealthTimer = null;
 let mcpClientRendererCache = null;
-let githubDeploymentTimer = null;
-let githubDeploymentCheckRunning = false;
-const activeDeployments = new Map();
-const activeAiDeployments = new Map();
 const activeTerminals = new Map();
 const mcpSshConnections = new Map();
 const activeFtpSessions = new Map();
 const activeVncNetworkSessions = new Map();
 const activeTerminalUploads = new Map();
 const activeWindowsVpnProfiles = new Map();
+let vpnOperation = Promise.resolve();
+function serializeVpnOperation(operation) {
+  const result = vpnOperation.then(operation);
+  vpnOperation = result.catch(() => {});
+  return result;
+}
 const serverMonitoringSessionManager = new ServerMonitoringSessionManager({
   emit: (event) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('server-monitoring:event', event);
@@ -269,20 +151,14 @@ const serverMonitoringSessionManager = new ServerMonitoringSessionManager({
     connection,
     state.project,
     state.connectionConfig,
-    { protocol: 'ssh' }
+    { protocol: 'ssh', isCurrent: () => !state.stopped && state.connection === connection }
   )
 });
 const TEMPLATE_CATEGORIES = ['Server', 'Laravel', 'Node.js', 'Database', 'Docker', 'Maintenance', 'Security', 'Hosting', 'Web Server', 'Cache', 'Control Panel', 'PaaS'];
 const FIREBASE_AUTH_URL = 'https://identitytoolkit.googleapis.com/v1';
 const FIREBASE_TOKEN_URL = 'https://securetoken.googleapis.com/v1/token';
-const UPTIME_HISTORY_LIMIT = 200;
-const UPTIME_CONFIG_REFRESH_MS = 60 * 1000;
-const UPTIME_COMMAND_POLL_MS = 4000;
-const UPTIME_WORKER_LOCK_RENEW_MS = 5000;
 const DATABASE_CLOUD_SYNC_INTERVAL_MS = 60 * 1000;
-const WORKSPACE_UPTIME_SYNC_INTERVAL_MS = 60 * 1000;
 const WORKSPACE_CONTROL_SYNC_INTERVAL_MS = 15 * 1000;
-const UPTIME_RUNTIME_FILE = 'runtime.json';
 const APP_USER_DATA_PATH = path.join(app.getPath('appData'), 'deployerx');
 // Electron stores its Windows credential encryption key in sessionData/Local State.
 // Keep this directory across launches so saved credentials remain decryptable.
@@ -292,7 +168,8 @@ app.setPath('sessionData', SESSION_DATA_PATH);
 if (process.platform === 'win32') app.setAppUserModelId('com.everythingx.deployerx');
 // Development launches should create a fresh window for the current source tree.
 // Packaged app instances still retain their single-instance behavior.
-const requiresSingleInstanceLock = app.isPackaged && !isWorkerMode() && !isDatabaseManagerPackagedSmokeMode();
+const retiredWorkerLaunch = process.argv.includes('--uptime-worker');
+const requiresSingleInstanceLock = !retiredWorkerLaunch && app.isPackaged && !isDatabaseManagerPackagedSmokeMode();
 const hasSingleInstanceLock = !requiresSingleInstanceLock || app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 if (requiresSingleInstanceLock && hasSingleInstanceLock) {
@@ -308,48 +185,19 @@ const githubReleaseSource = resolveGitHubReleaseSource();
 const updateState = createDefaultUpdateState();
 let updaterInitialized = false;
 let autoUpdateTimer = null;
-const uptimeSubscribers = new Set();
-let uptimeRuntimeCache = null;
-let uptimeWorkerState = {
-  active: false,
-  mode: 'window',
-  startedAt: '',
-  lastHeartbeatAt: '',
-  lastConfigRefreshAt: '',
-  commandPollAt: '',
-  runLoopTickAt: '',
-  autostartEnabled: false,
-  syncWarning: '',
-  projectsLoaded: 0,
-  monitorCount: 0,
-  pid: process.pid
-};
-let uptimeWorkerInterval = null;
-let uptimeConfigRefreshTimer = null;
-let uptimeCommandPollTimer = null;
 let databaseCloudSyncTimer = null;
-let workspaceUptimeSyncTimer = null;
 let workspaceControlSyncTimer = null;
 let databaseManagerEventSequence = 0;
-const uptimeRunNowQueue = new Set();
-let uptimeWorkerOwnsLock = false;
-let uptimeWorkerLockOwnerId = '';
-let uptimeWorkerLockRenewTimer = null;
-let uptimeWorkerLaunchPromise = null;
-let uptimeWorkerLaunchError = '';
-let detachedUptimeWorkerPid = 0;
 let workspaceSwitchMaintenancePromise = Promise.resolve();
 let updateInstallRequested = false;
 let startupFailureHandled = false;
-let backupSecretStore = null;
-let backupAuditStore = null;
-let backupLogStore = null;
-let backupControlDatabase = null;
-let backupControlDatabaseError = null;
+let databaseCredentialStore = null;
+
+let databaseLogStore = null;
+let databaseControlStore = null;
+let databaseControlStoreError = null;
 let workspaceControlChangeHandlerEnabled = false;
 let databaseProfileService = null;
-let databaseConnectionImportService = null;
-let databaseBackupHandoffService = null;
 let databaseAccessCompanionService = null;
 let databaseAccessContextGeneration = 0;
 let databaseAccessContextTransitions = 0;
@@ -373,93 +221,6 @@ let databasePluginRegistry = null;
 let databasePluginHealthStore = null;
 let tabulariumClient = null;
 let databaseCloudSyncOutbox = null;
-let backupLocalConnectionService = null;
-let backupSshConnectionService = null;
-let backupMysqlConnectionService = null;
-let backupNativeToolManager = null;
-let backupMariadbConnectionService = null;
-let backupPostgresqlConnectionService = null;
-let backupSqlServerConnectionService = null;
-let backupOracleConnectionService = null;
-let backupMongoDbConnectionService = null;
-let backupNeo4jConnectionService = null;
-let backupClickHouseConnectionService = null;
-let backupCockroachDbConnectionService = null;
-let backupCockroachDbScheduleService = null;
-let backupCockroachDbRetentionService = null;
-let backupInfluxDbConnectionService = null;
-let backupInfluxDb3CoreConnectionService = null;
-let backupInfluxDb3EnterpriseConnectionService = null;
-let backupInfluxDb3EnterpriseRestoreService = null;
-let backupInfluxDb3EnterpriseRetentionService = null;
-let backupInfluxDb3EnterpriseRecoveryTestService = null;
-let backupInfluxDb3EnterpriseLegacyRetentionService = null;
-let backupInfluxDb3EnterpriseLegacyStopBindingService = null;
-let backupInfluxDb3EnterpriseLegacyStopProofService = null;
-let backupInfluxDb3EnterpriseLegacyRestoreService = null;
-let backupInfluxDb3EnterpriseLegacyRecoveryTestService = null;
-let backupInfluxDb3CoreRestoreService = null;
-let backupInfluxDb3CoreRecoveryTestService = null;
-let backupInfluxDbRestoreService = null;
-let backupInfluxDbRecoveryTestService = null;
-let backupClickHouseRestoreService = null;
-let backupClickHouseRecoveryTestService = null;
-let backupCockroachDbRestoreService = null;
-let backupCockroachDbRecoveryTestService = null;
-let backupNeo4jRestoreService = null;
-let backupNeo4jAggregationService = null;
-let backupNeo4jRecoveryTestService = null;
-let backupRedisConnectionService = null;
-let backupSearchSnapshotConnectionService = null;
-let backupCassandraScyllaConnectionService = null;
-let backupCassandraScyllaRestoreService = null;
-let backupScyllaManagerConnectionService = null;
-let backupScyllaManagerRestoreService = null;
-let backupScyllaManagerRecoveryTestService = null;
-let backupSqliteConnectionService = null;
-let backupDatabaseSourceService = null;
-let backupFileSourceService = null;
-let backupLocalRepositoryService = null;
-let backupSftpRepositoryService = null;
-let backupS3RepositoryService = null;
-let backupS3ConnectionService = null;
-let backupStorageBackendRegistry = null;
-let backupStorageConnectionService = null;
-let backupDestinationService = null;
-let backupJobService = null;
-let backupManualBackupService = null;
-let backupScheduledWorkerService = null;
-let backupSnapshotBrowserService = null;
-let backupFileRestoreService = null;
-let backupMysqlRestoreService = null;
-let backupMysqlPhysicalRestoreService = null;
-let backupMariadbRestoreService = null;
-let backupMysqlPitrService = null;
-let backupMariadbPitrService = null;
-let backupPostgresqlRestoreService = null;
-let backupPostgresqlPitrRestoreService = null;
-let backupSqlServerRestoreService = null;
-let backupOracleRestoreService = null;
-let backupMongoDbRestoreService = null;
-let backupRedisRestoreService = null;
-let backupSearchSnapshotRestoreService = null;
-let backupSearchSnapshotMaintenanceService = null;
-let backupSearchSnapshotRecoveryTestService = null;
-let backupSqliteRestoreService = null;
-let backupRepositoryVerificationService = null;
-let backupRepositoryPruningService = null;
-let backupNotificationService = null;
-let backupObjectiveStatusService = null;
-let backupDeviceId = null;
-const backupInfluxDb3EnterpriseLegacyStopProofKey = crypto.randomBytes(32);
-let uptimeControlDatabase = null;
-let uptimeControlDatabaseError = null;
-let uptimeIncidentPolicyService = null;
-let uptimeScheduledWorkerService = null;
-let uptimeWindowPollTimer = null;
-let uptimeWindowLastHeartbeat = '';
-let uptimeWorkerProjects = [];
-const uptimeMonitorRuns = new Set();
 const BUILT_IN_TEMPLATES = [
   {
     id: `${BUILT_IN_TEMPLATE_PREFIX}ubuntu-host-bootstrap`,
@@ -905,7 +666,7 @@ async function listWindowsDeployerXProcesses() {
   if (process.platform !== 'win32') return [];
   const script = [
     '$ErrorActionPreference = "Stop"',
-    '$records = Get-CimInstance Win32_Process | Where-Object { $_.Name -in @("DeployerX.exe", "electron.exe") } | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine',
+    `$records = Get-CimInstance Win32_Process -Filter "Name = 'DeployerX.exe' OR Name = 'electron.exe'" | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine`,
     '$records | ConvertTo-Json -Compress'
   ].join('; ');
   try {
@@ -978,9 +739,6 @@ async function terminateProcessTree(pid, { allowElevation = false } = {}) {
 }
 
 async function cleanupDeployerXProcesses({ includeCurrentExecutable = false, allowElevation = false } = {}) {
-  // The detached worker is a child of the desktop process. It must never
-  // perform stale-root cleanup because its parent is the live GUI instance.
-  if (isWorkerMode()) return [];
   const records = await listWindowsDeployerXProcesses();
   const stale = selectDeployerXProcesses(records, {
     currentPid: process.pid,
@@ -995,27 +753,8 @@ async function cleanupDeployerXProcesses({ includeCurrentExecutable = false, all
   return stopped;
 }
 
-async function stopDetachedUptimeWorker({ force = false } = {}) {
-  if (isWorkerMode()) return [];
-  const workerPids = new Set();
-  if (detachedUptimeWorkerPid) workerPids.add(Number(detachedUptimeWorkerPid));
-  if (force) {
-    const runtimePid = Number(uptimeRuntimeCache?.worker?.pid || 0);
-    if (runtimePid) workerPids.add(runtimePid);
-  }
-  const stopped = [];
-  for (const pid of workerPids) {
-    if (await terminateProcessTree(pid)) stopped.push(pid);
-  }
-  detachedUptimeWorkerPid = 0;
-  uptimeWorkerLaunchPromise = null;
-  uptimeWorkerLaunchError = '';
-  return stopped;
-}
-
 async function prepareForUpdateInstall() {
   updateInstallRequested = true;
-  await stopDetachedUptimeWorker({ force: true }).catch(() => {});
   await cleanupDeployerXProcesses({ includeCurrentExecutable: true, allowElevation: true }).catch(() => {});
 }
 
@@ -1024,7 +763,6 @@ async function handleApplicationStartupFailure(error) {
   startupFailureHandled = true;
   isAppQuitting = true;
   console.error(`[startup] DeployerX could not start: ${String(error?.stack || error?.message || error)}`);
-  await stopDetachedUptimeWorker({ force: true }).catch(() => {});
   await cleanupDeployerXProcesses({ includeCurrentExecutable: true, allowElevation: true }).catch(() => {});
   if (app.isReady()) app.quit();
 }
@@ -1226,8 +964,8 @@ async function checkForAppUpdates({ manual = false } = {}) {
 }
 
 function scheduleAutoUpdateChecks() {
-  if (autoUpdateTimer) clearInterval(autoUpdateTimer);
-  setTimeout(() => {
+  clearTimeout(autoUpdateTimer);
+  autoUpdateTimer = setTimeout(() => {
     checkForAppUpdates().catch(() => {});
     autoUpdateTimer = setInterval(() => {
       checkForAppUpdates().catch(() => {});
@@ -1458,16 +1196,9 @@ function getUserFirebaseConfigPath() {
   return path.join(app.getPath('userData'), 'firebase.config.json');
 }
 
-function getUptimeRootPath() {
-  return path.join(app.getPath('userData'), 'uptime');
-}
-
-function getUptimeControlRootPath() {
-  return path.join(app.getPath('userData'), 'uptime-monitor');
-}
-
-function getBackupManagerRootPath() {
-  return path.join(app.getPath('userData'), 'backup-manager');
+function getDatabaseStorageRoot() {
+  const legacyRoot = path.join(app.getPath('userData'), 'backup-manager');
+  return fsSync.existsSync(path.join(legacyRoot, 'control.db')) ? legacyRoot : path.join(app.getPath('userData'), 'database-storage');
 }
 
 function getDatabasePluginRegistry() {
@@ -1536,7 +1267,7 @@ async function registerDatabasePluginRuntime(pluginId) {
       databasePluginHealthStore?.recordDiagnostic(pluginId, diagnostic.event, diagnostic.details).then((health) => {
         if (['ready', 'warning', 'crashed'].includes(health.status)) sendDatabaseManagerEvent('device', 'plugin-state', { pluginId, state: health.status, code: health.lastErrorCode });
       }).catch(() => {});
-      getBackupLogStore().logger({ workspaceId: 'local', component: 'database-plugin-runtime' }).warn('Database plugin runtime diagnostic.', { pluginId, event: diagnostic.event, details: diagnostic.details }).catch(() => {});
+      getDatabaseLogStore().logger({ workspaceId: 'local', component: 'database-plugin-runtime' }).warn('Database plugin runtime diagnostic.', { pluginId, event: diagnostic.event, details: diagnostic.details }).catch(() => {});
     }
   }), installed.driverManifest);
   await databasePluginHealthStore?.recordDiagnostic(pluginId, 'registered').catch(() => {});
@@ -1578,46 +1309,64 @@ async function extractDatabasePluginArchive(archive, destination, options = {}) 
   }
 }
 
-function getBackupSecretStore() {
-  if (!backupSecretStore) {
-    backupSecretStore = new BackupSecretStore({
-      rootPath: getBackupManagerRootPath(),
+function getCredentialStore() {
+  if (!databaseCredentialStore) {
+    databaseCredentialStore = new CredentialStore({
+      rootPath: getDatabaseStorageRoot(),
       secureStorage: safeStorage,
       isReferenced: async ({ workspaceId, id }) => {
-        if (!backupControlDatabase) return true;
-        const [connections, repositories, routes, uptimeMonitors] = await Promise.all([
-          backupControlDatabase.repository('connection').list(workspaceId, { includeDeleted: true, limit: 1000 }),
-          backupControlDatabase.repository('repository').list(workspaceId, { includeDeleted: true, limit: 1000 }),
-          backupControlDatabase.repository('notificationRoute').list(workspaceId, { includeDeleted: true, limit: 1000 }),
-          uptimeControlDatabase ? uptimeControlDatabase.listMonitors(workspaceId, { includeDeleted: true, limit: 10000 }).catch(() => []) : Promise.resolve([])
-        ]);
-        return connections.some((record) => !record.deletedAt && record.secretRefIds?.includes(id))
-          || routes.some((record) => !record.deletedAt && record.secretRefIds?.includes(id))
-          || repositories.some((record) => record.encryptionKeyRefId === id || (!record.deletedAt && record.secretRefIds?.includes(id)))
-          || uptimeMonitors.some((monitor) => !monitor.deletedAt && Object.values(monitor.config?.secretHeaderRefs || {}).includes(id));
+        if (!databaseControlStore) return true;
+        const connections = await databaseControlStore.repository('connection').list(workspaceId, { includeDeleted: true, limit: 1000 });
+        return connections.some((record) => !record.deletedAt && record.secretRefIds?.includes(id));
       }
     });
   }
-  return backupSecretStore;
+  return databaseCredentialStore;
 }
 
-function getBackupAuditStore() {
-  if (!backupAuditStore) {
-    backupAuditStore = new BackupAuditStore({ rootPath: path.join(getBackupManagerRootPath(), 'audit') });
+function getDatabaseLogStore() {
+  if (!databaseLogStore) {
+    databaseLogStore = new StructuredLogStore({ rootPath: path.join(getDatabaseStorageRoot(), 'logs') });
   }
-  return backupAuditStore;
+  return databaseLogStore;
 }
 
-function getBackupLogStore() {
-  if (!backupLogStore) {
-    backupLogStore = new StructuredLogStore({ rootPath: path.join(getBackupManagerRootPath(), 'logs') });
+function configureCloudSyncTimers(settings) {
+  if (!workspaceControlChangeHandlerEnabled || isAppQuitting ||
+      settings.mode !== 'cloud' || !settings.activeTeamId) {
+    clearInterval(databaseCloudSyncTimer);
+    clearInterval(workspaceControlSyncTimer);
+    databaseCloudSyncTimer = workspaceControlSyncTimer = null;
+    return;
   }
-  return backupLogStore;
+  if (databaseCloudSyncTimer) return;
+  let reconciling = false;
+  databaseCloudSyncTimer = setInterval(async () => {
+    if (reconciling) return;
+    const workspaceId = settingsCache?.activeTeamId;
+    if (!workspaceId || settingsCache.mode !== 'cloud') return;
+    reconciling = true;
+    try {
+      const summary = await reconcileDatabaseProfileMetadata(workspaceId);
+      if (summary.failed?.length) await logDatabaseCloudSyncFailure(workspaceId, summary.failed[0].code);
+    } catch (error) {
+      await logDatabaseCloudSyncFailure(workspaceId, error.code);
+    } finally {
+      reconciling = false;
+    }
+  }, DATABASE_CLOUD_SYNC_INTERVAL_MS);
+  databaseCloudSyncTimer.unref?.();
+  workspaceControlSyncTimer = setInterval(() => {
+    const workspaceId = settingsCache?.activeTeamId;
+    if (!workspaceId || settingsCache.mode !== 'cloud') return;
+    syncWorkspaceControlFromCloud(workspaceId).catch(error => logWorkspaceControlSyncFailure(error, workspaceId));
+  }, WORKSPACE_CONTROL_SYNC_INTERVAL_MS);
+  workspaceControlSyncTimer.unref?.();
 }
 
-async function initializeBackupControlDatabase() {
-  const controlDatabase = new BackupControlDatabase({
-    rootPath: getBackupManagerRootPath(),
+async function initializeControlDatabase() {
+  const controlDatabase = new ControlDatabase({
+    rootPath: getDatabaseStorageRoot(),
     onChange: (changes) => {
       if (!workspaceControlChangeHandlerEnabled) return;
       syncWorkspaceControlChangesToCloud(changes).catch(async (error) => {
@@ -1627,13 +1376,12 @@ async function initializeBackupControlDatabase() {
   });
   try {
     await controlDatabase.initialize();
-    backupControlDatabase = controlDatabase;
-    backupDeviceId = await loadOrCreateBackupDeviceId(getBackupManagerRootPath());
+    databaseControlStore = controlDatabase;
     const databaseProfileStore = new DatabaseProfileStore({ controlDatabase });
     databaseProfileService = new DatabaseProfileService({
       profileStore: databaseProfileStore,
       controlDatabase,
-      secretStore: getBackupSecretStore(),
+      secretStore: getCredentialStore(),
       driverResolver: (driverId) => databasePluginRegistry?.getDriverManifest(driverId) || null
     });
     const databaseDriverHostPath = resolveDatabaseDriverHostPath({
@@ -1649,31 +1397,25 @@ async function initializeBackupControlDatabase() {
       .register('postgresql', databaseDriverHost)
       .register('mysql', databaseDriverHost)
       .register('sqlite', databaseDriverHost);
-    databaseLocalResourceStore = new DatabaseLocalResourceStore({ rootPath: path.join(getBackupManagerRootPath(), 'database-manager') });
+    databaseLocalResourceStore = new DatabaseLocalResourceStore({ rootPath: path.join(getDatabaseStorageRoot(), 'database-manager') });
     await databaseLocalResourceStore.initialize();
-    databaseConnectionImportService = new DatabaseConnectionImportService({
-      controlDatabase,
-      profileStore: databaseProfileStore,
-      localResourceStore: databaseLocalResourceStore,
-      deviceId: backupDeviceId
-    });
-    databasePluginHealthStore = new DatabasePluginHealthStore({ rootPath: path.join(getBackupManagerRootPath(), 'database-manager', 'plugins') });
+    databasePluginHealthStore = new DatabasePluginHealthStore({ rootPath: path.join(getDatabaseStorageRoot(), 'database-manager', 'plugins') });
     await databasePluginHealthStore.initialize();
-    databaseOperationalEvidenceStore = new DatabaseOperationalEvidenceStore({ rootPath: path.join(getBackupManagerRootPath(), 'database-manager') });
+    databaseOperationalEvidenceStore = new DatabaseOperationalEvidenceStore({ rootPath: path.join(getDatabaseStorageRoot(), 'database-manager') });
     await databaseOperationalEvidenceStore.initialize();
     try {
-      databaseCloudSyncOutbox = new DatabaseCloudSyncOutbox({ rootPath: path.join(getBackupManagerRootPath(), 'database-manager') });
+      databaseCloudSyncOutbox = new DatabaseCloudSyncOutbox({ rootPath: path.join(getDatabaseStorageRoot(), 'database-manager') });
       await databaseCloudSyncOutbox.initialize();
     } catch (error) {
       databaseCloudSyncOutbox = null;
-      await getBackupLogStore().logger({ workspaceId: 'local', component: 'database-cloud-sync' }).warn(
+      await getDatabaseLogStore().logger({ workspaceId: 'local', component: 'database-cloud-sync' }).warn(
         'Database profile cloud synchronization could not initialize.',
         { code: error.code || 'DATABASE_MANAGER_CLOUD_SYNC_INIT_FAILED' }
       ).catch(() => {});
     }
     tabulariumClient = new TabulariumClient();
     databasePluginRegistry = new DatabasePluginRegistry({
-      rootPath: path.join(getBackupManagerRootPath(), 'database-manager', 'plugins'),
+      rootPath: path.join(getDatabaseStorageRoot(), 'database-manager', 'plugins'),
       download: async (url, { maxBytes } = {}) => {
         const response = await fetch(url);
         if (!response.ok) throw Object.assign(new Error('The plugin archive could not be downloaded.'), { code: 'DATABASE_PLUGIN_DOWNLOAD_FAILED', retryable: true });
@@ -1702,7 +1444,7 @@ async function initializeBackupControlDatabase() {
     });
     databaseConnectionService = new DatabaseConnectionService({
       profileService: databaseProfileService,
-      secretStore: getBackupSecretStore(),
+      secretStore: getCredentialStore(),
       runtimeRegistry: databaseDriverRuntimeRegistry,
       localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
       tunnelProvider: databaseTunnelService
@@ -1719,7 +1461,7 @@ async function initializeBackupControlDatabase() {
         const connection = await resolveRuntimeConnection({
           workspaceId: context.workspaceId,
           profile,
-          secretStore: getBackupSecretStore(),
+          secretStore: getCredentialStore(),
           localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
           tunnelProvider: databaseTunnelService
         });
@@ -1756,7 +1498,7 @@ async function initializeBackupControlDatabase() {
     });
     databaseQueryService = new DatabaseQueryService({
       profileService: databaseProfileService,
-      secretStore: getBackupSecretStore(),
+      secretStore: getCredentialStore(),
       runtimeRegistry: databaseDriverRuntimeRegistry,
       connectionService: databaseConnectionService,
       localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
@@ -1765,7 +1507,7 @@ async function initializeBackupControlDatabase() {
     });
     databaseDefinitionExecutor = new DatabaseDefinitionExecutor({
       profileService: databaseProfileService,
-      secretStore: getBackupSecretStore(),
+      secretStore: getCredentialStore(),
       runtimeRegistry: databaseDriverRuntimeRegistry,
       localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
       tunnelProvider: databaseTunnelService
@@ -1777,7 +1519,7 @@ async function initializeBackupControlDatabase() {
     });
     databaseTransferService = new DatabaseTransferService({
       profileService: databaseProfileService,
-      secretStore: getBackupSecretStore(),
+      secretStore: getCredentialStore(),
       taskService: databaseTaskService,
       localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
       tunnelProvider: databaseTunnelService,
@@ -1786,7 +1528,7 @@ async function initializeBackupControlDatabase() {
     });
     databaseSchemaService = new DatabaseSchemaService({
       profileService: databaseProfileService,
-      secretStore: getBackupSecretStore(),
+      secretStore: getCredentialStore(),
       runtimeRegistry: databaseDriverRuntimeRegistry,
       connectionService: databaseConnectionService,
       localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
@@ -1809,413 +1551,9 @@ async function initializeBackupControlDatabase() {
       schemaService: databaseSchemaService,
       queryService: databaseQueryService
     });
-    databaseBackupHandoffService = new DatabaseBackupHandoffService({
-      controlDatabase,
-      profileService: databaseProfileService,
-      deviceId: backupDeviceId,
-      localResourceResolver: (input) => databaseLocalResourceStore.resolve(input)
-    });
-    backupLocalConnectionService = new LocalConnectionService({
-      controlDatabase,
-      deviceId: backupDeviceId
-    });
-    backupSshConnectionService = new SshConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId });
-    const mysqlAdapter = new MysqlLogicalAdapter();
-    const mariadbAdapter = new MariadbLogicalAdapter();
-    const postgresqlAdapter = new PostgresqlLogicalAdapter();
-    const sqlServerAdapter = new SqlServerNativeAdapter();
-    const oracleAdapter = new OracleRmanAdapter();
-    const mongoDbAdapter = new MongoDbNativeAdapter();
-    const neo4jAdapter = new Neo4jAdapter();
-    const clickHouseAdapter = new ClickHouseAdapter();
-    const cockroachDbAdapter = new CockroachDbAdapter();
-    const influxDbAdapter = new InfluxDbOssV2Adapter();
-    const influxDb3CoreAdapter = new InfluxDb3CoreAdapter();
-    const influxDb3EnterpriseAdapter = new InfluxDb3EnterpriseAdapter();
-    const redisAdapter = new RedisNativeAdapter();
-    const searchSnapshotAdapter = new SearchSnapshotAdapter();
-    const cassandraScyllaAdapter = new CassandraScyllaAdapter();
-    const scyllaManagerAdapter = new ScyllaManagerAdapter();
-    const sqliteAdapter = new SqliteNativeAdapter();
-    const databaseAdapterRegistry = new DatabaseAdapterRegistry([mysqlAdapter, mariadbAdapter, postgresqlAdapter, sqlServerAdapter, oracleAdapter, mongoDbAdapter, neo4jAdapter, clickHouseAdapter, cockroachDbAdapter, influxDbAdapter, influxDb3CoreAdapter, influxDb3EnterpriseAdapter, redisAdapter, searchSnapshotAdapter, cassandraScyllaAdapter, scyllaManagerAdapter, sqliteAdapter]);
-    backupMysqlConnectionService = new MysqlConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: mysqlAdapter });
-    backupMariadbConnectionService = new MariadbConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: mariadbAdapter });
-    backupPostgresqlConnectionService = new PostgresqlConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: postgresqlAdapter });
-    backupSqlServerConnectionService = new SqlServerConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: sqlServerAdapter });
-    backupOracleConnectionService = new OracleConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: oracleAdapter });
-    backupMongoDbConnectionService = new MongoDbConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: mongoDbAdapter });
-    backupNeo4jConnectionService = new Neo4jConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: neo4jAdapter });
-    backupClickHouseConnectionService = new ClickHouseConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: clickHouseAdapter });
-    backupCockroachDbConnectionService = new CockroachDbConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: cockroachDbAdapter });
-    backupCockroachDbScheduleService = new CockroachDbScheduleService({ controlDatabase, connectionService: backupCockroachDbConnectionService, deviceId: backupDeviceId });
-    backupInfluxDbConnectionService = new InfluxDbConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: influxDbAdapter });
-    backupInfluxDb3CoreConnectionService = new InfluxDb3CoreConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: influxDb3CoreAdapter });
-    backupInfluxDb3EnterpriseConnectionService = new InfluxDb3EnterpriseConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: influxDb3EnterpriseAdapter });
-    backupRedisConnectionService = new RedisConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: redisAdapter });
-    backupSearchSnapshotConnectionService = new SearchSnapshotConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: searchSnapshotAdapter });
-    backupCassandraScyllaConnectionService = new CassandraScyllaConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: cassandraScyllaAdapter });
-    backupScyllaManagerConnectionService = new ScyllaManagerConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: scyllaManagerAdapter });
-    backupSqliteConnectionService = new SqliteConnectionService({ controlDatabase, deviceId: backupDeviceId, adapter: sqliteAdapter });
-    backupDatabaseSourceService = new DatabaseSourceService({
-      controlDatabase,
-      adapterRegistry: databaseAdapterRegistry,
-      deviceId: backupDeviceId,
-      allowedAdapterIds: CORE_DATABASE_ADAPTER_IDS
-    });
-    backupFileSourceService = new FileSourceService({ controlDatabase });
-    backupLocalRepositoryService = new LocalRepositoryService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, connectionService: backupLocalConnectionService });
-    backupSftpRepositoryService = new SftpRepositoryService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId });
-    backupS3ConnectionService = new S3StorageConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId });
-    backupS3RepositoryService = new S3RepositoryService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, connectionService: backupS3ConnectionService });
-    backupStorageBackendRegistry = createBuiltInStorageBackendRegistry({
-      localService: backupLocalRepositoryService,
-      sftpService: backupSftpRepositoryService,
-      s3Service: backupS3RepositoryService,
-      localConnectionService: backupLocalConnectionService,
-      sshConnectionService: backupSshConnectionService,
-      s3ConnectionService: backupS3ConnectionService
-    });
-    backupStorageConnectionService = new StorageConnectionService({ controlDatabase, secretStore: getBackupSecretStore(), registry: backupStorageBackendRegistry });
-    backupDestinationService = new StorageDestinationService({ controlDatabase, registry: backupStorageBackendRegistry });
-    backupJobService = new BackupJobService({ controlDatabase, deviceId: backupDeviceId });
-    backupObjectiveStatusService = new BackupObjectiveStatusService({ controlDatabase });
-    backupNotificationService = new BackupNotificationService({
-      controlDatabase,
-      secretStore: getBackupSecretStore(),
-      desktopNotifier: async ({ title, body, silent, event }) => {
-        if (!Notification.isSupported()) throw new Error('Desktop notifications are unavailable.');
-        const notification = new Notification({ title, body, silent });
-        notification.on('click', () => openNotificationTarget(event));
-        notification.show();
-      },
-      fetchImpl: global.fetch,
-      mailerFactory: (configuration) => nodemailer.createTransport(configuration)
-    });
-    const fileSourceReader = new FileSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId });
-    const mysqlSourceReader = new MysqlSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: mysqlAdapter });
-    const mariadbSourceReader = new MariadbSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: mariadbAdapter });
-    const postgresqlSourceReader = new PostgresqlSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: postgresqlAdapter });
-    const sqlServerSourceReader = new SqlServerSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: sqlServerAdapter });
-    const oracleSourceReader = new OracleSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: oracleAdapter });
-    const mongoDbSourceReader = new MongoDbSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: mongoDbAdapter });
-    let openRepository = null;
-    const cockroachDbSourceReader = new CockroachDbSourceReaderService({ controlDatabase, deviceId: backupDeviceId, connectionService: backupCockroachDbConnectionService, adapterRegistry: databaseAdapterRegistry, openRepository: (...args) => openRepository(...args) });
-    const neo4jSourceReader = new Neo4jSourceReaderService({ controlDatabase, deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: neo4jAdapter, connectionService: backupNeo4jConnectionService, openRepository: (...args) => openRepository(...args) });
-    const clickHouseSourceReader = new ClickHouseSourceReaderService({ controlDatabase, deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: clickHouseAdapter, connectionService: backupClickHouseConnectionService, openRepository: (...args) => openRepository(...args) });
-    const influxDbSourceReader = new InfluxDbSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: influxDbAdapter, connectionService: backupInfluxDbConnectionService });
-    const influxDb3CoreSourceReader = new InfluxDb3CoreSourceReaderService({ controlDatabase, deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: influxDb3CoreAdapter, connectionService: backupInfluxDb3CoreConnectionService });
-    const influxDb3EnterpriseNativeSourceReader = new InfluxDb3EnterpriseSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: influxDb3EnterpriseAdapter });
-    const influxDb3EnterpriseLegacySourceReader = new InfluxDb3EnterpriseLegacySourceReaderService({ controlDatabase, deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry });
-    const influxDb3EnterpriseSourceReader = new InfluxDb3EnterpriseSourceReaderRouter({ controlDatabase, nativeReader: influxDb3EnterpriseNativeSourceReader, legacyReader: influxDb3EnterpriseLegacySourceReader });
-    const sqliteSourceReader = new SqliteSourceReaderService({ controlDatabase, deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: sqliteAdapter });
-    const redisSourceReader = new RedisSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: redisAdapter });
-    const searchSnapshotSourceReader = new SearchSnapshotSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: searchSnapshotAdapter });
-    const cassandraScyllaSourceReader = new CassandraScyllaSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: cassandraScyllaAdapter });
-    const scyllaManagerSourceReader = new ScyllaManagerSourceReaderService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapterRegistry: databaseAdapterRegistry, adapter: scyllaManagerAdapter });
-    const sourceReader = new BackupSourceReaderRouter({ controlDatabase, fileReader: fileSourceReader, databaseReaders: { [MYSQL_ADAPTER_ID]: mysqlSourceReader, [MARIADB_ADAPTER_ID]: mariadbSourceReader, [POSTGRESQL_ADAPTER_ID]: postgresqlSourceReader, [SQLSERVER_ADAPTER_ID]: sqlServerSourceReader, [ORACLE_ADAPTER_ID]: oracleSourceReader, [MONGODB_ADAPTER_ID]: mongoDbSourceReader, [NEO4J_ADAPTER_ID]: neo4jSourceReader, [CLICKHOUSE_ADAPTER_ID]: clickHouseSourceReader, [COCKROACHDB_ADAPTER_ID]: cockroachDbSourceReader, [INFLUXDB_ADAPTER_ID]: influxDbSourceReader, [INFLUXDB3_CORE_ADAPTER_ID]: influxDb3CoreSourceReader, [INFLUXDB3_ENTERPRISE_ADAPTER_ID]: influxDb3EnterpriseSourceReader, [REDIS_ADAPTER_ID]: redisSourceReader, [SEARCH_SNAPSHOT_ADAPTER_ID]: searchSnapshotSourceReader, [CASSANDRA_SCYLLA_ADAPTER_ID]: cassandraScyllaSourceReader, [SCYLLA_MANAGER_ADAPTER_ID]: scyllaManagerSourceReader, [SQLITE_ADAPTER_ID]: sqliteSourceReader } });
-    const checkpointStore = new RunCheckpointStore({ rootPath: path.join(getBackupManagerRootPath(), 'checkpoints') });
-    openRepository = (workspaceId, repositoryId) => backupDestinationService.open(workspaceId, repositoryId);
-    const cockroachDbRetentionAdapters = createCockroachDbRetentionAdapters({ controlDatabase, openRepository, deviceId: backupDeviceId });
-    backupCockroachDbRetentionService = new CockroachDbRetentionService(cockroachDbRetentionAdapters);
-    backupManualBackupService = new ManualBackupService({ controlDatabase, sourceReader, checkpointStore, deviceId: backupDeviceId, openRepository, logStore: getBackupLogStore(), notificationService: backupNotificationService });
-    backupSnapshotBrowserService = new SnapshotBrowserService({ controlDatabase, openRepository });
-    backupCassandraScyllaRestoreService = new CassandraScyllaRestoreService({ controlDatabase, secretStore: getBackupSecretStore(), snapshotBrowser: backupSnapshotBrowserService, adapter: cassandraScyllaAdapter, deviceId: backupDeviceId });
-    backupScyllaManagerRestoreService = new ScyllaManagerRestoreService({ controlDatabase, secretStore: getBackupSecretStore(), snapshotBrowser: backupSnapshotBrowserService, adapter: scyllaManagerAdapter, deviceId: backupDeviceId });
-    backupFileRestoreService = new FileRestoreService({
-      controlDatabase,
-      snapshotBrowser: backupSnapshotBrowserService,
-      deviceId: backupDeviceId,
-      createTarget: (options) => createConnectionRestoreTarget({ ...options, secretStore: getBackupSecretStore() })
-    });
-    backupMysqlRestoreService = new MysqlRestoreService({
-      controlDatabase,
-      secretStore: getBackupSecretStore(),
-      deviceId: backupDeviceId,
-      adapter: mysqlAdapter,
-      openRepository
-    });
-    backupMysqlPhysicalRestoreService = new MysqlPhysicalRestoreService({
-      controlDatabase,
-      secretStore: getBackupSecretStore(),
-      deviceId: backupDeviceId,
-      mysqlAdapter,
-      openRepository
-    });
-    backupMariadbRestoreService = new MariadbRestoreService({
-      controlDatabase,
-      secretStore: getBackupSecretStore(),
-      deviceId: backupDeviceId,
-      adapter: mariadbAdapter,
-      openRepository
-    });
-    backupMysqlPitrService = new MysqlPointInTimeRestoreService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: mysqlAdapter, baseRestoreService: backupMysqlRestoreService, openRepository });
-    backupMariadbPitrService = new MariadbPointInTimeRestoreService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: mariadbAdapter, baseRestoreService: backupMariadbRestoreService, openRepository });
-    backupPostgresqlRestoreService = new PostgresqlRestoreService({
-      controlDatabase,
-      secretStore: getBackupSecretStore(),
-      deviceId: backupDeviceId,
-      adapter: postgresqlAdapter,
-      openRepository
-    });
-    backupPostgresqlPitrRestoreService = new PostgresqlPitrRestoreService({
-      controlDatabase,
-      secretStore: getBackupSecretStore(),
-      deviceId: backupDeviceId,
-      adapter: postgresqlAdapter,
-      openRepository
-    });
-    backupSqlServerRestoreService = new SqlServerRestoreService({
-      controlDatabase,
-      secretStore: getBackupSecretStore(),
-      deviceId: backupDeviceId,
-      adapter: sqlServerAdapter,
-      openRepository
-    });
-    backupOracleRestoreService = new OracleRestoreService({
-      controlDatabase,
-      secretStore: getBackupSecretStore(),
-      deviceId: backupDeviceId,
-      adapter: oracleAdapter,
-      openRepository
-    });
-    backupMongoDbRestoreService = new MongoDbRestoreService({
-      controlDatabase,
-      secretStore: getBackupSecretStore(),
-      deviceId: backupDeviceId,
-      adapter: mongoDbAdapter,
-      openRepository
-    });
-    backupInfluxDbRestoreService = new InfluxDbRestoreService({ controlDatabase, deviceId: backupDeviceId, adapter: influxDbAdapter, connectionService: backupInfluxDbConnectionService, openRepository });
-    backupInfluxDb3CoreRestoreService = new InfluxDb3CoreRestoreService({ controlDatabase, deviceId: backupDeviceId, adapter: influxDb3CoreAdapter, connectionService: backupInfluxDb3CoreConnectionService, openRepository });
-    backupInfluxDb3EnterpriseRestoreService = new InfluxDb3EnterpriseRestoreService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: influxDb3EnterpriseAdapter, openRepository });
-    backupInfluxDb3EnterpriseRetentionService = new InfluxDb3EnterpriseRetentionService({ controlDatabase, secretStore: getBackupSecretStore(), deviceId: backupDeviceId, adapter: influxDb3EnterpriseAdapter, recoveryPointAuthenticator: backupInfluxDb3EnterpriseRestoreService });
-    backupInfluxDb3EnterpriseRecoveryTestService = new InfluxDb3EnterpriseRecoveryTestService({ controlDatabase, restoreService: backupInfluxDb3EnterpriseRestoreService, deviceId: backupDeviceId, notificationService: backupNotificationService });
-    backupInfluxDb3EnterpriseLegacyRetentionService = new InfluxDb3EnterpriseLegacyRetentionService({ controlDatabase, deviceId: backupDeviceId, openRepository });
-    backupInfluxDb3EnterpriseLegacyStopBindingService = new InfluxDb3EnterpriseLegacyStopBindingService({ controlDatabase, deviceId: backupDeviceId });
-    backupInfluxDb3EnterpriseLegacyStopProofService = new InfluxDb3EnterpriseLegacyStopProofService({
-      controlDatabase,
-      secretStore: getBackupSecretStore(),
-      deviceId: backupDeviceId,
-      resolveBindings: (workspaceId) => backupInfluxDb3EnterpriseLegacyStopBindingService.resolveBindings(workspaceId),
-      resolveProofKey: async () => Buffer.from(backupInfluxDb3EnterpriseLegacyStopProofKey)
-    });
-    backupInfluxDb3EnterpriseLegacyRestoreService = new InfluxDb3EnterpriseLegacyRestoreService({ controlDatabase, deviceId: backupDeviceId, openRepository, stopProofService: backupInfluxDb3EnterpriseLegacyStopProofService });
-    backupInfluxDb3EnterpriseLegacyRecoveryTestService = new InfluxDb3EnterpriseLegacyRecoveryTestService({
-      controlDatabase,
-      restoreService: backupInfluxDb3EnterpriseLegacyRestoreService,
-      assertTargetIsolated: assertBackupInfluxDb3EnterpriseLegacyTargetIsolated,
-      deviceId: backupDeviceId,
-      notificationService: backupNotificationService
-    });
-    backupInfluxDb3CoreRecoveryTestService = new InfluxDb3CoreRecoveryTestService({ controlDatabase, deviceId: backupDeviceId, adapter: influxDb3CoreAdapter, connectionService: backupInfluxDb3CoreConnectionService, restoreService: backupInfluxDb3CoreRestoreService, notificationService: backupNotificationService });
-    backupInfluxDbRecoveryTestService = new InfluxDbRecoveryTestService({ controlDatabase, deviceId: backupDeviceId, adapter: influxDbAdapter, connectionService: backupInfluxDbConnectionService, restoreService: backupInfluxDbRestoreService, notificationService: backupNotificationService });
-    backupClickHouseRestoreService = new ClickHouseRestoreService({ controlDatabase, deviceId: backupDeviceId, adapter: clickHouseAdapter, connectionService: backupClickHouseConnectionService, openRepository });
-    backupClickHouseRecoveryTestService = new ClickHouseRecoveryTestService({ controlDatabase, deviceId: backupDeviceId, adapter: clickHouseAdapter, connectionService: backupClickHouseConnectionService, restoreService: backupClickHouseRestoreService, notificationService: backupNotificationService });
-    backupCockroachDbRestoreService = new CockroachDbRestoreRunService({ controlDatabase, deviceId: backupDeviceId, connectionService: backupCockroachDbConnectionService, openRepository });
-    backupCockroachDbRecoveryTestService = new CockroachDbRecoveryTestService({ controlDatabase, deviceId: backupDeviceId, adapter: cockroachDbAdapter, connectionService: backupCockroachDbConnectionService, restoreService: backupCockroachDbRestoreService, notificationService: backupNotificationService });
-    backupNeo4jRestoreService = new Neo4jRestoreService({ controlDatabase, deviceId: backupDeviceId, adapter: neo4jAdapter, connectionService: backupNeo4jConnectionService, openRepository });
-    backupNeo4jAggregationService = new Neo4jAggregationService({ controlDatabase, deviceId: backupDeviceId, adapter: neo4jAdapter, connectionService: backupNeo4jConnectionService, chainService: backupNeo4jRestoreService, openRepository });
-    backupNeo4jRecoveryTestService = new Neo4jRecoveryTestService({ controlDatabase, deviceId: backupDeviceId, adapter: neo4jAdapter, connectionService: backupNeo4jConnectionService, restoreService: backupNeo4jRestoreService, notificationService: backupNotificationService });
-    backupRedisRestoreService = new RedisRestoreService({ controlDatabase, deviceId: backupDeviceId, adapter: redisAdapter, openRepository });
-    backupSqliteRestoreService = new SqliteRestoreService({ controlDatabase, deviceId: backupDeviceId, adapter: sqliteAdapter, openRepository });
-    backupSearchSnapshotRestoreService = new SearchSnapshotRestoreService({ controlDatabase, secretStore: getBackupSecretStore(), snapshotBrowser: backupSnapshotBrowserService, adapter: searchSnapshotAdapter, deviceId: backupDeviceId });
-    backupSearchSnapshotMaintenanceService = new SearchSnapshotMaintenanceService({ controlDatabase, secretStore: getBackupSecretStore(), snapshotBrowser: backupSnapshotBrowserService, adapter: searchSnapshotAdapter, deviceId: backupDeviceId });
-    backupSearchSnapshotRecoveryTestService = new SearchSnapshotRecoveryTestService({ controlDatabase, secretStore: getBackupSecretStore(), snapshotBrowser: backupSnapshotBrowserService, adapter: searchSnapshotAdapter, restoreService: backupSearchSnapshotRestoreService, deviceId: backupDeviceId, notificationService: backupNotificationService });
-    backupScyllaManagerRecoveryTestService = new ScyllaManagerRecoveryTestService({ controlDatabase, secretStore: getBackupSecretStore(), snapshotBrowser: backupSnapshotBrowserService, adapter: scyllaManagerAdapter, restoreService: backupScyllaManagerRestoreService, deviceId: backupDeviceId, notificationService: backupNotificationService });
-    backupRepositoryVerificationService = new RepositoryVerificationService({ controlDatabase, snapshotBrowser: backupSnapshotBrowserService, deviceId: backupDeviceId, notificationService: backupNotificationService });
-    backupRepositoryPruningService = new RepositoryPruningService({ controlDatabase, openRepository, deviceId: backupDeviceId });
-    backupScheduledWorkerService = new ScheduledBackupWorkerService({
-      controlDatabase,
-      manualBackupService: backupManualBackupService,
-      notificationService: backupNotificationService,
-      deviceId: backupDeviceId
-    });
-    const settings = await readSettings();
-    const activeWorkspaceId = settings.mode === 'cloud' ? String(settings.activeTeamId || '') : 'local';
-    if (activeWorkspaceId) {
-      const localStorageMigration = await backupLocalRepositoryService.migrateLegacyRepositories(activeWorkspaceId, String(settings.auth?.uid || 'local-user'));
-      const storageMigration = await backupS3ConnectionService.migrateLegacyRepositories(activeWorkspaceId, String(settings.auth?.uid || 'local-user'));
-      if (localStorageMigration.migrated.length || storageMigration.migrated.length) {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-storage-connection' }).info(
-          'Legacy destinations were linked to reusable storage connections.',
-          { destinationIds: [...localStorageMigration.migrated.map((destination) => destination.id), ...storageMigration.migrated.map(({ destination }) => destination.id)] }
-        ).catch(() => {});
-      }
-      if (settings.mode === 'cloud') {
-        await syncWorkspaceControlFromCloud(activeWorkspaceId, { force: true }).catch(async (error) => {
-          await logWorkspaceControlSyncFailure(error, activeWorkspaceId);
-        });
-        await reconcileDatabaseProfileMetadata(activeWorkspaceId).then(async (summary) => {
-          if (!summary.failed?.length) return;
-          await logDatabaseCloudSyncFailure(activeWorkspaceId, summary.failed[0].code);
-        }).catch(async (error) => logDatabaseCloudSyncFailure(activeWorkspaceId, error.code));
-      }
-      await backupManualBackupService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-manual-execution' }).warn(
-          'Backup run reconciliation could not complete.',
-          { code: error.code || 'BACKUP_RUN_RECONCILIATION_FAILED', error }
-        ).catch(() => {});
-      });
-      await backupSftpRepositoryService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).then(async (summary) => {
-        const failures = summary.repositories.filter((result) => result.status === 'failed');
-        if (!failures.length) return;
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-sftp-repository' }).warn(
-          'One or more SFTP repository staging directories require attention.',
-          { repositories: failures.map((result) => ({ repositoryId: result.repositoryId, status: result.status, code: result.error?.code || 'SFTP_REPOSITORY_RECONCILIATION_FAILED' })) }
-        ).catch(() => {});
-      }).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-sftp-repository' }).warn(
-          'SFTP repository staging reconciliation could not complete.',
-          { code: error.code || 'SFTP_REPOSITORY_RECONCILIATION_FAILED', error }
-        ).catch(() => {});
-      });
-      await backupFileRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-file-restore' }).warn(
-          'Restore run reconciliation could not complete.',
-          { code: error.code || 'RESTORE_RECONCILIATION_FAILED', error }
-        ).catch(() => {});
-      });
-      await backupMysqlRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-mysql-restore' }).warn(
-          'MySQL restore run reconciliation could not complete.',
-          { code: error.code || 'MYSQL_RESTORE_RECONCILIATION_FAILED', error }
-        ).catch(() => {});
-      });
-      await backupMysqlPhysicalRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-mysql-physical-restore' }).warn(
-          'MySQL physical restore run reconciliation could not complete.',
-          { code: error.code || 'MYSQL_PHYSICAL_RESTORE_RECONCILIATION_FAILED', error }
-        ).catch(() => {});
-      });
-      await backupMariadbRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-mariadb-restore' }).warn(
-          'MariaDB restore run reconciliation could not complete.',
-          { code: error.code || 'MARIADB_RESTORE_RECONCILIATION_FAILED', error }
-        ).catch(() => {});
-      });
-      await backupMysqlPitrService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-mysql-pitr' }).warn('MySQL point-in-time recovery reconciliation could not complete.', { code: error.code || 'MYSQL_PITR_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupMariadbPitrService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-mariadb-pitr' }).warn('MariaDB point-in-time recovery reconciliation could not complete.', { code: error.code || 'MARIADB_PITR_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupPostgresqlRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-postgresql-restore' }).warn(
-          'PostgreSQL restore run reconciliation could not complete.',
-          { code: error.code || 'POSTGRESQL_RESTORE_RECONCILIATION_FAILED', error }
-        ).catch(() => {});
-      });
-      await backupPostgresqlPitrRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-postgresql-pitr' }).warn('PostgreSQL point-in-time recovery reconciliation could not complete.', { code: error.code || 'POSTGRESQL_PITR_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupSqlServerRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-sqlserver-restore' }).warn('SQL Server restore reconciliation could not complete.', { code: error.code || 'SQLSERVER_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupOracleRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-oracle-restore' }).warn('Oracle restore reconciliation could not complete.', { code: error.code || 'ORACLE_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupMongoDbRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-mongodb-restore' }).warn('MongoDB restore reconciliation could not complete.', { code: error.code || 'MONGODB_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupCockroachDbScheduleService.reconcileAll(activeWorkspaceId, 'system').catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-cockroachdb-schedule' }).warn('CockroachDB native schedule reconciliation could not complete.', { code: error.code || 'COCKROACH_NATIVE_SCHEDULE_RECONCILIATION_FAILED' }).catch(() => {});
-      });
-      await backupCockroachDbRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-cockroachdb-restore' }).warn('CockroachDB recovery reconciliation could not complete.', { code: error.code || 'COCKROACH_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupClickHouseRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-clickhouse-restore' }).warn('ClickHouse recovery reconciliation could not complete.', { code: error.code || 'CLICKHOUSE_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupInfluxDbRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-influxdb-restore' }).warn('InfluxDB recovery reconciliation could not complete.', { code: error.code || 'INFLUXDB_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupInfluxDb3CoreRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-influxdb3-core-restore' }).warn('InfluxDB 3 Core recovery reconciliation could not complete.', { code: error.code || 'INFLUXDB3_CORE_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupInfluxDb3EnterpriseRetentionService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-influxdb3-enterprise-retention' }).warn('InfluxDB 3 Enterprise native retention reconciliation could not complete.', { code: error.code || 'INFLUXDB3_ENTERPRISE_RETENTION_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupInfluxDb3EnterpriseRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-influxdb3-enterprise-restore' }).warn('InfluxDB 3 Enterprise live-cluster recovery reconciliation could not complete.', { code: error.code || 'INFLUXDB3_ENTERPRISE_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupInfluxDb3EnterpriseLegacyRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async () => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-influxdb3-enterprise-legacy-restore' }).warn('InfluxDB 3 Enterprise legacy recovery reconciliation could not complete.', { code: 'INFLUXDB3_ENTERPRISE_LEGACY_RESTORE_RECONCILIATION_FAILED' }).catch(() => {});
-      });
-      await backupInfluxDb3EnterpriseRecoveryTestService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async () => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-influxdb3-enterprise-verification' }).warn('InfluxDB 3 Enterprise recovery-test reconciliation could not complete.', { code: 'INFLUXDB3_ENTERPRISE_VERIFICATION_RECONCILIATION_FAILED' }).catch(() => {});
-      });
-      await backupInfluxDb3EnterpriseLegacyRecoveryTestService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async () => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-influxdb3-enterprise-legacy-verification' }).warn('InfluxDB 3 Enterprise legacy recovery-test reconciliation could not complete.', { code: 'INFLUXDB3_ENTERPRISE_LEGACY_VERIFICATION_RECONCILIATION_FAILED' }).catch(() => {});
-      });
-      await backupInfluxDb3CoreRecoveryTestService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-influxdb3-core-verification' }).warn('InfluxDB 3 Core recovery-test reconciliation could not complete.', { code: error.code || 'INFLUXDB3_CORE_VERIFICATION_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupInfluxDbRecoveryTestService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-influxdb-verification' }).warn('InfluxDB recovery-test reconciliation could not complete.', { code: error.code || 'INFLUXDB_VERIFICATION_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupClickHouseRecoveryTestService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-clickhouse-verification' }).warn('ClickHouse recovery-test reconciliation could not complete.', { code: error.code || 'CLICKHOUSE_VERIFICATION_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupCockroachDbRecoveryTestService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-cockroachdb-verification' }).warn('CockroachDB recovery-test reconciliation could not complete.', { code: error.code || 'COCKROACH_VERIFICATION_RECONCILIATION_FAILED' }).catch(() => {});
-      });
-      await backupNeo4jRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-neo4j-restore' }).warn('Neo4j recovery reconciliation could not complete.', { code: error.code || 'NEO4J_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupNeo4jAggregationService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-neo4j-aggregation' }).warn('Neo4j aggregation reconciliation could not complete.', { code: error.code || 'NEO4J_AGGREGATE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupNeo4jRecoveryTestService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-neo4j-verification' }).warn('Neo4j recovery-test reconciliation could not complete.', { code: error.code || 'NEO4J_VERIFICATION_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupRedisRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-redis-restore' }).warn('Redis restore reconciliation could not complete.', { code: error.code || 'REDIS_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupSqliteRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-sqlite-restore' }).warn('SQLite restore reconciliation could not complete.', { code: error.code || 'SQLITE_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupSearchSnapshotRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-search-restore' }).warn('Search restore reconciliation could not complete.', { code: error.code || 'SEARCH_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupCassandraScyllaRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-cassandra-scylla-restore' }).warn('Cassandra/Scylla recovery reconciliation could not complete.', { code: error.code || 'CASSANDRA_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupScyllaManagerRestoreService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-scylla-manager-restore' }).warn('ScyllaDB Manager recovery reconciliation could not complete.', { code: error.code || 'SCYLLA_MANAGER_RESTORE_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupScyllaManagerRecoveryTestService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-scylla-manager-verification' }).warn('ScyllaDB Manager recovery-test reconciliation could not complete.', { code: error.code || 'SCYLLA_MANAGER_VERIFICATION_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupSearchSnapshotRecoveryTestService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-search-verification' }).warn('Search recovery-test reconciliation could not complete.', { code: error.code || 'SEARCH_VERIFICATION_RECONCILIATION_FAILED', error }).catch(() => {});
-      });
-      await backupRepositoryVerificationService.reconcile(activeWorkspaceId, String(settings.auth?.uid || 'local-user')).catch(async (error) => {
-        await getBackupLogStore().logger({ workspaceId: activeWorkspaceId, component: 'backup-repository-verification' }).warn(
-          'Verification run reconciliation could not complete.',
-          { code: error.code || 'VERIFICATION_RECONCILIATION_FAILED', error }
-        ).catch(() => {});
-      });
-    }
-    if (databaseCloudSyncTimer) clearInterval(databaseCloudSyncTimer);
-    databaseCloudSyncTimer = setInterval(async () => {
-      const current = await readSettings().catch(() => null);
-      const workspaceId = current?.mode === 'cloud' ? String(current.activeTeamId || '') : '';
-      if (!workspaceId) return;
-      await reconcileDatabaseProfileMetadata(workspaceId).then(async (summary) => {
-        if (summary.failed?.length) await logDatabaseCloudSyncFailure(workspaceId, summary.failed[0].code);
-      }).catch(async (error) => logDatabaseCloudSyncFailure(workspaceId, error.code));
-    }, DATABASE_CLOUD_SYNC_INTERVAL_MS);
-    databaseCloudSyncTimer.unref?.();
-    if (workspaceControlSyncTimer) clearInterval(workspaceControlSyncTimer);
-    workspaceControlSyncTimer = setInterval(async () => {
-      const current = await readSettings().catch(() => null);
-      const workspaceId = current?.mode === 'cloud' ? String(current.activeTeamId || '') : '';
-      if (!workspaceId) return;
-      await syncWorkspaceControlFromCloud(workspaceId).catch(async (error) => logWorkspaceControlSyncFailure(error, workspaceId));
-    }, WORKSPACE_CONTROL_SYNC_INTERVAL_MS);
-    workspaceControlSyncTimer.unref?.();
     workspaceControlChangeHandlerEnabled = true;
-    backupControlDatabaseError = null;
+    configureCloudSyncTimers(await readSettings());
+    databaseControlStoreError = null;
   } catch (error) {
     if (databaseCloudSyncTimer) clearInterval(databaseCloudSyncTimer);
     databaseCloudSyncTimer = null;
@@ -2226,10 +1564,8 @@ async function initializeBackupControlDatabase() {
     disposeDatabaseAccessFallbackWindows();
     databaseAccessCompanionService = null;
     await controlDatabase.close().catch(() => {});
-    backupControlDatabase = null;
+    databaseControlStore = null;
     databaseProfileService = null;
-    databaseConnectionImportService = null;
-    databaseBackupHandoffService = null;
     databaseConnectionService = null;
     databaseDriverRuntimeRegistry = null;
     databaseLocalResourceStore = null;
@@ -2250,112 +1586,28 @@ async function initializeBackupControlDatabase() {
     databasePluginHealthStore = null;
     tabulariumClient = null;
     databaseCloudSyncOutbox = null;
-    backupLocalConnectionService = null;
-    backupSshConnectionService = null;
-    backupMysqlConnectionService = null;
-    backupMariadbConnectionService = null;
-    backupPostgresqlConnectionService = null;
-    backupSqlServerConnectionService = null;
-    backupOracleConnectionService = null;
-    backupMongoDbConnectionService = null;
-    backupNeo4jConnectionService = null;
-    backupClickHouseConnectionService = null;
-    backupCockroachDbConnectionService = null;
-    backupCockroachDbScheduleService = null;
-    backupCockroachDbRetentionService = null;
-    backupInfluxDbConnectionService = null;
-    backupInfluxDb3CoreConnectionService = null;
-    backupInfluxDb3EnterpriseConnectionService = null;
-    backupInfluxDb3EnterpriseRestoreService = null;
-    backupInfluxDb3EnterpriseRetentionService = null;
-    backupInfluxDb3EnterpriseRecoveryTestService = null;
-    backupInfluxDb3EnterpriseLegacyRetentionService = null;
-    backupInfluxDb3EnterpriseLegacyStopBindingService = null;
-    backupInfluxDb3EnterpriseLegacyStopProofService = null;
-    backupInfluxDb3EnterpriseLegacyRestoreService = null;
-    backupInfluxDb3EnterpriseLegacyRecoveryTestService = null;
-    backupInfluxDb3CoreRestoreService = null;
-    backupInfluxDb3CoreRecoveryTestService = null;
-    backupInfluxDbRestoreService = null;
-    backupInfluxDbRecoveryTestService = null;
-    backupClickHouseRestoreService = null;
-    backupClickHouseRecoveryTestService = null;
-    backupCockroachDbRestoreService = null;
-    backupCockroachDbRecoveryTestService = null;
-    backupNeo4jRestoreService = null;
-    backupNeo4jAggregationService = null;
-    backupNeo4jRecoveryTestService = null;
-    backupRedisConnectionService = null;
-    backupSearchSnapshotConnectionService = null;
-    backupCassandraScyllaConnectionService = null;
-    backupCassandraScyllaRestoreService = null;
-    backupScyllaManagerConnectionService = null;
-    backupScyllaManagerRestoreService = null;
-    backupScyllaManagerRecoveryTestService = null;
-    backupSqliteConnectionService = null;
-    backupDatabaseSourceService = null;
-    backupFileSourceService = null;
-    backupLocalRepositoryService = null;
-    backupSftpRepositoryService = null;
-    backupS3RepositoryService = null;
-    backupS3ConnectionService = null;
-    backupStorageBackendRegistry = null;
-    backupStorageConnectionService = null;
-    backupDestinationService = null;
-    backupJobService = null;
-    backupManualBackupService = null;
-    backupScheduledWorkerService = null;
-    backupSnapshotBrowserService = null;
-    backupFileRestoreService = null;
-    backupMysqlRestoreService = null;
-    backupMysqlPhysicalRestoreService = null;
-    backupMariadbRestoreService = null;
-    backupMysqlPitrService = null;
-    backupMariadbPitrService = null;
-    backupPostgresqlRestoreService = null;
-    backupPostgresqlPitrRestoreService = null;
-    backupSqlServerRestoreService = null;
-    backupOracleRestoreService = null;
-    backupMongoDbRestoreService = null;
-    backupRedisRestoreService = null;
-    backupSearchSnapshotRestoreService = null;
-    backupSearchSnapshotMaintenanceService = null;
-    backupSearchSnapshotRecoveryTestService = null;
-    backupScyllaManagerRecoveryTestService = null;
-    backupSqliteRestoreService = null;
-    backupRepositoryVerificationService = null;
-    backupRepositoryPruningService = null;
-    backupNotificationService = null;
-    backupObjectiveStatusService = null;
-    backupDeviceId = null;
-    backupControlDatabaseError = error;
-    await getBackupLogStore().logger({ workspaceId: 'local', component: 'control-database' }).error(
-      'Backup Manager control database could not be opened.',
+    databaseControlStoreError = error;
+    await getDatabaseLogStore().logger({ workspaceId: 'local', component: 'control-database' }).error(
+      'Database Manager control database could not be opened.',
       { code: error.code || 'BACKUP_CONTROL_DB_OPEN_FAILED', error }
     );
   }
 }
 
-function getBackupControlDatabase() {
-  if (backupControlDatabaseError) throw backupControlDatabaseError;
-  if (!backupControlDatabase) throw new Error('Backup Manager control database is not initialized.');
-  return backupControlDatabase;
+function getControlDatabase() {
+  if (databaseControlStoreError) throw databaseControlStoreError;
+  if (!databaseControlStore) throw new Error('Database Manager control database is not initialized.');
+  return databaseControlStore;
 }
 
 function getDatabaseProfileService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseProfileService) throw new Error('Database Manager profiles are not initialized.');
   return databaseProfileService;
 }
 
-function getDatabaseBackupHandoffService() {
-  getBackupControlDatabase();
-  if (!databaseBackupHandoffService) throw new Error('Database Manager backup handoff is not initialized.');
-  return databaseBackupHandoffService;
-}
-
 function getDatabaseAccessCompanionService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseAccessCompanionService) {
     throw Object.assign(new Error('DB Access Manager is not initialized.'), {
       code: 'DATABASE_ACCESS_NOT_INITIALIZED',
@@ -2438,49 +1690,49 @@ async function requireReadyDatabaseAccessProfile(context, profileId) {
 }
 
 function getDatabaseConnectionService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseConnectionService) throw new Error('Database Manager connections are not initialized.');
   return databaseConnectionService;
 }
 
 function getDatabaseLocalResourceStore() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseLocalResourceStore) throw new Error('Database Manager local resources are not initialized.');
   return databaseLocalResourceStore;
 }
 
 function getDatabaseQueryService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseQueryService) throw new Error('Database Manager queries are not initialized.');
   return databaseQueryService;
 }
 
 function getDatabaseQueryWorkspaceStore() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseQueryWorkspaceStore) throw new Error('Database Manager query workspace is not initialized.');
   return databaseQueryWorkspaceStore;
 }
 
 function getDatabaseTaskService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseTaskService) throw new Error('Database Manager tasks are not initialized.');
   return databaseTaskService;
 }
 
 function getDatabaseOperationalLogService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseOperationalLogService) throw new Error('Database Manager operational logs are not initialized.');
   return databaseOperationalLogService;
 }
 
 function getDatabaseExplainService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseExplainService) throw new Error('Database Manager EXPLAIN is not initialized.');
   return databaseExplainService;
 }
 
 function getDatabaseTransferService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseTransferService) throw new Error('Database Manager transfers are not initialized.');
   return databaseTransferService;
 }
@@ -2500,556 +1752,27 @@ function getDatabaseResultExportService() {
 }
 
 function getDatabaseSchemaService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseSchemaService) throw new Error('Database Manager schema discovery is not initialized.');
   return databaseSchemaService;
 }
 
 function getDatabaseSchemaAdministrationService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseSchemaAdministrationService) throw new Error('Database Manager schema administration is not initialized.');
   return databaseSchemaAdministrationService;
 }
 
 function getDatabasePrincipalAdministrationService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databasePrincipalAdministrationService) throw new Error('Database Manager user administration is not initialized.');
   return databasePrincipalAdministrationService;
 }
 
 function getDatabaseRowCrudService() {
-  getBackupControlDatabase();
+  getControlDatabase();
   if (!databaseRowCrudService) throw new Error('Database Manager row editing is not initialized.');
   return databaseRowCrudService;
-}
-
-function getBackupLocalConnectionService() {
-  getBackupControlDatabase();
-  if (!backupLocalConnectionService) throw new Error('Local computer connections are not initialized.');
-  return backupLocalConnectionService;
-}
-
-function getBackupSshConnectionService() {
-  getBackupControlDatabase();
-  if (!backupSshConnectionService) throw new Error('SSH source connections are not initialized.');
-  return backupSshConnectionService;
-}
-
-function getBackupMysqlConnectionService() {
-  getBackupControlDatabase();
-  if (!backupMysqlConnectionService) throw new Error('MySQL source connections are not initialized.');
-  return backupMysqlConnectionService;
-}
-
-function getBackupNativeToolManager() {
-  if (!backupNativeToolManager) {
-    backupNativeToolManager = new NativeToolManager({ rootDirectory: path.join(app.getPath('userData'), 'database-tools') });
-    backupNativeToolManager.activateInstalledSync();
-  }
-  return backupNativeToolManager;
-}
-
-function getBackupMariadbConnectionService() {
-  getBackupControlDatabase();
-  if (!backupMariadbConnectionService) throw new Error('MariaDB source connections are not initialized.');
-  return backupMariadbConnectionService;
-}
-
-function getBackupPostgresqlConnectionService() {
-  getBackupControlDatabase();
-  if (!backupPostgresqlConnectionService) throw new Error('PostgreSQL source connections are not initialized.');
-  return backupPostgresqlConnectionService;
-}
-
-function getBackupSqlServerConnectionService() {
-  getBackupControlDatabase();
-  if (!backupSqlServerConnectionService) throw new Error('SQL Server source connections are not initialized.');
-  return backupSqlServerConnectionService;
-}
-
-function getBackupOracleConnectionService() {
-  getBackupControlDatabase();
-  if (!backupOracleConnectionService) throw new Error('Oracle source connections are not initialized.');
-  return backupOracleConnectionService;
-}
-
-function getBackupMongoDbConnectionService() {
-  getBackupControlDatabase();
-  if (!backupMongoDbConnectionService) throw new Error('MongoDB source connections are not initialized.');
-  return backupMongoDbConnectionService;
-}
-
-function getBackupNeo4jConnectionService() {
-  getBackupControlDatabase();
-  if (!backupNeo4jConnectionService) throw new Error('Neo4j source connections are not initialized.');
-  return backupNeo4jConnectionService;
-}
-
-function getBackupClickHouseConnectionService() {
-  getBackupControlDatabase();
-  if (!backupClickHouseConnectionService) throw new Error('ClickHouse source connections are not initialized.');
-  return backupClickHouseConnectionService;
-}
-
-function getBackupCockroachDbConnectionService() {
-  getBackupControlDatabase();
-  if (!backupCockroachDbConnectionService) throw new Error('CockroachDB source connections are not initialized.');
-  return backupCockroachDbConnectionService;
-}
-
-function getBackupCockroachDbScheduleService() {
-  getBackupControlDatabase();
-  if (!backupCockroachDbScheduleService) throw new Error('CockroachDB native scheduling is not initialized.');
-  return backupCockroachDbScheduleService;
-}
-
-function getBackupCockroachDbRetentionService() {
-  getBackupControlDatabase();
-  if (!backupCockroachDbRetentionService) throw new Error('CockroachDB retention is not initialized.');
-  return backupCockroachDbRetentionService;
-}
-
-function getBackupCockroachDbRestoreService() {
-  getBackupControlDatabase();
-  if (!backupCockroachDbRestoreService) throw new Error('CockroachDB recovery is not initialized.');
-  return backupCockroachDbRestoreService;
-}
-
-function getBackupCockroachDbRecoveryTestService() {
-  getBackupControlDatabase();
-  if (!backupCockroachDbRecoveryTestService) throw new Error('CockroachDB recovery tests are not initialized.');
-  return backupCockroachDbRecoveryTestService;
-}
-
-function getBackupInfluxDbConnectionService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDbConnectionService) throw new Error('InfluxDB source connections are not initialized.');
-  return backupInfluxDbConnectionService;
-}
-
-function getBackupInfluxDb3CoreConnectionService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3CoreConnectionService) throw new Error('InfluxDB 3 Core source connections are not initialized.');
-  return backupInfluxDb3CoreConnectionService;
-}
-
-function getBackupInfluxDb3EnterpriseConnectionService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3EnterpriseConnectionService) throw new Error('InfluxDB 3 Enterprise source connections are not initialized.');
-  return backupInfluxDb3EnterpriseConnectionService;
-}
-
-function getBackupInfluxDb3EnterpriseRestoreService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3EnterpriseRestoreService) throw new Error('InfluxDB 3 Enterprise live-cluster recovery is not initialized.');
-  return backupInfluxDb3EnterpriseRestoreService;
-}
-
-function getBackupInfluxDb3EnterpriseRetentionService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3EnterpriseRetentionService) throw new Error('InfluxDB 3 Enterprise native retention is not initialized.');
-  return backupInfluxDb3EnterpriseRetentionService;
-}
-
-function getBackupInfluxDb3EnterpriseLegacyRetentionService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3EnterpriseLegacyRetentionService) throw new Error('InfluxDB 3 Enterprise legacy retention is not initialized.');
-  return backupInfluxDb3EnterpriseLegacyRetentionService;
-}
-
-function getBackupInfluxDb3EnterpriseLegacyStopBindingService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3EnterpriseLegacyStopBindingService) throw new Error('InfluxDB 3 Enterprise legacy stop bindings are not initialized.');
-  return backupInfluxDb3EnterpriseLegacyStopBindingService;
-}
-
-function getBackupInfluxDb3EnterpriseLegacyStopProofService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3EnterpriseLegacyStopProofService) throw new Error('InfluxDB 3 Enterprise legacy stop proof is not initialized.');
-  return backupInfluxDb3EnterpriseLegacyStopProofService;
-}
-
-function getBackupInfluxDb3EnterpriseLegacyRestoreService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3EnterpriseLegacyRestoreService) throw new Error('InfluxDB 3 Enterprise legacy recovery is not initialized.');
-  return backupInfluxDb3EnterpriseLegacyRestoreService;
-}
-
-function getBackupInfluxDb3EnterpriseLegacyRecoveryTestService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3EnterpriseLegacyRecoveryTestService) throw new Error('InfluxDB 3 Enterprise legacy recovery tests are not initialized.');
-  return backupInfluxDb3EnterpriseLegacyRecoveryTestService;
-}
-
-function getBackupInfluxDb3EnterpriseRecoveryTestService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3EnterpriseRecoveryTestService) throw new Error('InfluxDB 3 Enterprise recovery tests are not initialized.');
-  return backupInfluxDb3EnterpriseRecoveryTestService;
-}
-
-async function assertBackupInfluxDb3EnterpriseLegacyTargetIsolated({ workspaceId, targetConnectionId, target, targetDigest, owner, signal } = {}) {
-  const normalizedOwner = String(owner || '').trim();
-  const normalizedTargetConnectionId = String(targetConnectionId || '').trim();
-  const normalizedTargetDigest = String(targetDigest || '').trim().toLowerCase();
-  if (!normalizedOwner || !normalizedTargetConnectionId || !/^sha256:[0-9a-f]{64}$/.test(normalizedTargetDigest)) throw new TypeError('InfluxDB 3 Enterprise legacy drill isolation request is invalid.');
-  const evidence = await getBackupInfluxDb3EnterpriseLegacyRestoreService().assertTargetStopped(workspaceId, { targetConnectionId: normalizedTargetConnectionId, target, signal });
-  const bindingFingerprint = `sha256:${crypto.createHash('sha256').update(JSON.stringify({
-    targetConnectionId: normalizedTargetConnectionId,
-    targetDigest: normalizedTargetDigest,
-    nodeSetDigest: evidence.nodeSetDigest
-  })).digest('hex')}`;
-  return Object.freeze({
-    owner: normalizedOwner,
-    targetId: normalizedTargetConnectionId,
-    controllerId: 'deployerx-influxdb3-enterprise-legacy-stop-proof-v1',
-    bindingFingerprint,
-    targetDigest: normalizedTargetDigest,
-    isolated: true,
-    serviceExposed: false
-  });
-}
-
-function getBackupInfluxDb3CoreRestoreService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3CoreRestoreService) throw new Error('InfluxDB 3 Core recovery is not initialized.');
-  return backupInfluxDb3CoreRestoreService;
-}
-
-function getBackupInfluxDb3CoreRecoveryTestService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDb3CoreRecoveryTestService) throw new Error('InfluxDB 3 Core recovery tests are not initialized.');
-  return backupInfluxDb3CoreRecoveryTestService;
-}
-
-function getBackupInfluxDbRestoreService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDbRestoreService) throw new Error('InfluxDB recovery is not initialized.');
-  return backupInfluxDbRestoreService;
-}
-
-function getBackupInfluxDbRecoveryTestService() {
-  getBackupControlDatabase();
-  if (!backupInfluxDbRecoveryTestService) throw new Error('InfluxDB recovery tests are not initialized.');
-  return backupInfluxDbRecoveryTestService;
-}
-
-function getBackupClickHouseRestoreService() {
-  getBackupControlDatabase();
-  if (!backupClickHouseRestoreService) throw new Error('ClickHouse recovery is not initialized.');
-  return backupClickHouseRestoreService;
-}
-
-function getBackupClickHouseRecoveryTestService() {
-  getBackupControlDatabase();
-  if (!backupClickHouseRecoveryTestService) throw new Error('ClickHouse recovery tests are not initialized.');
-  return backupClickHouseRecoveryTestService;
-}
-
-function getBackupNeo4jRestoreService() {
-  getBackupControlDatabase();
-  if (!backupNeo4jRestoreService) throw new Error('Neo4j recovery is not initialized.');
-  return backupNeo4jRestoreService;
-}
-
-function getBackupNeo4jAggregationService() {
-  getBackupControlDatabase();
-  if (!backupNeo4jAggregationService) throw new Error('Neo4j aggregation is not initialized.');
-  return backupNeo4jAggregationService;
-}
-
-function getBackupNeo4jRecoveryTestService() {
-  getBackupControlDatabase();
-  if (!backupNeo4jRecoveryTestService) throw new Error('Neo4j recovery tests are not initialized.');
-  return backupNeo4jRecoveryTestService;
-}
-
-function getBackupRedisConnectionService() {
-  getBackupControlDatabase();
-  if (!backupRedisConnectionService) throw new Error('Redis source connections are not initialized.');
-  return backupRedisConnectionService;
-}
-
-function getBackupSearchSnapshotConnectionService() {
-  getBackupControlDatabase();
-  if (!backupSearchSnapshotConnectionService) throw new Error('Search snapshot connections are not initialized.');
-  return backupSearchSnapshotConnectionService;
-}
-
-function getBackupCassandraScyllaConnectionService() {
-  getBackupControlDatabase();
-  if (!backupCassandraScyllaConnectionService) throw new Error('Cassandra/Scylla connections are not initialized.');
-  return backupCassandraScyllaConnectionService;
-}
-
-function getBackupCassandraScyllaRestoreService() {
-  getBackupControlDatabase();
-  if (!backupCassandraScyllaRestoreService) throw new Error('Cassandra/Scylla recovery is not initialized.');
-  return backupCassandraScyllaRestoreService;
-}
-
-function getBackupScyllaManagerConnectionService() {
-  getBackupControlDatabase();
-  if (!backupScyllaManagerConnectionService) throw new Error('ScyllaDB Manager connections are not initialized.');
-  return backupScyllaManagerConnectionService;
-}
-
-function getBackupScyllaManagerRestoreService() {
-  getBackupControlDatabase();
-  if (!backupScyllaManagerRestoreService) throw new Error('ScyllaDB Manager recovery is not initialized.');
-  return backupScyllaManagerRestoreService;
-}
-
-function getBackupScyllaManagerRecoveryTestService() {
-  getBackupControlDatabase();
-  if (!backupScyllaManagerRecoveryTestService) throw new Error('ScyllaDB Manager recovery tests are not initialized.');
-  return backupScyllaManagerRecoveryTestService;
-}
-
-function getBackupSqliteConnectionService() {
-  getBackupControlDatabase();
-  if (!backupSqliteConnectionService) throw new Error('SQLite source connections are not initialized.');
-  return backupSqliteConnectionService;
-}
-
-function getBackupFileSourceService() {
-  getBackupControlDatabase();
-  if (!backupFileSourceService) throw new Error('Backup file sources are not initialized.');
-  return backupFileSourceService;
-}
-
-function getBackupDatabaseSourceService() {
-  getBackupControlDatabase();
-  if (!backupDatabaseSourceService) throw new Error('Backup database sources are not initialized.');
-  return backupDatabaseSourceService;
-}
-
-function createCoreDatabaseConnection(adapterId, operation) {
-  if (!isCoreDatabaseAdapterId(adapterId)) {
-    const error = new Error('New connections for this database engine are outside the active Backup Manager scope. Existing connections remain available for recovery and diagnostics.');
-    error.code = 'BACKUP_DATABASE_ADAPTER_OUT_OF_SCOPE';
-    throw error;
-  }
-  return operation();
-}
-
-function getBackupLocalRepositoryService() {
-  getBackupControlDatabase();
-  if (!backupLocalRepositoryService) throw new Error('Backup local repositories are not initialized.');
-  return backupLocalRepositoryService;
-}
-
-function getBackupSftpRepositoryService() {
-  getBackupControlDatabase();
-  if (!backupSftpRepositoryService) throw new Error('Backup SFTP repositories are not initialized.');
-  return backupSftpRepositoryService;
-}
-
-function getBackupS3RepositoryService() {
-  getBackupControlDatabase();
-  if (!backupS3RepositoryService) throw new Error('Backup S3 repositories are not initialized.');
-  return backupS3RepositoryService;
-}
-
-function getBackupS3ConnectionService() {
-  getBackupControlDatabase();
-  if (!backupS3ConnectionService) throw new Error('Backup S3 storage connections are not initialized.');
-  return backupS3ConnectionService;
-}
-
-function getBackupDestinationService() {
-  getBackupControlDatabase();
-  if (!backupDestinationService) throw new Error('Backup destinations are not initialized.');
-  return backupDestinationService;
-}
-
-function getBackupStorageConnectionService() {
-  getBackupControlDatabase();
-  if (!backupStorageConnectionService) throw new Error('Backup storage connections are not initialized.');
-  return backupStorageConnectionService;
-}
-
-function getBackupJobService() {
-  getBackupControlDatabase();
-  if (!backupJobService) throw new Error('Backup jobs are not initialized.');
-  return backupJobService;
-}
-
-function getBackupManualBackupService() {
-  getBackupControlDatabase();
-  if (!backupManualBackupService) throw new Error('Manual backup execution is not initialized.');
-  return backupManualBackupService;
-}
-
-function getBackupScheduledWorkerService() {
-  getBackupControlDatabase();
-  if (!backupScheduledWorkerService) throw new Error('Scheduled backup worker is not initialized.');
-  return backupScheduledWorkerService;
-}
-
-function getBackupSnapshotBrowserService() {
-  getBackupControlDatabase();
-  if (!backupSnapshotBrowserService) throw new Error('Backup snapshot browsing is not initialized.');
-  return backupSnapshotBrowserService;
-}
-
-function getBackupFileRestoreService() {
-  getBackupControlDatabase();
-  if (!backupFileRestoreService) throw new Error('Backup file restore is not initialized.');
-  return backupFileRestoreService;
-}
-
-function getBackupMysqlRestoreService() {
-  getBackupControlDatabase();
-  if (!backupMysqlRestoreService) throw new Error('MySQL restore is not initialized.');
-  return backupMysqlRestoreService;
-}
-
-function getBackupMysqlPhysicalRestoreService() {
-  getBackupControlDatabase();
-  if (!backupMysqlPhysicalRestoreService) throw new Error('MySQL physical restore is not initialized.');
-  return backupMysqlPhysicalRestoreService;
-}
-
-function getBackupMariadbRestoreService() {
-  getBackupControlDatabase();
-  if (!backupMariadbRestoreService) throw new Error('MariaDB restore is not initialized.');
-  return backupMariadbRestoreService;
-}
-
-function getBackupMysqlPitrService() {
-  getBackupControlDatabase();
-  if (!backupMysqlPitrService) throw new Error('MySQL point-in-time recovery is not initialized.');
-  return backupMysqlPitrService;
-}
-
-function getBackupMariadbPitrService() {
-  getBackupControlDatabase();
-  if (!backupMariadbPitrService) throw new Error('MariaDB point-in-time recovery is not initialized.');
-  return backupMariadbPitrService;
-}
-
-function getBackupPostgresqlRestoreService() {
-  getBackupControlDatabase();
-  if (!backupPostgresqlRestoreService) throw new Error('PostgreSQL restore is not initialized.');
-  return backupPostgresqlRestoreService;
-}
-
-function getBackupPostgresqlPitrRestoreService() {
-  getBackupControlDatabase();
-  if (!backupPostgresqlPitrRestoreService) throw new Error('PostgreSQL point-in-time recovery is not initialized.');
-  return backupPostgresqlPitrRestoreService;
-}
-
-function getBackupSqlServerRestoreService() {
-  getBackupControlDatabase();
-  if (!backupSqlServerRestoreService) throw new Error('SQL Server native recovery is not initialized.');
-  return backupSqlServerRestoreService;
-}
-
-function getBackupOracleRestoreService() {
-  getBackupControlDatabase();
-  if (!backupOracleRestoreService) throw new Error('Oracle RMAN recovery is not initialized.');
-  return backupOracleRestoreService;
-}
-
-function getBackupMongoDbRestoreService() {
-  getBackupControlDatabase();
-  if (!backupMongoDbRestoreService) throw new Error('MongoDB recovery is not initialized.');
-  return backupMongoDbRestoreService;
-}
-
-function getBackupSqliteRestoreService() {
-  getBackupControlDatabase();
-  if (!backupSqliteRestoreService) throw new Error('SQLite recovery is not initialized.');
-  return backupSqliteRestoreService;
-}
-
-function getBackupRedisRestoreService() {
-  getBackupControlDatabase();
-  if (!backupRedisRestoreService) throw new Error('Redis recovery is not initialized.');
-  return backupRedisRestoreService;
-}
-
-function getBackupSearchSnapshotRestoreService() {
-  getBackupControlDatabase();
-  if (!backupSearchSnapshotRestoreService) throw new Error('Search snapshot recovery is not initialized.');
-  return backupSearchSnapshotRestoreService;
-}
-
-function getBackupSearchSnapshotMaintenanceService() {
-  getBackupControlDatabase();
-  if (!backupSearchSnapshotMaintenanceService) throw new Error('Search snapshot maintenance is not initialized.');
-  return backupSearchSnapshotMaintenanceService;
-}
-
-function getBackupSearchSnapshotRecoveryTestService() {
-  getBackupControlDatabase();
-  if (!backupSearchSnapshotRecoveryTestService) throw new Error('Search snapshot recovery tests are not initialized.');
-  return backupSearchSnapshotRecoveryTestService;
-}
-
-function getBackupRepositoryVerificationService() {
-  getBackupControlDatabase();
-  if (!backupRepositoryVerificationService) throw new Error('Backup repository verification is not initialized.');
-  return backupRepositoryVerificationService;
-}
-
-function getBackupRepositoryPruningService() {
-  getBackupControlDatabase();
-  if (!backupRepositoryPruningService) throw new Error('Backup repository pruning is not initialized.');
-  return backupRepositoryPruningService;
-}
-
-function getBackupNotificationService() {
-  getBackupControlDatabase();
-  if (!backupNotificationService) throw new Error('Backup notifications are not initialized.');
-  return backupNotificationService;
-}
-
-function getBackupObjectiveStatusService() {
-  getBackupControlDatabase();
-  if (!backupObjectiveStatusService) throw new Error('Backup objective reporting is not initialized.');
-  return backupObjectiveStatusService;
-}
-
-async function initializeScheduledBackupWorker() {
-  if (!isWorkerMode()) return null;
-  const context = await backupSecretContext();
-  return getBackupScheduledWorkerService().start(context.workspaceId, 'backup-worker');
-}
-
-async function getBackupScheduledWorkerStatus() {
-  const context = await backupSecretContext();
-  const registrations = await getBackupControlDatabase().repository('workerRegistration').list(context.workspaceId, { limit: 1000 });
-  const workerId = backupDeviceId ? `device:${backupDeviceId}` : null;
-  const registration = registrations.find((record) => record.workerId === workerId) || null;
-  const heartbeatTime = Date.parse(registration?.heartbeatAt || '');
-  const online = registration?.state === 'online' && Number.isFinite(heartbeatTime) && Date.now() - heartbeatTime <= 30000;
-  const jobs = await getBackupControlDatabase().repository('backupJob').list(context.workspaceId, { limit: 1000 });
-  const nextRunAt = jobs.filter((job) => job.state === 'enabled' && Number.isFinite(Date.parse(job.nextRunAt || '')))
-    .map(effectiveJobDispatchTime).filter(Boolean).sort()[0] || null;
-  return {
-    workerId,
-    state: online ? 'online' : registration?.state === 'draining' ? 'draining' : 'offline',
-    online,
-    heartbeatAt: registration?.heartbeatAt || null,
-    workerGeneration: registration?.workerGeneration || null,
-    activeRunIds: Array.isArray(registration?.activeRunIds) ? registration.activeRunIds : [],
-    nextRunAt,
-    protocolVersion: registration?.protocolVersion || 1
-  };
-}
-
-async function backupSecretContext() {
-  const settings = await readSettings();
-  const workspaceId = settings.mode === 'cloud' ? String(settings.activeTeamId || '') : 'local';
-  if (!workspaceId) throw new Error('Select a workspace before managing Backup Manager secrets.');
-  if (settings.mode === 'cloud') await syncWorkspaceControlFromCloud(workspaceId).catch(async (error) => logWorkspaceControlSyncFailure(error, workspaceId));
-  return {
-    workspaceId,
-    actorId: String(settings.auth?.uid || 'local-user'),
-    actorType: settings.auth?.uid ? 'user' : 'local-user'
-  };
 }
 
 async function databaseManagerContext() {
@@ -3298,37 +2021,17 @@ async function reconcileDatabaseProfileMetadata(workspaceId) {
 }
 
 async function logDatabaseCloudSyncFailure(workspaceId, code) {
-  return getBackupLogStore().logger({ workspaceId, component: 'database-cloud-sync' }).warn(
+  return getDatabaseLogStore().logger({ workspaceId, component: 'database-cloud-sync' }).warn(
     'Database profile cloud synchronization remains pending.',
     { code: code || 'DATABASE_MANAGER_CLOUD_SYNC_PENDING' }
   ).catch(() => {});
 }
 
 async function listDatabaseProfilesForRenderer(context, options = {}) {
-  const imported = databaseConnectionImportService
-    ? await databaseConnectionImportService.reconcile(context.workspaceId, context.actorId).catch(async (error) => {
-      await getBackupLogStore().logger({ workspaceId: context.workspaceId, component: 'database-connection-import' }).warn(
-        'Compatible Backup Manager connections could not be reconciled.',
-        { code: error.code || 'DATABASE_MANAGER_CONNECTION_IMPORT_FAILED' }
-      ).catch(() => {});
-      return { created: [], failures: [] };
-    })
-    : { created: [], failures: [] };
-  if (imported.failures?.length) {
-    await getBackupLogStore().logger({ workspaceId: context.workspaceId, component: 'database-connection-import' }).warn(
-      'One or more compatible Backup Manager connections could not be imported.',
-      { count: imported.failures.length, code: imported.failures[0].code }
-    ).catch(() => {});
-  }
   const localProfiles = await getDatabaseProfileService().list(context.workspaceId, options);
   const renderedLocal = await Promise.all(localProfiles.map((profile) => databaseProfileForRenderer(context.workspaceId, profile)));
   const settings = await readSettings();
   if (settings.mode !== 'cloud') return renderedLocal;
-  if (databaseCloudSyncOutbox && imported.created?.length) {
-    await Promise.all(imported.created.map(({ profile }) => databaseCloudSyncOutbox.enqueueUpsert(context.workspaceId, profile, { expectedRevision: 0 }))).catch(async (error) => {
-      await logDatabaseCloudSyncFailure(context.workspaceId, error.code);
-    });
-  }
   const reconciliation = await reconcileDatabaseProfileMetadata(context.workspaceId).catch(async (error) => {
     await logDatabaseCloudSyncFailure(context.workspaceId, error.code);
     return { pending: null, unavailable: true };
@@ -3423,784 +2126,12 @@ async function resolveDatabaseProfileCloudConflict(context, profileIdValue, stra
   return { profileId, strategy, cloudSyncState: 'synced' };
 }
 
-function getUptimeControlDatabaseV2() {
-  if (uptimeControlDatabaseError) throw uptimeControlDatabaseError;
-  if (!uptimeControlDatabase) throw new Error('Uptime Monitor control database is not initialized.');
-  return uptimeControlDatabase;
-}
 
-async function uptimeOperationalContext() {
-  const settings = await readSettings();
-  const workspaceId = settings.mode === 'cloud' ? String(settings.activeTeamId || '') : 'local';
-  if (!workspaceId) throw new Error('Select a workspace before managing Uptime Monitor.');
-  return {
-    workspaceId,
-    actorId: String(settings.auth?.uid || 'local-user')
-  };
-}
 
-async function createUptimeSecretReference({ workspaceId, actorId, monitorName, headerName, value }) {
-  const ref = await getBackupSecretStore().create({
-    workspaceId,
-    actorId,
-    name: `${String(monitorName || 'Uptime monitor').slice(0, 80)} ${String(headerName || 'header').slice(0, 30)} ${crypto.randomBytes(3).toString('hex')}`,
-    secretType: 'token',
-    value,
-    scope: 'device'
-  });
-  try {
-    await getBackupControlDatabase().repository('secretRef').create({
-      ...ref,
-      actorId,
-      workspaceId: ref.workspaceId,
-      name: ref.name,
-      provider: ref.provider,
-      scope: ref.scope,
-      providerKey: ref.providerKey,
-      secretType: ref.secretType,
-      version: ref.version
-    });
-    return ref.id;
-  } catch (error) {
-    await getBackupSecretStore().delete({ workspaceId, id: ref.id }).catch(() => {});
-    throw error;
-  }
-}
 
-async function deleteUptimeSecretReference(workspaceId, actorId, secretRefId) {
-  const id = String(secretRefId || '').trim();
-  if (!id) return false;
-  await getBackupSecretStore().delete({ workspaceId, id });
-  const metadata = await getBackupControlDatabase().repository('secretRef').get(workspaceId, id);
-  if (metadata) {
-    await getBackupControlDatabase().repository('secretRef').softDelete(workspaceId, id, {
-      expectedRevision: metadata.revision,
-      actorId
-    });
-  }
-  return true;
-}
-
-function splitUptimeMonitorSecrets(input = {}, current = null) {
-  const payload = structuredClone(input && typeof input === 'object' ? input : {});
-  const currentConfig = current?.config && typeof current.config === 'object' ? current.config : {};
-  const suppliedConfig = payload.config && typeof payload.config === 'object' ? payload.config : {};
-  const secretHeaders = suppliedConfig.secretHeaders && typeof suppliedConfig.secretHeaders === 'object' && !Array.isArray(suppliedConfig.secretHeaders)
-    ? suppliedConfig.secretHeaders
-    : {};
-  const hasSecretHeaders = Object.prototype.hasOwnProperty.call(suppliedConfig, 'secretHeaders');
-  const config = { ...currentConfig, ...suppliedConfig };
-  delete config.secretHeaders;
-  config.secretHeaderRefs = {
-    ...(currentConfig.secretHeaderRefs || {}),
-    ...(suppliedConfig.secretHeaderRefs || {})
-  };
-  payload.config = config;
-  return { payload, secretHeaders, hasSecretHeaders };
-}
-
-async function applyUptimeServerLinkHierarchy(payload, current = null) {
-  const projectId = String(payload.projectId ?? current?.projectId ?? '').trim();
-  payload.projectId = projectId || null;
-  if (!projectId) {
-    payload.parentGroup = '';
-    return;
-  }
-
-  const store = await readCurrentStore();
-  const project = (store.projects || []).find((item) => String(item.id) === projectId);
-  if (project) {
-    payload.parentGroup = String(project.name || '').trim() || 'Untitled Server';
-    return;
-  }
-
-  if (current && String(current.projectId || '').trim() === projectId) {
-    payload.parentGroup = String(current.parentGroup || '').trim();
-    return;
-  }
-
-  throw Object.assign(new Error('The selected server link is no longer available.'), {
-    code: 'UPTIME_MONITOR_PROJECT_NOT_FOUND'
-  });
-}
-
-async function prepareUptimeMonitorForSave(context, input, current = null) {
-  const { payload, secretHeaders, hasSecretHeaders } = splitUptimeMonitorSecrets(input, current);
-  const createdSecretRefIds = [];
-  try {
-    await applyUptimeServerLinkHierarchy(payload, current);
-    if (hasSecretHeaders) {
-      for (const [rawHeaderName, rawValue] of Object.entries(secretHeaders)) {
-        const headerName = String(rawHeaderName || '').trim().toLowerCase();
-        if (!['authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key'].includes(headerName)) {
-          throw Object.assign(new Error(`The ${headerName || 'unnamed'} header cannot be stored as a sensitive header.`), { code: 'UPTIME_HTTP_SECRET_HEADER_INVALID' });
-        }
-        if (rawValue == null || String(rawValue) === '') {
-          delete payload.config.secretHeaderRefs[headerName];
-          continue;
-        }
-        const secretRefId = await createUptimeSecretReference({
-          workspaceId: context.workspaceId,
-          actorId: context.actorId,
-          monitorName: payload.name || current?.name,
-          headerName,
-          value: String(rawValue)
-        });
-        payload.config.secretHeaderRefs[headerName] = secretRefId;
-        createdSecretRefIds.push(secretRefId);
-      }
-    }
-    return { payload, createdSecretRefIds };
-  } catch (error) {
-    await cleanupUptimeSecretReferences(context, createdSecretRefIds);
-    throw error;
-  }
-}
-
-async function cleanupUptimeSecretReferences(context, secretRefIds) {
-  const uniqueIds = [...new Set((secretRefIds || []).map(String).filter(Boolean))];
-  await Promise.allSettled(uniqueIds.map((id) => deleteUptimeSecretReference(context.workspaceId, context.actorId, id)));
-}
-
-function prepareUptimeMonitorForTest(context, input, current = null) {
-  const { payload, secretHeaders, hasSecretHeaders } = splitUptimeMonitorSecrets(input, current);
-  const transientSecrets = new Map();
-  if (hasSecretHeaders) {
-    for (const [rawHeaderName, rawValue] of Object.entries(secretHeaders)) {
-      const headerName = String(rawHeaderName || '').trim().toLowerCase();
-      if (rawValue == null || String(rawValue) === '') {
-        delete payload.config.secretHeaderRefs[headerName];
-        continue;
-      }
-      const reference = `uptime-test-${crypto.randomUUID()}`;
-      payload.config.secretHeaderRefs[headerName] = reference;
-      transientSecrets.set(reference, String(rawValue));
-    }
-  }
-  return {
-    monitor: normalizeMonitorInput({ ...current, ...payload }),
-    secretResolver: async (secretRefId) => transientSecrets.has(secretRefId)
-      ? transientSecrets.get(secretRefId)
-      : getBackupSecretStore().resolve({ workspaceId: context.workspaceId, id: secretRefId })
-  };
-}
-
-async function migrateLegacyUptimeForWorkspace(context) {
-  const store = await readCurrentStore();
-  return migrateLegacyUptime({
-    workspaceId: context.workspaceId,
-    actorId: context.actorId,
-    projects: store.projects,
-    legacyRootPath: getUptimeRootPath(),
-    controlDatabase: getUptimeControlDatabaseV2(),
-    importSecret: ({ monitor, headerName, value }) => createUptimeSecretReference({
-      workspaceId: context.workspaceId,
-      actorId: context.actorId,
-      monitorName: monitor.name,
-      headerName,
-      value
-    })
-  });
-}
-
-async function initializeUptimeControlPlane({ startWorker = false } = {}) {
-  const controlDatabase = new UptimeControlDatabase({ rootPath: getUptimeControlRootPath() });
-  try {
-    await controlDatabase.initialize();
-    uptimeControlDatabase = controlDatabase;
-    uptimeControlDatabaseError = null;
-    const context = await uptimeOperationalContext();
-    await migrateLegacyUptimeForWorkspace(context).catch((error) => {
-      uptimeWorkerState.syncWarning = `Legacy uptime migration is pending: ${error.message}`;
-    });
-    uptimeIncidentPolicyService = new UptimeIncidentPolicyService({
-      controlDatabase,
-      notifier: async (event) => {
-        if (!backupNotificationService) return [];
-        return backupNotificationService.dispatchEventToRoutes(context.workspaceId, event.routeIds, event);
-      }
-    });
-    const settings = await readSettings();
-    const monitoringSettings = settings.uptimeMonitoring || {};
-    uptimeScheduledWorkerService = new ScheduledUptimeWorkerService({
-      controlDatabase,
-      incidentPolicy: uptimeIncidentPolicyService,
-      secretResolver: (secretRefId) => getBackupSecretStore().resolve({ workspaceId: context.workspaceId, id: secretRefId }),
-      probeId: `local-windows:${backupDeviceId || process.pid}`,
-      maximumConcurrency: Math.max(1, Math.min(32, Number(monitoringSettings.maximumConcurrency) || 8)),
-      onTransition: async (transition) => queueUptimeTransitionSync(context, transition)
-    });
-    // Prime the active workspace before the renderer can issue its first read;
-    // retain the queued refresh for later best-effort retries.
-    queueUptimeWorkspaceSync(context);
-    await syncUptimeWorkspaceBestEffort(context, { force: true });
-    if (workspaceUptimeSyncTimer) clearInterval(workspaceUptimeSyncTimer);
-    workspaceUptimeSyncTimer = setInterval(async () => {
-      const current = await readSettings().catch(() => null);
-      const workspaceId = current?.mode === 'cloud' ? String(current.activeTeamId || '') : '';
-      if (!workspaceId) return;
-      await syncUptimeWorkspaceBestEffort({
-        workspaceId,
-        actorId: String(current.auth?.uid || 'local-user')
-      }, { force: true });
-    }, WORKSPACE_UPTIME_SYNC_INTERVAL_MS);
-    workspaceUptimeSyncTimer.unref?.();
-    if (startWorker) {
-      if (monitoringSettings.autostartEnabled !== false) await ensureWorkerAutostartEnabled().catch(() => {});
-      await uptimeScheduledWorkerService.start(context.workspaceId, 'uptime-worker');
-    }
-    return controlDatabase;
-  } catch (error) {
-    if (workspaceUptimeSyncTimer) clearInterval(workspaceUptimeSyncTimer);
-    workspaceUptimeSyncTimer = null;
-    uptimeControlDatabaseError = error;
-    uptimeControlDatabase = null;
-    uptimeIncidentPolicyService = null;
-    uptimeScheduledWorkerService = null;
-    await controlDatabase.close().catch(() => {});
-    throw error;
-  }
-}
-
-async function getUptimeServiceStatusV2() {
-  const context = await uptimeOperationalContext();
-  const heartbeats = await getUptimeControlDatabaseV2().listWorkerHeartbeats(context.workspaceId);
-  const health = evaluateWorkerHeartbeat(heartbeats);
-  const heartbeat = health.heartbeat;
-  if (health.stale && backupNotificationService) {
-    await backupNotificationService.dispatchEvent(context.workspaceId, workerHealthEvent(heartbeat, nowIso())).catch(() => {});
-  }
-  return {
-    active: health.active,
-    state: health.active ? 'active' : heartbeat?.state || 'offline',
-    heartbeatAt: heartbeat?.heartbeatAt || null,
-    probeId: heartbeat?.probeId || null,
-    processId: heartbeat?.processId || null,
-    startedAt: heartbeat?.startedAt || null,
-    activeChecks: Number(heartbeat?.activeChecks || 0),
-    maximumConcurrency: Number(heartbeat?.maximumConcurrency || 8),
-    autostartEnabled: await resolveWorkerAutostartEnabled().catch(() => false),
-    syncWarning: uptimeWorkerLaunchError || uptimeWorkerState.syncWarning || '',
-    lastError: heartbeat?.lastError || null
-  };
-}
-
-async function setWorkerAutostartEnabled(enabled) {
-  if (enabled) return ensureWorkerAutostartEnabled();
-  if (process.platform === 'win32' || process.platform === 'darwin') {
-    app.setLoginItemSettings(buildLoginItemSettings({
-      enabled: false,
-      execPath: process.execPath,
-      args: buildWorkerArgs(),
-      name: process.platform === 'win32' ? UPTIME_WORKER_LOGIN_ITEM_NAME : ''
-    }));
-  } else {
-    const autostartPath = path.join(os.homedir(), '.config', 'autostart', 'deployerx-uptime-worker.desktop');
-    await fs.rm(autostartPath, { force: true });
-  }
-  uptimeWorkerState.autostartEnabled = false;
-  return false;
-}
-
-async function getUptimeMonitoringSettings() {
-  const settings = await readSettings();
-  return {
-    autostartEnabled: await resolveWorkerAutostartEnabled().catch(() => settings.uptimeMonitoring?.autostartEnabled !== false),
-    maximumConcurrency: Math.max(1, Math.min(32, Number(settings.uptimeMonitoring?.maximumConcurrency) || 8)),
-    rawCheckRetentionDays: 90,
-    rollupRetentionMonths: 13,
-    minimumIntervalSec: 30
-  };
-}
-
-async function updateUptimeMonitoringSettings(input = {}) {
-  const settings = await readSettings();
-  const maximumConcurrency = Number(input.maximumConcurrency ?? settings.uptimeMonitoring?.maximumConcurrency ?? 8);
-  if (!Number.isInteger(maximumConcurrency) || maximumConcurrency < 1 || maximumConcurrency > 32) {
-    throw Object.assign(new Error('Worker concurrency must be between 1 and 32.'), { code: 'UPTIME_CONCURRENCY_INVALID' });
-  }
-  const autostartEnabled = input.autostartEnabled === undefined
-    ? settings.uptimeMonitoring?.autostartEnabled !== false
-    : Boolean(input.autostartEnabled);
-  await setWorkerAutostartEnabled(autostartEnabled);
-  await writeSettings({ ...settings, uptimeMonitoring: { autostartEnabled, maximumConcurrency } });
-  return getUptimeMonitoringSettings();
-}
-
-function parseUptimeNavigationArgument(argv = process.argv) {
-  const raw = argv.find((argument) => String(argument).startsWith('--open-uptime='));
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(decodeURIComponent(String(raw).slice('--open-uptime='.length)));
-    return {
-      monitorId: String(parsed.monitorId || '').trim(),
-      incidentId: String(parsed.incidentId || '').trim()
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function buildWorkspaceUptimeReport(options = {}) {
-  const context = await uptimeOperationalContext();
-  queueUptimeWorkspaceSync(context);
-  const database = getUptimeControlDatabaseV2();
-  const toDate = options.to ? new Date(options.to) : new Date();
-  const fromDate = options.from ? new Date(options.from) : new Date(toDate.getTime() - 86400000);
-  if (!Number.isFinite(fromDate.getTime()) || !Number.isFinite(toDate.getTime()) || toDate <= fromDate) {
-    throw Object.assign(new Error('Choose a valid Uptime report range.'), { code: 'UPTIME_REPORT_RANGE_INVALID' });
-  }
-  const to = toDate.toISOString();
-  const from = fromDate.toISOString();
-  const monitors = await database.listMonitors(context.workspaceId, { includeDeleted: options.includeDeleted !== false, limit: 10000 });
-  const selected = monitors.filter((monitor) => {
-    if (options.monitorId && monitor.id !== options.monitorId) return false;
-    if (options.projectId && monitor.projectId !== options.projectId) return false;
-    if (options.group && monitor.group !== options.group) return false;
-    return true;
-  });
-  const [checks, incidents, maintenance] = await Promise.all([
-    Promise.all(selected.map(async (monitor) => [monitor.id, await database.listChecks(context.workspaceId, monitor.id, { from, to, limit: 100000 })])),
-    database.listIncidents(context.workspaceId, { to, limit: 10000 }),
-    database.listMaintenanceWindows(context.workspaceId, { includeDeleted: true, limit: 10000 })
-  ]);
-  return buildUptimeReport({
-    monitors,
-    checksByMonitor: Object.fromEntries(checks),
-    incidents,
-    maintenance,
-    from,
-    to,
-    filters: { monitorId: options.monitorId || '', projectId: options.projectId || '', group: options.group || '', slaTargetPct: options.slaTargetPct || 99.9 }
-  });
-}
-
-function openNotificationTarget(event = {}) {
-  const target = {
-    monitorId: String(event.monitorId || '').trim(),
-    incidentId: String(event.incidentId || '').trim()
-  };
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    showMainWindow();
-    if (target.monitorId || target.incidentId || String(event.type || '').startsWith('uptime.')) mainWindow.webContents.send('uptime:navigate', target);
-    return;
-  }
-  const uptimeArgument = target.monitorId || target.incidentId || String(event.type || '').startsWith('uptime.')
-    ? [`--open-uptime=${encodeURIComponent(JSON.stringify(target))}`]
-    : [];
-  const args = process.defaultApp || !app.isPackaged ? [app.getAppPath(), ...uptimeArgument] : uptimeArgument;
-  const child = execFile(process.execPath, args, { detached: true, windowsHide: true, stdio: 'ignore' });
-  child.unref();
-}
-
-function normalizedBackupAuditCode(value, fallback = 'BACKUP_OPERATION_FAILED') {
-  const candidate = String(value || '').trim().toUpperCase();
-  if (/^[A-Z][A-Z0-9_]{0,127}$/.test(candidate)) return candidate;
-  const normalizedFallback = String(fallback || '').trim().toUpperCase();
-  return /^[A-Z][A-Z0-9_]{0,127}$/.test(normalizedFallback) ? normalizedFallback : 'BACKUP_OPERATION_FAILED';
-}
-
-function normalizedBackupAuditCategory(value) {
-  const candidate = String(value || '').trim().toLowerCase();
-  return /^[a-z][a-z0-9-]{0,63}$/.test(candidate) ? candidate : 'unknown';
-}
-
-function backupAuditFailureDetails(error, fallbackCode) {
-  const errorCode = normalizedBackupAuditCode(error?.code, fallbackCode);
-  return {
-    errorCode,
-    failureCode: normalizedBackupAuditCode(fallbackCode, errorCode),
-    category: normalizedBackupAuditCategory(error?.category ?? error?.details?.category),
-    operationAccepted: error?.operationAccepted === true || error?.details?.operationAccepted === true
-  };
-}
-
-async function runAuditedBackupMutation(context, options, operation) {
-  const correlationId = `corr_${crypto.randomUUID()}`;
-  const auditStore = getBackupAuditStore();
-  const logger = getBackupLogStore().logger({
-    workspaceId: context.workspaceId,
-    component: options.component || 'backup-manager',
-    correlationId
-  });
-  const baseEvent = {
-    workspaceId: context.workspaceId,
-    actor: { type: context.actorType, id: context.actorId },
-    action: options.action,
-    resource: { type: options.resourceType, id: options.resourceId || null },
-    correlationId
-  };
-  await auditStore.append({ ...baseEvent, outcome: 'attempt', details: options.details || {} });
-  try {
-    const result = await operation();
-    const resultAudit = typeof options.resultAudit === 'function' ? options.resultAudit(result) : {};
-    await auditStore.append({
-      ...baseEvent,
-      resource: { type: options.resourceType, id: resultAudit?.resourceId || result?.id || options.resourceId || null },
-      outcome: 'success',
-      details: { ...(options.details || {}), ...(resultAudit?.details || {}), revision: result?.revision ?? null, version: result?.version ?? null }
-    });
-    await logger.info(`${options.action} succeeded`, {
-      resourceType: options.resourceType,
-      resourceId: resultAudit?.resourceId || result?.id || options.resourceId || null
-    }).catch(() => {});
-    return result;
-  } catch (error) {
-    const failureDetails = backupAuditFailureDetails(error, options.failureAuditCode);
-    await auditStore.append({
-      ...baseEvent,
-      outcome: 'failure',
-      severity: 'warning',
-      details: { ...(options.details || {}), ...failureDetails }
-    }).catch(() => {});
-    await logger.warn(`${options.action} failed`, {
-      resourceType: options.resourceType,
-      resourceId: options.resourceId || null,
-      ...failureDetails
-    }).catch(() => {});
-    throw error;
-  }
-}
-
-function influxDb3EnterpriseRetentionAuditDetails(input = {}) {
-  const candidatePlanId = String(input.planId || '').trim();
-  return {
-    planId: /^influxdb3_enterprise_retention_[a-f0-9]{64}$/.test(candidatePlanId) ? candidatePlanId : null,
-    mediaDomain: 'influxdb3-enterprise-native',
-    deletionConfirmedByOperator: input.confirmed === true,
-    exactConfirmationMatched: input.confirmationText === INFLUXDB3_ENTERPRISE_DELETE_CONFIRMATION
-  };
-}
-
-function influxDb3EnterpriseRetentionPreviewResultAudit(result = {}) {
-  const details = influxDb3EnterpriseRetentionAuditDetails({ planId: result.planId });
-  return { resourceId: details.planId, details };
-}
-
-function cockroachDbRetentionAuditDetails(input = {}) {
-  const requestedCount = Array.isArray(input.recoveryPointIds) ? input.recoveryPointIds.length : 0;
-  const mediaDomain = ['deployerx-repository', 'cockroachdb-native'].includes(input.mediaDomain) ? input.mediaDomain : null;
-  const candidatePlanId = String(input.planId || '').trim();
-  return {
-    planId: /^cockroach_retention_[a-f0-9]{64}$/.test(candidatePlanId) ? candidatePlanId : null,
-    mediaDomain,
-    recoveryPointCount: Math.min(requestedCount, 1000),
-    externalNativeMediaPreserved: true,
-    nativeMediaDeletionAttempted: false
-  };
-}
-
-function getUptimeRuntimePath() {
-  return path.join(getUptimeRootPath(), UPTIME_RUNTIME_FILE);
-}
-
-function getUptimeCommandsPath() {
-  return path.join(getUptimeRootPath(), 'commands.json');
-}
-
-function getUptimeConfigCachePath() {
-  return path.join(getUptimeRootPath(), 'config-cache.json');
-}
-
-function getUptimeWorkerLockPath() {
-  return path.join(getUptimeRootPath(), 'worker.lock');
-}
-
-function getUptimeProjectPath(projectId) {
-  return path.join(getUptimeRootPath(), 'projects', String(projectId || '').trim());
-}
-
-function getUptimeMonitorPath(projectId, monitorId) {
-  return path.join(getUptimeProjectPath(projectId), String(monitorId || '').trim());
-}
-
-function getUptimeHistoryPath(projectId, monitorId) {
-  return path.join(getUptimeMonitorPath(projectId, monitorId), 'history.ndjson');
-}
-
-function getUptimeIncidentPath(projectId, monitorId) {
-  return path.join(getUptimeMonitorPath(projectId, monitorId), 'incidents.ndjson');
-}
-
-function nowMs() {
-  return Date.now();
-}
-
-function trimStringList(value) {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => String(item || '').trim())
-    .filter(Boolean);
-}
-
-function normalizeMonitorHeaders(headers = {}) {
-  if (!headers || typeof headers !== 'object') return {};
-  return Object.fromEntries(
-    Object.entries(headers)
-      .map(([key, value]) => [String(key || '').trim(), String(value || '').trim()])
-      .filter(([key, value]) => key && value)
-  );
-}
-
-function normalizeHeaderAssertions(assertions = []) {
-  if (!Array.isArray(assertions)) return [];
-  return assertions
-    .map((item = {}) => ({
-      key: String(item.key || item.name || '').trim(),
-      expected: String(item.expected || item.value || '').trim(),
-      mode: item.mode === 'contains' ? 'contains' : 'equals'
-    }))
-    .filter((item) => item.key && item.expected);
-}
-
-function normalizeExpectedStatuses(value) {
-  const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
-  const normalized = list
-    .map((item) => Number(String(item || '').trim()))
-    .filter((item) => Number.isInteger(item) && item >= 100 && item <= 599);
-  return normalized.length ? [...new Set(normalized)] : [200];
-}
-
-function blankHttpMonitorConfig() {
-  return {
-    method: 'GET',
-    url: '',
-    headers: {},
-    expectedStatusCodes: [200],
-    bodyMustContain: [],
-    bodyMustNotContain: [],
-    headerAssertions: []
-  };
-}
-
-function blankTcpMonitorConfig() {
-  return {
-    host: '',
-    port: 80
-  };
-}
-
-function blankUptimeMonitor() {
-  return {
-    id: '',
-    name: '',
-    type: 'http',
-    enabled: true,
-    intervalSec: 300,
-    timeoutMs: 10000,
-    latencyBudgetMs: 0,
-    http: blankHttpMonitorConfig(),
-    tcp: blankTcpMonitorConfig()
-  };
-}
-
-function normalizeUptimeMonitor(monitor = {}) {
-  const blank = blankUptimeMonitor();
-  const type = monitor.type === 'tcp' ? 'tcp' : 'http';
-  const httpConfig = monitor.http || monitor.config || {};
-  const tcpConfig = monitor.tcp || monitor.config || {};
-  return {
-    ...blank,
-    ...monitor,
-    id: String(monitor.id || createId('uptime')).trim(),
-    name: String(monitor.name || '').trim() || `${type.toUpperCase()} monitor`,
-    type,
-    enabled: monitor.enabled !== false,
-    intervalSec: Math.max(30, Number(monitor.intervalSec || blank.intervalSec) || blank.intervalSec),
-    timeoutMs: Math.max(1000, Number(monitor.timeoutMs || blank.timeoutMs) || blank.timeoutMs),
-    latencyBudgetMs: Math.max(0, Number(monitor.latencyBudgetMs || 0) || 0),
-    http: {
-      ...blankHttpMonitorConfig(),
-      ...httpConfig,
-      method: String(httpConfig.method || monitor.method || 'GET').toUpperCase() === 'HEAD' ? 'HEAD' : 'GET',
-      url: String(httpConfig.url || monitor.url || '').trim(),
-      headers: normalizeMonitorHeaders(httpConfig.headers || monitor.headers),
-      expectedStatusCodes: normalizeExpectedStatuses(httpConfig.expectedStatusCodes || monitor.expectedStatusCodes),
-      bodyMustContain: trimStringList(httpConfig.bodyMustContain || monitor.bodyMustContain),
-      bodyMustNotContain: trimStringList(httpConfig.bodyMustNotContain || monitor.bodyMustNotContain),
-      headerAssertions: normalizeHeaderAssertions(httpConfig.headerAssertions || monitor.headerAssertions)
-    },
-    tcp: {
-      ...blankTcpMonitorConfig(),
-      ...tcpConfig,
-      host: String(tcpConfig.host || monitor.host || '').trim(),
-      port: Math.max(1, Math.min(65535, Number(tcpConfig.port || monitor.port || 80) || 80))
-    }
-  };
-}
-
-function normalizeUptimeMonitors(monitors = []) {
-  if (!Array.isArray(monitors)) return [];
-  return monitors.map(normalizeUptimeMonitor);
-}
-
-function defaultRuntimeMonitorState() {
-  return {
-    status: 'idle',
-    consecutiveFailures: 0,
-    lastCheckAt: '',
-    lastSuccessAt: '',
-    lastFailureAt: '',
-    lastLatencyMs: null,
-    lastError: '',
-    nextCheckAt: '',
-    activeIncidentId: '',
-    incidentOpenSince: '',
-    syncWarning: '',
-    pausedAt: '',
-    summary: '',
-    checkCount: 0
-  };
-}
-
-function defaultUptimeRuntime() {
-  return {
-    version: 1,
-    heartbeatAt: '',
-    worker: {
-      active: false,
-      startedAt: '',
-      pid: process.pid,
-      mode: 'window',
-      lastConfigRefreshAt: '',
-      commandPollAt: '',
-      runLoopTickAt: '',
-      autostartEnabled: false,
-      syncWarning: ''
-    },
-    projects: {}
-  };
-}
-
-function normalizeRuntimeMonitorState(item = {}) {
-  return {
-    ...defaultRuntimeMonitorState(),
-    ...(item && typeof item === 'object' ? item : {}),
-    consecutiveFailures: Math.max(0, Number(item?.consecutiveFailures || 0) || 0),
-    checkCount: Math.max(0, Number(item?.checkCount || 0) || 0),
-    lastLatencyMs: item?.lastLatencyMs == null ? null : Math.max(0, Number(item.lastLatencyMs) || 0)
-  };
-}
-
-function normalizeUptimeRuntime(runtime = {}) {
-  const projects = runtime?.projects && typeof runtime.projects === 'object' ? runtime.projects : {};
-  return {
-    ...defaultUptimeRuntime(),
-    ...(runtime && typeof runtime === 'object' ? runtime : {}),
-    worker: {
-      ...defaultUptimeRuntime().worker,
-      ...(runtime?.worker && typeof runtime.worker === 'object' ? runtime.worker : {})
-    },
-    projects: Object.fromEntries(
-      Object.entries(projects).map(([projectId, projectState]) => [
-        String(projectId || '').trim(),
-        {
-          monitors: Object.fromEntries(
-            Object.entries(projectState?.monitors && typeof projectState.monitors === 'object' ? projectState.monitors : {}).map(
-              ([monitorId, monitorState]) => [String(monitorId || '').trim(), normalizeRuntimeMonitorState(monitorState)]
-            )
-          )
-        }
-      ])
-    )
-  };
-}
-
-async function ensureUptimeRoot() {
-  await fs.mkdir(path.join(getUptimeRootPath(), 'projects'), { recursive: true });
-}
-
-async function ensurePathDirectory(filePath) {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-}
-
-async function readJsonFileSafe(filePath, fallback) {
-  try {
-    const raw = await fs.readFile(filePath, 'utf8');
-    return JSON.parse(raw);
-  } catch {
-    return fallback;
-  }
-}
-
-async function writeJsonFilePretty(filePath, payload) {
-  await ensurePathDirectory(filePath);
-  await fs.writeFile(filePath, JSON.stringify(payload, null, 2));
-}
-
-async function readUptimeRuntime() {
-  if (uptimeRuntimeCache) return structuredClone(uptimeRuntimeCache);
-  await ensureUptimeRoot();
-  uptimeRuntimeCache = normalizeUptimeRuntime(await readJsonFileSafe(getUptimeRuntimePath(), defaultUptimeRuntime()));
-  return structuredClone(uptimeRuntimeCache);
-}
-
-async function writeUptimeRuntime(nextRuntime) {
-  uptimeRuntimeCache = normalizeUptimeRuntime(nextRuntime);
-  await writeJsonFilePretty(getUptimeRuntimePath(), uptimeRuntimeCache);
-  return structuredClone(uptimeRuntimeCache);
-}
-
-async function mutateUptimeRuntime(mutator) {
-  const current = await readUptimeRuntime();
-  const next = await mutator(structuredClone(current));
-  return writeUptimeRuntime(next || current);
-}
-
-function ensureProjectRuntimeState(runtime, projectId) {
-  const normalizedProjectId = String(projectId || '').trim();
-  if (!normalizedProjectId) return null;
-  if (!runtime.projects[normalizedProjectId]) runtime.projects[normalizedProjectId] = { monitors: {} };
-  return runtime.projects[normalizedProjectId];
-}
-
-function ensureRuntimeMonitorState(runtime, projectId, monitorId) {
-  const projectState = ensureProjectRuntimeState(runtime, projectId);
-  if (!projectState) return null;
-  const normalizedMonitorId = String(monitorId || '').trim();
-  if (!projectState.monitors[normalizedMonitorId]) {
-    projectState.monitors[normalizedMonitorId] = defaultRuntimeMonitorState();
-  } else {
-    projectState.monitors[normalizedMonitorId] = normalizeRuntimeMonitorState(projectState.monitors[normalizedMonitorId]);
-  }
-  return projectState.monitors[normalizedMonitorId];
-}
-
-async function appendNdjson(filePath, entry) {
-  await ensurePathDirectory(filePath);
-  await fs.appendFile(filePath, `${JSON.stringify(entry)}\n`, 'utf8');
-}
-
-async function readNdjsonTail(filePath, limit = UPTIME_HISTORY_LIMIT) {
-  try {
-    const raw = await fs.readFile(filePath, 'utf8');
-    return raw
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .slice(-limit)
-      .map((line) => {
-        try {
-          return JSON.parse(line);
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-
-function isWorkerMode() {
-  return process.argv.includes('--uptime-worker');
-}
 
 function isMcpAutostartMode() {
   return process.argv.includes(MCP_AUTOSTART_ARGUMENT);
-}
-
-function serviceModeLabel() {
-  return isWorkerMode() ? 'worker' : 'window';
 }
 
 function defaultSettings() {
@@ -4215,10 +2146,7 @@ function defaultSettings() {
     cloudWorkspaceCache: null,
     cloudWorkspaceCaches: {},
     mcpIntegration: null,
-    githubIntegration: null,
-    aiDeployments: [],
     projectLocalSettings: {},
-    uptimeMonitoring: { autostartEnabled: true, maximumConcurrency: 8 }
   };
 }
 
@@ -4246,10 +2174,8 @@ function normalizeProjectLocalSettings(projectLocalSettings = {}) {
 
 function normalizeStoredProject(project = {}) {
   const normalized = normalizeProjectImport(project);
-  return {
-    ...normalized,
-    uptimeMonitors: normalizeUptimeMonitors(project?.uptimeMonitors)
-  };
+  delete normalized.uptimeMonitors;
+  return normalized;
 }
 
 function projectLocalSettingsMap(settings = {}) {
@@ -4322,148 +2248,8 @@ async function writeSettings(nextSettings) {
     ...nextSettings
   };
   await fs.writeFile(getSettingsPath(), JSON.stringify(settingsCache, null, 2));
+  configureCloudSyncTimers(settingsCache);
   return structuredClone(settingsCache);
-}
-
-function normalizeGithubIntegration(input = {}) {
-  input = input || {};
-  return {
-    tokenEncrypted: String(input.tokenEncrypted || ''),
-    login: String(input.login || '').slice(0, 100),
-    name: String(input.name || '').slice(0, 160),
-    avatarUrl: String(input.avatarUrl || '').slice(0, 1000),
-    connectedAt: String(input.connectedAt || '')
-  };
-}
-
-function publicGithubIntegration(input = {}) {
-  const integration = normalizeGithubIntegration(input);
-  let error = '';
-  if (integration.tokenEncrypted) {
-    try {
-      if (!decryptGithubToken(integration.tokenEncrypted)) throw new Error('Empty credential');
-    } catch {
-      error = 'The saved GitHub credential could not be unlocked. Reconnect GitHub to restore repository access.';
-    }
-  }
-  return {
-    connected: Boolean(integration.tokenEncrypted && integration.login && !error),
-    needsReconnect: Boolean(error),
-    error,
-    login: integration.login,
-    name: integration.name,
-    avatarUrl: integration.avatarUrl,
-    connectedAt: integration.connectedAt
-  };
-}
-
-function encryptGithubToken(token) {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure credential storage is unavailable on this device.');
-  return safeStorage.encryptString(String(token)).toString('base64');
-}
-
-function decryptGithubToken(tokenEncrypted) {
-  if (!tokenEncrypted) return '';
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure credential storage is unavailable on this device.');
-  return safeStorage.decryptString(Buffer.from(tokenEncrypted, 'base64'));
-}
-
-async function githubToken(settings = null) {
-  const current = settings || await readSettings();
-  const integration = normalizeGithubIntegration(current.githubIntegration);
-  if (!integration.tokenEncrypted) throw new Error('Connect GitHub in Settings before using a repository source.');
-  try { return decryptGithubToken(integration.tokenEncrypted); }
-  catch { throw new Error('The saved GitHub credential could not be unlocked on this device. Reconnect GitHub.'); }
-}
-
-async function githubRequest(token, endpoint, { binary = false } = {}) {
-  const response = await fetch(new URL(endpoint, 'https://api.github.com'), {
-    redirect: 'follow',
-    headers: {
-      Accept: binary ? 'application/vnd.github+json' : 'application/vnd.github+json',
-      Authorization: `Bearer ${token}`,
-      'User-Agent': 'DeployerX',
-      'X-GitHub-Api-Version': '2026-03-10'
-    }
-  });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    if (response.status === 401) throw new Error('GitHub rejected this token. Reconnect your account.');
-    if (response.status === 403) throw new Error(body.message || 'GitHub denied access. Check token repository permissions.');
-    if (response.status === 404) throw new Error('GitHub repository or branch was not found, or the token cannot access it.');
-    throw new Error(String(body.message || `GitHub request failed (${response.status}).`).slice(0, 300));
-  }
-  return binary ? Buffer.from(await response.arrayBuffer()) : response.json();
-}
-
-function githubRepositoryName(value) {
-  const name = String(value || '').trim();
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(name)) throw new Error('Choose a valid GitHub repository.');
-  return name;
-}
-
-async function githubRepository(token, repository) {
-  const name = githubRepositoryName(repository);
-  return githubRequest(token, `/repos/${name.split('/').map(encodeURIComponent).join('/')}`);
-}
-
-async function githubCommit(token, repository, branch) {
-  const name = githubRepositoryName(repository);
-  const commit = await githubRequest(token, `/repos/${name.split('/').map(encodeURIComponent).join('/')}/commits/${encodeURIComponent(branch)}`);
-  return String(commit.sha || '');
-}
-
-async function connectGithubIntegration(input = {}) {
-  const token = String(input.token || '').trim();
-  if (!token) throw new Error('Enter a GitHub personal access token.');
-  const profile = await githubRequest(token, '/user');
-  if (!profile.login) throw new Error('GitHub did not return an account for this token.');
-  const settings = await readSettings();
-  const integration = normalizeGithubIntegration({
-    tokenEncrypted: encryptGithubToken(token),
-    login: profile.login,
-    name: profile.name,
-    avatarUrl: profile.avatar_url,
-    connectedAt: nowIso()
-  });
-  await writeSettings({ ...settings, githubIntegration: integration });
-  return publicGithubIntegration(integration);
-}
-
-async function disconnectGithubIntegration() {
-  const settings = await readSettings();
-  await writeSettings({ ...settings, githubIntegration: null });
-  return publicGithubIntegration();
-}
-
-async function listGithubRepositories() {
-  const settings = await readSettings();
-  const token = await githubToken(settings);
-  const repositories = [];
-  for (let page = 1; ; page += 1) {
-    const batch = await githubRequest(token, `/user/repos?affiliation=owner,collaborator,organization_member&sort=full_name&direction=asc&per_page=100&page=${page}`);
-    repositories.push(...batch.map((repository) => ({
-      id: String(repository.id),
-      fullName: String(repository.full_name || ''),
-      private: Boolean(repository.private),
-      defaultBranch: String(repository.default_branch || 'main'),
-      htmlUrl: String(repository.html_url || '')
-    })));
-    if (batch.length < 100) break;
-  }
-  return repositories.filter((repository) => repository.fullName);
-}
-
-async function downloadGithubArchive(repository, branch, destinationPath) {
-  const settings = await readSettings();
-  const token = await githubToken(settings);
-  const name = githubRepositoryName(repository);
-  const selectedBranch = String(branch || (await githubRepository(token, name)).default_branch || 'main');
-  const commit = await githubCommit(token, name, selectedBranch);
-  const archive = await githubRequest(token, `/repos/${name.split('/').map(encodeURIComponent).join('/')}/zipball/${encodeURIComponent(commit)}`, { binary: true });
-  await fs.mkdir(path.dirname(destinationPath), { recursive: true });
-  await fs.writeFile(destinationPath, archive, { mode: 0o600 });
-  return { branch: selectedBranch, commit };
 }
 
 async function saveFirebaseConfig(config) {
@@ -4703,12 +2489,23 @@ async function readJsonResponse(response) {
 }
 
 async function fetchJson(url, options = {}) {
+  return firestoreQuotaGuard.request(url, () => fetchJsonRequest(url, options));
+}
+
+async function fetchJsonRequest(url, options = {}) {
   const response = await fetch(url, options);
   const body = await readJsonResponse(response);
   if (!response.ok) {
     const error = new Error(firebaseErrorMessage(body));
     error.status = response.status;
     error.body = body;
+    const retryAfter = response.headers?.get('retry-after');
+    if (retryAfter) {
+      const seconds = Number(retryAfter);
+      error.retryAfterMs = Number.isFinite(seconds)
+        ? Math.max(0, seconds * 1000)
+        : Math.max(0, Date.parse(retryAfter) - Date.now()) || 0;
+    }
     throw error;
   }
   return body;
@@ -4815,19 +2612,13 @@ function showMainWindow() {
 }
 
 function openExistingMainWindow(argv = []) {
-  if (!app.isReady() || !mainWindow || mainWindow.isDestroyed()) {
+  if (argv.includes(MCP_AUTOSTART_ARGUMENT)) return;
+  if (!desktopStartupReady) {
     pendingSecondInstanceArguments = argv;
     return;
   }
 
   showMainWindow();
-  const uptimeTarget = parseUptimeNavigationArgument(argv);
-  if (!uptimeTarget) return;
-  const navigate = () => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('uptime:navigate', uptimeTarget);
-  };
-  if (mainWindow.webContents.isLoadingMainFrame()) mainWindow.webContents.once('did-finish-load', navigate);
-  else navigate();
 }
 
 function createTray() {
@@ -5743,189 +3534,13 @@ function workspaceControlCloudDocument(type, record) {
   };
 }
 
-function aiDeploymentsFromSettings(settings = {}) {
-  return (Array.isArray(settings.aiDeployments) ? settings.aiDeployments : [])
-    .map(normalizeAiDeployment)
-    .filter((deployment) => deployment.id && deployment.name);
-}
-
-function aiDeploymentWorkspaceId(settings) {
-  return settings.mode === 'cloud' ? String(settings.activeTeamId || '') : 'local';
-}
-
-async function readAiDeploymentWorkspace(settings) {
-  const workspaceId = aiDeploymentWorkspaceId(settings);
-  const store = workspaceId ? await readCurrentStore() : { projects: [] };
-  if (aiDeploymentWorkspaceId(await readSettings()) !== workspaceId) throw new Error('Workspace changed. Reopen Deployments and try again.');
-  return { workspaceId, projectIds: new Set((store.projects || []).map((project) => String(project.id))) };
-}
-
-function aiDeploymentBelongsToWorkspace(deployment, workspace) {
-  if (!workspace.workspaceId) return false;
-  return deployment.workspaceId
-    ? deployment.workspaceId === workspace.workspaceId
-    : workspace.projectIds.has(deployment.projectId);
-}
-
-let aiDeploymentSettingsQueue = Promise.resolve();
-function queueAiDeploymentSettings(operation) {
-  const pending = aiDeploymentSettingsQueue.then(operation);
-  aiDeploymentSettingsQueue = pending.catch(() => {});
-  return pending;
-}
-function listAiDeployments() { return queueAiDeploymentSettings(readAiDeployments); }
-function saveAiDeployment(input) { return queueAiDeploymentSettings(() => saveAiDeploymentSettings(input)); }
-function deleteAiDeployment(id) { return queueAiDeploymentSettings(() => deleteAiDeploymentSettings(id)); }
-function updateAiDeploymentStatus(...args) { return queueAiDeploymentSettings(() => writeAiDeploymentStatus(...args)); }
-
-async function readAiDeployments() {
-  const settings = await readSettings();
-  const workspace = await readAiDeploymentWorkspace(settings);
-  const activeIds = new Set([...activeAiDeployments.values()].map((run) => run.deploymentId));
-  let changed = false;
-  const deployments = aiDeploymentsFromSettings(settings).map((deployment) => {
-    if (!aiDeploymentBelongsToWorkspace(deployment, workspace)) return deployment;
-    // Assign legacy records only when their server belongs to this workspace.
-    if (!deployment.workspaceId) {
-      deployment = { ...deployment, workspaceId: workspace.workspaceId };
-      changed = true;
-    }
-    if (activeIds.has(deployment.id)) {
-      const [runId, active] = [...activeAiDeployments.entries()].find(([, run]) => run.deploymentId === deployment.id);
-      return { ...deployment, runs: deployment.runs.map((run) => run.id === runId ? { ...run, log: active.log, percent: active.percent, message: active.label, sessionId: active.sessionId } : run) };
-    }
-    if (deployment.status !== 'running') return deployment;
-    changed = true;
-    const interruptedAt = nowIso();
-    const interruption = `[${interruptedAt}] ERROR Deployment was interrupted before it completed.`;
-    const interruptedLog = `${deployment.log}${deployment.log ? '\n' : ''}${interruption}`;
-    return normalizeAiDeployment({
-      ...deployment,
-      status: 'failed',
-      lastMessage: 'Deployment was interrupted before it completed.',
-      log: interruptedLog,
-      runs: deployment.runs.map((run, index) => index || run.status !== 'running' ? run : {
-        ...run,
-        status: 'failed',
-        completedAt: interruptedAt,
-        message: 'Deployment was interrupted before it completed.',
-        log: interruptedLog
-      }),
-      updatedAt: interruptedAt
-    });
-  });
-  if (changed) await writeSettings({ ...await readSettings(), aiDeployments: deployments });
-  return deployments.filter((deployment) => aiDeploymentBelongsToWorkspace(deployment, workspace));
-}
-
-async function saveAiDeploymentSettings(input = {}) {
-  let deployment = validateAiDeployment(input);
-  let settings = await readSettings();
-  const workspace = await readAiDeploymentWorkspace(settings);
-  const existing = aiDeploymentsFromSettings(settings).find((item) => item.id === deployment.id);
-  if (existing && !aiDeploymentBelongsToWorkspace(existing, workspace)) throw new Error('Deployment was not found in this workspace.');
-  if (!workspace.projectIds.has(deployment.projectId)) throw new Error('Selected server is not available in this workspace.');
-  if (deployment.sourceType === 'github') {
-    const token = await githubToken(settings);
-    const repository = await githubRepository(token, deployment.githubRepo);
-    const branch = deployment.githubBranch || String(repository.default_branch || 'main');
-    deployment = normalizeAiDeployment({
-      ...deployment,
-      githubBranch: branch,
-      githubLastCommit: deployment.githubLastCommit || await githubCommit(token, deployment.githubRepo, branch)
-    });
-  }
-  settings = await readSettings();
-  if (aiDeploymentWorkspaceId(settings) !== workspace.workspaceId) throw new Error('Workspace changed. Reopen Deployments and try again.');
-  const deployments = aiDeploymentsFromSettings(settings);
-  const existingIndex = deployments.findIndex((item) => item.id === deployment.id);
-  const timestamp = nowIso();
-  const saved = normalizeAiDeployment({
-    ...deployment,
-    workspaceId: workspace.workspaceId,
-    id: deployment.id || createId('ai-deployment'),
-    createdAt: existingIndex >= 0 ? deployments[existingIndex].createdAt : timestamp,
-    updatedAt: timestamp
-  });
-  if (existingIndex >= 0) deployments[existingIndex] = saved;
-  else deployments.unshift(saved);
-  await writeSettings({ ...settings, aiDeployments: deployments });
-  return saved;
-}
-
-async function writeAiDeploymentGithubCommit(id, commit) {
-  const settings = await readSettings();
-  const deployments = aiDeploymentsFromSettings(settings);
-  const index = deployments.findIndex((item) => item.id === String(id || ''));
-  if (index < 0 || !commit) return null;
-  deployments[index] = normalizeAiDeployment({ ...deployments[index], githubLastCommit: commit, updatedAt: nowIso() });
-  await writeSettings({ ...settings, aiDeployments: deployments });
-  return deployments[index];
-}
-
-function updateAiDeploymentGithubCommit(id, commit) {
-  return queueAiDeploymentSettings(() => writeAiDeploymentGithubCommit(id, commit));
-}
-
-async function deleteAiDeploymentSettings(id) {
-  const deploymentId = String(id || '').trim();
-  if (!deploymentId) throw new Error('Deployment is required.');
-  if ([...activeAiDeployments.values()].some((run) => run.deploymentId === deploymentId)) {
-    throw new Error('Stop the running deployment before deleting it.');
-  }
-  const settings = await readSettings();
-  const workspace = await readAiDeploymentWorkspace(settings);
-  const deployments = aiDeploymentsFromSettings(settings);
-  const deployment = deployments.find((item) => item.id === deploymentId);
-  if (!deployment || !aiDeploymentBelongsToWorkspace(deployment, workspace)) throw new Error('Deployment was not found in this workspace.');
-  const nextDeployments = deployments.filter((item) => item.id !== deploymentId);
-  if (nextDeployments.length === deployments.length) throw new Error('Deployment was not found.');
-  await writeSettings({ ...await readSettings(), aiDeployments: nextDeployments });
-  return true;
-}
-
-async function writeAiDeploymentStatus(id, status, message = '', log, runId = '') {
-  const settings = await readSettings();
-  const deployments = aiDeploymentsFromSettings(settings);
-  const index = deployments.findIndex((item) => item.id === String(id || ''));
-  if (index < 0) return null;
-  const timestamp = nowIso();
-  const runs = [...deployments[index].runs];
-  const savedRunIndex = runs.findIndex((run) => run.id === String(runId || ''));
-  if (runId) {
-    const savedRun = savedRunIndex >= 0 ? runs[savedRunIndex] : null;
-    const nextRun = {
-      id: runId,
-      startedAt: savedRun?.startedAt || timestamp,
-      completedAt: status === 'running' ? '' : timestamp,
-      status,
-      message,
-      sessionId: activeAiDeployments.get(runId)?.sessionId || savedRun?.sessionId || '',
-      percent: status === 'successful' ? 100 : activeAiDeployments.get(runId)?.percent || savedRun?.percent || 0,
-      log: log === undefined ? savedRun?.log || '' : log
-    };
-    if (savedRunIndex >= 0) runs[savedRunIndex] = nextRun;
-    else runs.unshift(nextRun);
-  }
-  deployments[index] = normalizeAiDeployment({
-    ...deployments[index],
-    status,
-    lastRunAt: status === 'running' ? timestamp : deployments[index].lastRunAt,
-    lastMessage: message,
-    log: log === undefined ? deployments[index].log : log,
-    runs,
-    updatedAt: timestamp
-  });
-  await writeSettings({ ...settings, aiDeployments: deployments });
-  return deployments[index];
-}
-
 function workspaceControlCloudRecord(document) {
   if (!document?.encryptedPayload || !cloudUnlock.key || !SHARED_CONTROL_ENTITY_TYPES.includes(document.entityType)) return null;
   try {
     const record = decryptJsonWithKey(document.encryptedPayload, cloudUnlock.key);
     if (!record?.id || String(record.id) !== String(document.entityId || '')) return null;
-    return { type: document.entityType, record };
+    const projected = projectWorkspaceControlRecord(document.entityType, record);
+    return projected ? { type: document.entityType, record: projected } : null;
   } catch {
     return null;
   }
@@ -5973,14 +3588,14 @@ async function syncWorkspaceControlChangesToCloud(changes = []) {
 
 async function syncWorkspaceControlFromCloud(workspaceId, { force = false } = {}) {
   const tenant = String(workspaceId || '');
-  if (!tenant || !backupControlDatabase) return;
+  if (!tenant || !databaseControlStore) return;
   const settings = await readSettings();
   if (!workspaceControlContextIsCurrent(tenant, settings)) return;
   if (!force && Date.now() - Number(workspaceControlLastSyncAt.get(tenant) || 0) < 3000) return;
   if (workspaceControlSyncPromises.has(tenant)) return workspaceControlSyncPromises.get(tenant);
   const syncPromise = (async () => {
     await ensureActiveTeamUnlocked();
-    const database = getBackupControlDatabase();
+    const database = getControlDatabase();
     const remoteItems = (await listCollection(['teams', tenant, WORKSPACE_CONTROL_CLOUD_COLLECTION]))
       .map(workspaceControlCloudRecord)
       .filter(Boolean);
@@ -6008,7 +3623,7 @@ async function syncWorkspaceControlFromCloud(workspaceId, { force = false } = {}
 }
 
 async function logWorkspaceControlSyncFailure(error, workspaceId = '') {
-  return getBackupLogStore().logger({ workspaceId: workspaceId || 'local', component: 'workspace-control-sync' }).warn(
+  return getDatabaseLogStore().logger({ workspaceId: workspaceId || 'local', component: 'workspace-control-sync' }).warn(
     'Workspace configuration synchronization remains pending.',
     { code: error?.code || 'WORKSPACE_CONTROL_SYNC_PENDING' }
   ).catch(() => {});
@@ -6333,12 +3948,13 @@ function mcpLinuxAutostartEntry() {
 
 async function setMcpAutostartEnabled(enabled) {
   if (process.platform === 'win32' || process.platform === 'darwin') {
-    const loginItem = buildLoginItemSettings({
-      enabled,
-      execPath: process.execPath,
+    const loginItem = {
+      openAtLogin: Boolean(enabled),
+      openAsHidden: true,
+      path: process.execPath,
       args: buildMcpAutostartArgs(),
-      name: process.platform === 'win32' ? MCP_LOGIN_ITEM_NAME : ''
-    });
+      ...(process.platform === 'win32' ? { name: MCP_LOGIN_ITEM_NAME } : {})
+    };
     app.setLoginItemSettings(loginItem);
     return Boolean(app.getLoginItemSettings({ path: loginItem.path, args: loginItem.args }).openAtLogin);
   }
@@ -6353,8 +3969,8 @@ async function setMcpAutostartEnabled(enabled) {
   return true;
 }
 
-async function enableMcpAutostartForConnectedClients() {
-  const clients = await listMcpClients();
+async function enableMcpAutostartForConnectedClients(knownClients) {
+  const clients = knownClients || await listMcpClients();
   if (!clients.some((client) => client.connected)) return false;
   return setMcpAutostartEnabled(true);
 }
@@ -6449,486 +4065,12 @@ async function createAndPersistMcpToken(config = {}) {
   return { token, tokenEncrypted, recovered: true };
 }
 
-const UPTIME_CLOUD_COLLECTIONS = Object.freeze({
-  monitors: 'uptimeMonitors',
-  checks: 'uptimeCheckWindows',
-  incidents: 'uptimeIncidents',
-  maintenance: 'uptimeMaintenance'
-});
-const uptimeCloudSyncPromises = new Map();
-const uptimeCloudLastSyncAt = new Map();
-const UPTIME_CLOUD_SYNC_INTERVAL_MS = 30000;
-
-function uptimeCloudRecordForSave(record, documentId = record?.id) {
-  const id = String(documentId || '').trim();
-  if (!id || !cloudUnlock.key) throw new Error('The Uptime Monitor workspace is not unlocked.');
-  return {
-    id,
-    revision: Math.max(1, Number(record?.revision) || 1),
-    updatedAt: String(record?.updatedAt || record?.completedAt || nowIso()),
-    deletedAt: record?.deletedAt || null,
-    encryptedPayload: encryptJsonWithKey(record, cloudUnlock.key),
-    secretStorage: 'workspace-auth-v2'
-  };
-}
-
-function uptimeWorkspaceContextIsCurrent(context, settings) {
-  const expectedWorkspaceId = settings.mode === 'cloud' ? String(settings.activeTeamId || '') : 'local';
-  return String(context?.workspaceId || '') === expectedWorkspaceId;
-}
-
-function uptimeCloudRecordForRead(document) {
-  if (!document?.encryptedPayload || !cloudUnlock.key) return null;
-  try {
-    const record = decryptJsonWithKey(document.encryptedPayload, cloudUnlock.key);
-    const documentId = firestoreDocumentId(document);
-    if (!record?.id || (document.id && String(document.id) !== String(documentId))) return null;
-    return record;
-  } catch {
-    return null;
-  }
-}
-
-function uptimeRecordTimestamp(record) {
-  return Date.parse(record?.updatedAt || record?.completedAt || record?.createdAt || '') || 0;
-}
-
-function compareUptimeRecords(left, right) {
-  const timeDifference = uptimeRecordTimestamp(left) - uptimeRecordTimestamp(right);
-  if (timeDifference) return timeDifference;
-  return (Number(left?.revision) || 0) - (Number(right?.revision) || 0);
-}
-
-function uptimeCheckWindowId(monitorId, probeId, hour) {
-  const suffix = crypto.createHash('sha256').update(`${String(probeId || 'local-windows')}:${hour}`).digest('hex').slice(0, 24);
-  return `${String(monitorId || '').slice(0, 160)}_${suffix}`;
-}
-
-function compactUptimeCheck(check) {
-  return {
-    id: check.id,
-    monitorId: check.monitorId,
-    probeId: check.probeId,
-    scheduledAt: check.scheduledAt,
-    startedAt: check.startedAt,
-    completedAt: check.completedAt,
-    outcome: check.outcome,
-    latencyMs: check.latencyMs,
-    statusCode: check.statusCode,
-    failureCategory: check.failureCategory || '',
-    summary: check.summary || '',
-    details: {}
-  };
-}
-
-function uptimeCheckWindows(monitorId, probeId, checks = []) {
-  const selected = checks
-    .filter((check) => String(check.monitorId) === String(monitorId) && String(check.probeId) === String(probeId))
-    .sort((left, right) => Date.parse(left.completedAt) - Date.parse(right.completedAt));
-  const grouped = new Map();
-  for (const check of selected) {
-    const hour = String(check.completedAt || '').slice(0, 13);
-    if (!hour) continue;
-    if (!grouped.has(hour)) grouped.set(hour, []);
-    grouped.get(hour).push(compactUptimeCheck(check));
-  }
-  return [...grouped.entries()].map(([hour, windowChecks]) => ({
-    id: uptimeCheckWindowId(monitorId, probeId, hour),
-    monitorId: String(monitorId),
-    probeId: String(probeId),
-    hour,
-    revision: windowChecks.length,
-    updatedAt: windowChecks.at(-1).completedAt,
-    checks: windowChecks
-  }));
-}
-
-async function writeUptimeCloudRecord(context, collection, record, documentId = record?.id) {
-  if (!record) return null;
-  const settings = await readSettings();
-  if (settings.mode !== 'cloud') return null;
-  if (!uptimeWorkspaceContextIsCurrent(context, settings)) {
-    throw Object.assign(new Error('The Uptime Monitor workspace changed. Refreshing the worker is required.'), { code: 'UPTIME_WORKSPACE_CHANGED' });
-  }
-  await ensureActiveTeamUnlocked();
-  const id = String(documentId || '').trim();
-  const pathSegments = ['teams', context.workspaceId, collection, id];
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const currentDocument = await getDoc(pathSegments);
-    const currentRecord = uptimeCloudRecordForRead(currentDocument);
-    if (currentRecord && compareUptimeRecords(currentRecord, record) > 0) return currentDocument;
-    try {
-      return await patchDoc(
-        pathSegments,
-        uptimeCloudRecordForSave(record, id),
-        { precondition: currentDocument?.__updateTime ? { updateTime: currentDocument.__updateTime } : { exists: false } }
-      );
-    } catch (error) {
-      if (![409, 412].includes(Number(error?.status)) || attempt === 2) throw error;
-    }
-  }
-  return null;
-}
-
-async function syncUptimeTransitionToCloud(context, transition = {}) {
-  const settings = await readSettings();
-  if (settings.mode !== 'cloud') return;
-  let currentWindow = null;
-  if (transition.check) {
-    const database = getUptimeControlDatabaseV2();
-    const from = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const checks = await database.listChecks(context.workspaceId, transition.check.monitorId, { from, limit: 100000 });
-    const windows = uptimeCheckWindows(transition.check.monitorId, transition.check.probeId, checks);
-    currentWindow = windows.find((window) => window.hour === String(transition.check.completedAt || '').slice(0, 13));
-  }
-  // Finish async preparation before starting writes so Promise.all handles every rejection immediately.
-  const writes = [];
-  if (transition.monitor) writes.push(writeUptimeCloudRecord(context, UPTIME_CLOUD_COLLECTIONS.monitors, transition.monitor));
-  if (currentWindow) writes.push(writeUptimeCloudRecord(context, UPTIME_CLOUD_COLLECTIONS.checks, currentWindow));
-  if (transition.incident) writes.push(writeUptimeCloudRecord(context, UPTIME_CLOUD_COLLECTIONS.incidents, transition.incident));
-  if (transition.maintenance) writes.push(writeUptimeCloudRecord(context, UPTIME_CLOUD_COLLECTIONS.maintenance, transition.maintenance));
-  await Promise.all(writes);
-}
-
-async function syncUptimeWorkspaceFromCloud(context, { force = false } = {}) {
-  const settings = await readSettings();
-  if (settings.mode !== 'cloud') return;
-  if (!uptimeWorkspaceContextIsCurrent(context, settings)) return;
-  if (!force && Date.now() - Number(uptimeCloudLastSyncAt.get(context.workspaceId) || 0) < UPTIME_CLOUD_SYNC_INTERVAL_MS) return;
-  if (uptimeCloudSyncPromises.has(context.workspaceId)) return uptimeCloudSyncPromises.get(context.workspaceId);
-  uptimeCloudLastSyncAt.set(context.workspaceId, Date.now());
-  const syncPromise = (async () => {
-    await ensureActiveTeamUnlocked();
-    const database = getUptimeControlDatabaseV2();
-    const collectionEntries = Object.entries(UPTIME_CLOUD_COLLECTIONS);
-    const remoteDocuments = Object.fromEntries(await Promise.all(collectionEntries.map(async ([kind, collection]) => [
-      kind,
-      (await listCollection(['teams', context.workspaceId, collection])).map(uptimeCloudRecordForRead).filter(Boolean)
-    ])));
-    const expiredCheckWindowCutoff = Date.now() - 26 * 60 * 60 * 1000;
-    for (const window of remoteDocuments.checks.filter((item) => uptimeRecordTimestamp(item) < expiredCheckWindowCutoff)) {
-      await deleteDoc(['teams', context.workspaceId, UPTIME_CLOUD_COLLECTIONS.checks, String(window.id)]);
-    }
-    remoteDocuments.checks = remoteDocuments.checks.filter((item) => uptimeRecordTimestamp(item) >= expiredCheckWindowCutoff);
-
-    const localMonitors = await database.listMonitors(context.workspaceId, { includeDeleted: true, limit: 10000 });
-    const localMonitorMap = new Map(localMonitors.map((monitor) => [String(monitor.id), monitor]));
-    const remoteMonitorMap = new Map(remoteDocuments.monitors.map((monitor) => [String(monitor.id), monitor]));
-    for (const remote of remoteDocuments.monitors) {
-      const local = localMonitorMap.get(String(remote.id));
-      if (!local || compareUptimeRecords(remote, local) > 0) {
-        await database.upsertMonitorSnapshot(context.workspaceId, remote);
-        localMonitorMap.set(String(remote.id), remote);
-      }
-    }
-    for (const local of localMonitors) {
-      const remote = remoteMonitorMap.get(String(local.id));
-      if (!remote || compareUptimeRecords(local, remote) > 0) {
-        await writeUptimeCloudRecord(context, UPTIME_CLOUD_COLLECTIONS.monitors, local);
-      }
-    }
-
-    for (const window of remoteDocuments.checks) {
-      if (!localMonitorMap.has(String(window.monitorId))) continue;
-      for (const check of Array.isArray(window.checks) ? window.checks : []) {
-        await database.upsertCheckSnapshot(context.workspaceId, check);
-      }
-    }
-    const remoteCheckWindowMap = new Map(remoteDocuments.checks.map((window) => [String(window.id), window]));
-    const checkRangeStart = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    for (const monitor of await database.listMonitors(context.workspaceId, { includeDeleted: true, limit: 10000 })) {
-      const checks = await database.listChecks(context.workspaceId, monitor.id, { from: checkRangeStart, limit: 100000 });
-      const probeIds = [...new Set(checks.map((check) => String(check.probeId)).filter(Boolean))];
-      for (const probeId of probeIds) {
-        for (const window of uptimeCheckWindows(monitor.id, probeId, checks)) {
-          const remote = remoteCheckWindowMap.get(String(window.id));
-          if (!remote || compareUptimeRecords(window, remote) > 0) {
-            await writeUptimeCloudRecord(context, UPTIME_CLOUD_COLLECTIONS.checks, window);
-          }
-        }
-      }
-    }
-
-    const localIncidents = await database.listIncidents(context.workspaceId, { limit: 10000 });
-    const localIncidentMap = new Map(localIncidents.map((incident) => [String(incident.id), incident]));
-    const remoteIncidentMap = new Map(remoteDocuments.incidents.map((incident) => [String(incident.id), incident]));
-    for (const remote of remoteDocuments.incidents) {
-      const local = localIncidentMap.get(String(remote.id));
-      if (!local || compareUptimeRecords(remote, local) > 0) await database.upsertIncidentSnapshot(context.workspaceId, remote);
-    }
-    for (const local of localIncidents) {
-      const remote = remoteIncidentMap.get(String(local.id));
-      if (!remote || compareUptimeRecords(local, remote) > 0) {
-        await writeUptimeCloudRecord(context, UPTIME_CLOUD_COLLECTIONS.incidents, local);
-      }
-    }
-
-    const localMaintenance = await database.listMaintenanceWindows(context.workspaceId, { includeDeleted: true, limit: 10000 });
-    const localMaintenanceMap = new Map(localMaintenance.map((window) => [String(window.id), window]));
-    const remoteMaintenanceMap = new Map(remoteDocuments.maintenance.map((window) => [String(window.id), window]));
-    for (const remote of remoteDocuments.maintenance) {
-      const local = localMaintenanceMap.get(String(remote.id));
-      if (!local || compareUptimeRecords(remote, local) > 0) await database.upsertMaintenanceSnapshot(context.workspaceId, remote);
-    }
-    for (const local of localMaintenance) {
-      const remote = remoteMaintenanceMap.get(String(local.id));
-      if (!remote || compareUptimeRecords(local, remote) > 0) {
-        await writeUptimeCloudRecord(context, UPTIME_CLOUD_COLLECTIONS.maintenance, local);
-      }
-    }
-  })().finally(() => uptimeCloudSyncPromises.delete(context.workspaceId));
-  uptimeCloudSyncPromises.set(context.workspaceId, syncPromise);
-  return syncPromise;
-}
-
-function setUptimeCloudSyncWarning(error) {
-  uptimeWorkerState.syncWarning = `Workspace uptime synchronization is pending: ${String(error?.message || error || 'Cloud service unavailable.').slice(0, 500)}`;
-}
-
-function clearUptimeCloudSyncWarning() {
-  if (String(uptimeWorkerState.syncWarning || '').startsWith('Workspace uptime synchronization is pending:')) {
-    uptimeWorkerState.syncWarning = '';
-  }
-}
-
-async function syncUptimeWorkspaceBestEffort(context, options = {}) {
-  try {
-    await syncUptimeWorkspaceFromCloud(context, options);
-    clearUptimeCloudSyncWarning();
-    return true;
-  } catch (error) {
-    setUptimeCloudSyncWarning(error);
-    return false;
-  }
-}
-
-async function syncUptimeTransitionBestEffort(context, transition = {}) {
-  try {
-    await syncUptimeTransitionToCloud(context, transition);
-    clearUptimeCloudSyncWarning();
-    return true;
-  } catch (error) {
-    setUptimeCloudSyncWarning(error);
-    return false;
-  }
-}
-
-function queueUptimeWorkspaceSync(context, options = {}) {
-  setImmediate(() => syncUptimeWorkspaceBestEffort(context, options).catch(() => {}));
-}
-
-function queueUptimeTransitionSync(context, transition = {}, { wait = false } = {}) {
-  const sync = () => syncUptimeTransitionBestEffort(context, transition);
-  if (wait) return sync();
-  setImmediate(() => sync().catch(() => {}));
-  return null;
-}
-
-async function listUptimeMonitorsOperation(options = {}) {
-  const context = await uptimeOperationalContext();
-  queueUptimeWorkspaceSync(context);
-  await syncUptimeWorkspaceBestEffort(context);
-  return getUptimeControlDatabaseV2().listMonitors(context.workspaceId, options);
-}
-
-async function getUptimeMonitorOperation(payload = {}) {
-  const context = await uptimeOperationalContext();
-  queueUptimeWorkspaceSync(context);
-  await syncUptimeWorkspaceBestEffort(context);
-  return getUptimeControlDatabaseV2().getMonitor(context.workspaceId, payload.id, { includeDeleted: payload.includeDeleted === true });
-}
-
-async function createUptimeMonitorOperation(input = {}) {
-  const context = await uptimeOperationalContext();
-  const prepared = await prepareUptimeMonitorForSave(context, input);
-  let monitor;
-  try {
-    if (!Object.prototype.hasOwnProperty.call(prepared.payload, 'nextCheckAt')) {
-      const disabled = ['paused', 'disabled'].includes(String(prepared.payload.state || '').toLowerCase());
-      prepared.payload.nextCheckAt = disabled
-        ? null
-        : new Date(Date.now() + Number(prepared.payload.timeoutMs || 10000) + 5000).toISOString();
-    }
-    monitor = await getUptimeControlDatabaseV2().createMonitor(context.workspaceId, context.actorId, prepared.payload);
-  } catch (error) {
-    await cleanupUptimeSecretReferences(context, prepared.createdSecretRefIds);
-    throw error;
-  }
-  let transition = null;
-  if (monitor.state === 'enabled') {
-    transition = await executeUptimeMonitorCheck({
-      controlDatabase: getUptimeControlDatabaseV2(),
-      incidentPolicy: uptimeIncidentPolicyService,
-      workspaceId: context.workspaceId,
-      actorId: context.actorId,
-      monitor,
-      secretResolver: (secretRefId) => getBackupSecretStore().resolve({ workspaceId: context.workspaceId, id: secretRefId }),
-      probeId: `local-windows:${backupDeviceId || process.pid}`,
-      scheduledAt: nowIso()
-    });
-    monitor = transition.monitor;
-  }
-  await queueUptimeTransitionSync(context, transition || { monitor }, { wait: true });
-  emitUptimeEvent('uptime:monitor-created', { monitorId: monitor.id });
-  await maybeStartDetachedUptimeWorker().catch(() => {});
-  return monitor;
-}
-
-async function updateUptimeMonitorOperation(input = {}) {
-  const context = await uptimeOperationalContext();
-  const database = getUptimeControlDatabaseV2();
-  const current = await database.getMonitor(context.workspaceId, input.id);
-  if (!current) throw Object.assign(new Error('Monitor was not found.'), { code: 'UPTIME_MONITOR_NOT_FOUND' });
-  const prepared = await prepareUptimeMonitorForSave(context, input, current);
-  try {
-    const monitor = await database.updateMonitor(context.workspaceId, context.actorId, current.id, prepared.payload, input.revision);
-    const previousRefs = Object.values(current.config?.secretHeaderRefs || {});
-    const currentRefs = new Set(Object.values(monitor.config?.secretHeaderRefs || {}).map(String));
-    await cleanupUptimeSecretReferences(context, previousRefs.filter((id) => !currentRefs.has(String(id))));
-    if (monitor.state === 'enabled') await maybeStartDetachedUptimeWorker().catch(() => {});
-    await queueUptimeTransitionSync(context, { monitor }, { wait: true });
-    emitUptimeEvent('uptime:monitor-updated-v2', { monitorId: monitor.id });
-    return monitor;
-  } catch (error) {
-    await cleanupUptimeSecretReferences(context, prepared.createdSecretRefIds);
-    throw error;
-  }
-}
-
-async function deleteUptimeMonitorOperation(payload = {}) {
-  const context = await uptimeOperationalContext();
-  const database = getUptimeControlDatabaseV2();
-  const current = await database.getMonitor(context.workspaceId, payload.id);
-  if (!current) return { id: String(payload.id || ''), deleted: false, absent: true };
-  const result = await database.deleteMonitor(context.workspaceId, context.actorId, current.id, payload.revision);
-  if (result.deleted) {
-    const deletedMonitor = await database.getMonitor(context.workspaceId, current.id, { includeDeleted: true });
-    await queueUptimeTransitionSync(context, { monitor: deletedMonitor }, { wait: true });
-    await cleanupUptimeSecretReferences(context, Object.values(current.config?.secretHeaderRefs || {}));
-    emitUptimeEvent('uptime:monitor-deleted-v2', { monitorId: current.id });
-  }
-  return result;
-}
-
-async function testUptimeMonitorOperation(input = {}) {
-  const context = await uptimeOperationalContext();
-  const current = input.id ? await getUptimeControlDatabaseV2().getMonitor(context.workspaceId, input.id) : null;
-  const prepared = prepareUptimeMonitorForTest(context, input, current);
-  return runMonitorCheck(prepared.monitor, { secretResolver: prepared.secretResolver });
-}
-
-async function runUptimeMonitorNowOperation(payload = {}) {
-  const context = await uptimeOperationalContext();
-  const database = getUptimeControlDatabaseV2();
-  const monitor = await database.getMonitor(context.workspaceId, payload.id);
-  if (!monitor) throw Object.assign(new Error('Monitor was not found.'), { code: 'UPTIME_MONITOR_NOT_FOUND' });
-  if (monitor.state !== 'enabled') throw Object.assign(new Error('Enable the monitor before running it.'), { code: 'UPTIME_MONITOR_NOT_ENABLED' });
-  const scheduledAt = nowIso();
-  const leased = await database.updateMonitor(context.workspaceId, context.actorId, monitor.id, {
-    nextCheckAt: new Date(Date.now() + Number(monitor.timeoutMs || 10000) + 5000).toISOString()
-  }, monitor.revision);
-  const transition = await executeUptimeMonitorCheck({
-    controlDatabase: database,
-    incidentPolicy: uptimeIncidentPolicyService,
-    workspaceId: context.workspaceId,
-    actorId: context.actorId,
-    monitor: leased,
-    secretResolver: (secretRefId) => getBackupSecretStore().resolve({ workspaceId: context.workspaceId, id: secretRefId }),
-    probeId: `local-windows:${backupDeviceId || process.pid}`,
-    scheduledAt
-  });
-  await queueUptimeTransitionSync(context, transition, { wait: true });
-  await maybeStartDetachedUptimeWorker().catch(() => {});
-  emitUptimeEvent('uptime:monitor-run-completed-v2', { monitorId: monitor.id });
-  return { queued: false, completed: true, monitorId: monitor.id, revision: transition.monitor.revision };
-}
-
-async function acknowledgeUptimeIncidentOperation(payload = {}) {
-  const context = await uptimeOperationalContext();
-  if (!uptimeIncidentPolicyService) throw new Error('Uptime incident policy is not initialized.');
-  const incident = await uptimeIncidentPolicyService.acknowledge(context.workspaceId, context.actorId, payload.id, payload.revision, payload.note);
-  if (!incident) throw Object.assign(new Error('Incident was not found.'), { code: 'UPTIME_INCIDENT_NOT_FOUND' });
-  await queueUptimeTransitionSync(context, { incident }, { wait: true });
-  emitUptimeEvent('uptime:incident-acknowledged-v2', { monitorId: incident.monitorId, incidentId: incident.id });
-  return incident;
-}
-
-async function createUptimeMaintenanceOperation(input = {}) {
-  const context = await uptimeOperationalContext();
-  const maintenance = await getUptimeControlDatabaseV2().createMaintenanceWindow(context.workspaceId, context.actorId, input);
-  await queueUptimeTransitionSync(context, { maintenance }, { wait: true });
-  emitUptimeEvent('uptime:maintenance-created', { maintenanceId: maintenance.id });
-  return maintenance;
-}
-
-async function updateUptimeMaintenanceOperation(input = {}) {
-  const context = await uptimeOperationalContext();
-  const maintenance = await getUptimeControlDatabaseV2().updateMaintenanceWindow(context.workspaceId, context.actorId, input.id, input, input.revision);
-  if (!maintenance) throw Object.assign(new Error('Maintenance window was not found.'), { code: 'UPTIME_MAINTENANCE_NOT_FOUND' });
-  await queueUptimeTransitionSync(context, { maintenance }, { wait: true });
-  emitUptimeEvent('uptime:maintenance-updated', { maintenanceId: maintenance.id });
-  return maintenance;
-}
-
-async function deleteUptimeMaintenanceOperation(payload = {}) {
-  const context = await uptimeOperationalContext();
-  const database = getUptimeControlDatabaseV2();
-  const result = await database.deleteMaintenanceWindow(context.workspaceId, context.actorId, payload.id, payload.revision);
-  if (result.deleted) {
-    const maintenance = (await database.listMaintenanceWindows(context.workspaceId, { includeDeleted: true, limit: 10000 }))
-      .find((window) => String(window.id) === String(result.id));
-    await queueUptimeTransitionSync(context, { maintenance }, { wait: true });
-  }
-  if (result.deleted) emitUptimeEvent('uptime:maintenance-deleted', { maintenanceId: result.id });
-  return result;
-}
-
-async function getUptimeStatusOperation() {
-  const context = await uptimeOperationalContext();
-  queueUptimeWorkspaceSync(context);
-  await syncUptimeWorkspaceBestEffort(context);
-  const database = getUptimeControlDatabaseV2();
-  const checkedAt = nowIso();
-  const [worker, monitors, incidents, activeMaintenance] = await Promise.all([
-    getUptimeServiceStatusV2(),
-    database.listMonitors(context.workspaceId, { limit: 10000 }),
-    database.listIncidents(context.workspaceId, { limit: 10000 }),
-    database.listMaintenanceWindows(context.workspaceId, { activeAt: checkedAt, limit: 10000 })
-  ]);
-  const activeIncidents = incidents.filter((incident) => incident.state !== 'resolved');
-  const statusCounts = monitors.reduce((counts, monitor) => {
-    const status = String(monitor.runtime?.status || monitor.state || 'unknown');
-    counts[status] = (counts[status] || 0) + 1;
-    return counts;
-  }, {});
-  return {
-    checkedAt,
-    worker,
-    summary: { monitorCount: monitors.length, statusCounts, activeIncidentCount: activeIncidents.length, activeMaintenanceCount: activeMaintenance.length },
-    monitors,
-    activeIncidents,
-    activeMaintenance
-  };
-}
-
 async function writeMcpIntegrationSettings(config) {
   const latestSettings = await readSettings();
   const normalized = normalizeMcpIntegration(config);
   await writeSettings({ ...latestSettings, mcpIntegration: normalized });
+  setMcpHealthWatchdogEnabled(normalized.enabled);
   return normalized;
-}
-
-function mcpDeploymentChanges(input = {}) {
-  const fields = ['name', 'projectId', 'sourceType', 'localPath', 'githubRepo', 'githubBranch', 'autoDeploy', 'remotePath', 'agentId', 'prompt', 'instructions', 'createRollback'];
-  return Object.fromEntries(fields.filter((field) => Object.prototype.hasOwnProperty.call(input, field)).map((field) => [field, input[field]]));
-}
-
-async function mcpDeploymentById(id) {
-  const deploymentId = String(id || '').trim();
-  if (!deploymentId) throw new Error('Deployment id is required.');
-  const deployment = (await listAiDeployments()).find((item) => item.id === deploymentId);
-  if (!deployment) throw new Error('Deployment was not found.');
-  return deployment;
 }
 
 function ensureMcpServer() {
@@ -6941,57 +4083,6 @@ function ensureMcpServer() {
       sshOperations: {
         execute: executeManagedMcpSshCommand
       },
-      deploymentOperations: {
-        list: async () => ({ deployments: await listAiDeployments() }),
-        get: async ({ id } = {}) => ({ deployment: await mcpDeploymentById(id) }),
-        create: async (input = {}) => ({ deployment: await saveAiDeployment({ ...mcpDeploymentChanges(input), id: '' }) }),
-        update: async ({ id, ...input } = {}) => {
-          const current = await mcpDeploymentById(id);
-          return { deployment: await saveAiDeployment({ ...current, ...mcpDeploymentChanges(input), id: current.id }) };
-        },
-        delete: async ({ id } = {}) => {
-          const current = await mcpDeploymentById(id);
-          await deleteAiDeployment(current.id);
-          return { id: current.id, deleted: true };
-        },
-        run: async ({ id, temporaryPrompt, temporaryFiles } = {}) => runAiDeployment(String(id || ''), { temporaryPrompt, temporaryFiles }),
-        stop: async ({ runId } = {}) => {
-          const id = String(runId || '').trim();
-          if (!id) throw new Error('Deployment run id is required.');
-          if (!stopAiDeployment(id)) throw new Error('Active deployment run was not found.');
-          return { runId: id, stopped: true };
-        }
-      },
-      uptimeOperations: {
-        getStatus: getUptimeStatusOperation,
-        listMonitors: listUptimeMonitorsOperation,
-        getMonitor: getUptimeMonitorOperation,
-        createMonitor: createUptimeMonitorOperation,
-        updateMonitor: updateUptimeMonitorOperation,
-        deleteMonitor: deleteUptimeMonitorOperation,
-        testMonitor: testUptimeMonitorOperation,
-        runMonitorNow: runUptimeMonitorNowOperation,
-        listChecks: async (payload = {}) => {
-          const context = await uptimeOperationalContext();
-          return getUptimeControlDatabaseV2().listChecks(context.workspaceId, payload.monitorId, payload);
-        },
-        listIncidents: async (options = {}) => {
-          const context = await uptimeOperationalContext();
-          return getUptimeControlDatabaseV2().listIncidents(context.workspaceId, options);
-        },
-        acknowledgeIncident: acknowledgeUptimeIncidentOperation,
-        listMaintenance: async (options = {}) => {
-          const context = await uptimeOperationalContext();
-          return getUptimeControlDatabaseV2().listMaintenanceWindows(context.workspaceId, options);
-        },
-        createMaintenance: createUptimeMaintenanceOperation,
-        updateMaintenance: updateUptimeMaintenanceOperation,
-        deleteMaintenance: deleteUptimeMaintenanceOperation,
-        getWorkerStatus: getUptimeServiceStatusV2,
-        getSettings: getUptimeMonitoringSettings,
-        updateSettings: updateUptimeMonitoringSettings,
-        getReport: buildWorkspaceUptimeReport
-      }
     });
   }
   return mcpServer;
@@ -7112,8 +4203,8 @@ async function listMcpClientsForRenderer() {
   return mcpClientRendererCache;
 }
 
-async function refreshConnectedMcpClientConfigurations(port, token) {
-  const clients = await listMcpClients();
+async function refreshConnectedMcpClientConfigurations(port, token, knownClients) {
+  const clients = knownClients || await listMcpClients();
   const url = `http://127.0.0.1:${port}/mcp`;
   await Promise.all(
     clients
@@ -7285,7 +4376,14 @@ function scheduleMcpRestoreRetry(delayMs = 10000) {
   mcpRestartTimer.unref?.();
 }
 
-function startMcpHealthWatchdog() {
+function setMcpHealthWatchdogEnabled(enabled) {
+  if (!enabled || isAppQuitting) {
+    clearInterval(mcpHealthTimer);
+    mcpHealthTimer = null;
+    clearTimeout(mcpRestartTimer);
+    mcpRestartTimer = null;
+    return;
+  }
   if (mcpHealthTimer) return;
   mcpHealthTimer = setInterval(() => {
     if (isAppQuitting) return;
@@ -7301,9 +4399,10 @@ function startMcpHealthWatchdog() {
 async function restoreMcpIntegrationAttempt() {
   const settings = await readSettings();
   const current = normalizeMcpIntegration(settings.mcpIntegration || {});
+  setMcpHealthWatchdogEnabled(current.enabled);
   if (!current.enabled) {
-    await ensureMcpServer().stop().catch(() => {});
-    return publicMcpIntegration(current);
+    await mcpServer?.stop().catch(() => {});
+    return;
   }
   let token;
   let tokenEncrypted;
@@ -7317,7 +4416,7 @@ async function restoreMcpIntegrationAttempt() {
     });
     await writeMcpIntegrationSettings(failed);
     scheduleMcpRestoreRetry();
-    return publicMcpIntegration(failed);
+    return;
   }
   const config = normalizeMcpIntegration({
     ...current,
@@ -7339,9 +4438,10 @@ async function restoreMcpIntegrationAttempt() {
       config.lastError = '';
       config.updatedAt = nowIso();
       await writeMcpIntegrationSettings(config);
-      await refreshConnectedMcpClientConfigurations(actualPort, token);
-      await enableMcpAutostartForConnectedClients().catch(() => {});
-      return publicMcpIntegration(config);
+      const clients = await listMcpClients();
+      await refreshConnectedMcpClientConfigurations(actualPort, token, clients);
+      await enableMcpAutostartForConnectedClients(clients).catch(() => {});
+      return;
     } catch (error) {
       lastError = error;
     }
@@ -7350,7 +4450,6 @@ async function restoreMcpIntegrationAttempt() {
   config.updatedAt = nowIso();
   await writeMcpIntegrationSettings(config);
   scheduleMcpRestoreRetry();
-  return publicMcpIntegration(config);
 }
 
 async function restoreMcpIntegration() {
@@ -7361,874 +4460,27 @@ async function restoreMcpIntegration() {
   return mcpRestorePromise;
 }
 
-function sanitizeUptimeProjects(projects = []) {
-  return (Array.isArray(projects) ? projects : [])
-    .map(normalizeStoredProject)
-    .filter((project) => Array.isArray(project.uptimeMonitors) && project.uptimeMonitors.length > 0)
-    .map((project) => ({
-      id: String(project.id || '').trim(),
-      name: String(project.name || 'Project').trim() || 'Project',
-      uptimeMonitors: normalizeUptimeMonitors(project.uptimeMonitors)
-    }))
-    .filter((project) => project.id);
-}
-
-function monitorRunKey(projectId, monitorId) {
-  return `${String(projectId || '').trim()}:${String(monitorId || '').trim()}`;
-}
-
-function countUptimeMonitors(projects = []) {
-  return sanitizeUptimeProjects(projects).reduce((count, project) => count + project.uptimeMonitors.length, 0);
-}
-
-async function isProcessRunning(pid) {
-  const numericPid = Number(pid || 0);
-  if (!numericPid) return false;
-  try {
-    process.kill(numericPid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function stopUptimeWorkerLockRenewal() {
-  if (uptimeWorkerLockRenewTimer) clearInterval(uptimeWorkerLockRenewTimer);
-  uptimeWorkerLockRenewTimer = null;
-}
-
-async function renewUptimeWorkerLock() {
-  if (!uptimeWorkerOwnsLock || !uptimeWorkerLockOwnerId) return false;
-  const lockPath = getUptimeWorkerLockPath();
-  const current = await readJsonFileSafe(lockPath, null);
-  if (current?.ownerId !== uptimeWorkerLockOwnerId || Number(current?.pid) !== process.pid) {
-    uptimeWorkerOwnsLock = false;
-    uptimeWorkerLockOwnerId = '';
-    stopUptimeWorkerLockRenewal();
-    return false;
-  }
-  const now = new Date();
-  await fs.utimes(lockPath, now, now);
-  return true;
-}
-
-function startUptimeWorkerLockRenewal() {
-  stopUptimeWorkerLockRenewal();
-  uptimeWorkerLockRenewTimer = setInterval(() => {
-    renewUptimeWorkerLock().catch(() => {});
-  }, UPTIME_WORKER_LOCK_RENEW_MS);
-}
-
-async function createUptimeWorkerLock(lockPath, ownerId) {
-  const handle = await fs.open(lockPath, 'wx');
-  try {
-    await handle.writeFile(JSON.stringify({ pid: process.pid, ownerId, startedAt: nowIso() }, null, 2));
-  } finally {
-    await handle.close();
-  }
-  uptimeWorkerOwnsLock = true;
-  uptimeWorkerLockOwnerId = ownerId;
-  startUptimeWorkerLockRenewal();
-  return true;
-}
-
-async function acquireUptimeWorkerLock() {
-  if (uptimeWorkerOwnsLock) return true;
-  await ensureUptimeRoot();
-  const lockPath = getUptimeWorkerLockPath();
-  const ownerId = crypto.randomUUID();
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      return await createUptimeWorkerLock(lockPath, ownerId);
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error;
-    }
-
-    const existing = await readJsonFileSafe(lockPath, null);
-    const stats = await fs.stat(lockPath).catch(() => null);
-    const processRunning = existing?.pid ? await isProcessRunning(existing.pid) : false;
-    if (isWorkerLockLeaseActive(existing, {
-      leaseUpdatedAt: stats?.mtime?.toISOString(),
-      processRunning
-    })) return false;
-
-    const latest = await readJsonFileSafe(lockPath, null);
-    if (latest?.ownerId !== existing?.ownerId || latest?.startedAt !== existing?.startedAt || Number(latest?.pid || 0) !== Number(existing?.pid || 0)) {
-      continue;
-    }
-    await fs.rm(lockPath, { force: true });
-  }
-  return false;
-}
-
-async function releaseUptimeWorkerLock() {
-  if (!uptimeWorkerOwnsLock) return;
-  const ownerId = uptimeWorkerLockOwnerId;
-  uptimeWorkerOwnsLock = false;
-  uptimeWorkerLockOwnerId = '';
-  stopUptimeWorkerLockRenewal();
-  const lockPath = getUptimeWorkerLockPath();
-  const current = await readJsonFileSafe(lockPath, null);
-  if (current?.ownerId === ownerId && Number(current?.pid) === process.pid) {
-    await fs.rm(lockPath, { force: true }).catch(() => {});
-  }
-}
-
-function buildWorkerArgs() {
-  return buildWorkerLaunchArgs({ defaultApp: process.defaultApp, isPackaged: app.isPackaged, appPath: app.getAppPath() });
-}
-
-async function isLinuxAutostartEnabled() {
-  const autostartPath = path.join(os.homedir(), '.config', 'autostart', 'deployerx-uptime-worker.desktop');
-  try {
-    await fs.access(autostartPath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function ensureWorkerAutostartEnabled() {
-  const args = buildWorkerArgs();
-  if (process.platform === 'win32' || process.platform === 'darwin') {
-    const loginItem = buildLoginItemSettings({
-      enabled: true,
-      execPath: process.execPath,
-      args,
-      name: process.platform === 'win32' ? UPTIME_WORKER_LOGIN_ITEM_NAME : ''
-    });
-    app.setLoginItemSettings(loginItem);
-    uptimeWorkerState.autostartEnabled = Boolean(app.getLoginItemSettings({ path: loginItem.path, args: loginItem.args }).openAtLogin);
-    return uptimeWorkerState.autostartEnabled;
-  }
-
-  const autostartDir = path.join(os.homedir(), '.config', 'autostart');
-  const autostartPath = path.join(autostartDir, 'deployerx-uptime-worker.desktop');
-  const desktopEntry = buildLinuxAutostartEntry({ execPath: process.execPath, args });
-  await fs.mkdir(autostartDir, { recursive: true });
-  await fs.writeFile(autostartPath, `${desktopEntry}\n`, 'utf8');
-  uptimeWorkerState.autostartEnabled = true;
-  return true;
-}
-
-async function resolveWorkerAutostartEnabled() {
-  if (process.platform === 'win32' || process.platform === 'darwin') {
-    const loginItem = buildLoginItemSettings({
-      enabled: true,
-      execPath: process.execPath,
-      args: buildWorkerArgs(),
-      name: process.platform === 'win32' ? UPTIME_WORKER_LOGIN_ITEM_NAME : ''
-    });
-    return Boolean(app.getLoginItemSettings({ path: loginItem.path, args: loginItem.args }).openAtLogin);
-  }
-  return isLinuxAutostartEnabled();
-}
-
-async function queueRunNowCommand(projectId, monitorId = '') {
-  await ensureUptimeRoot();
-  const queued = await readJsonFileSafe(getUptimeCommandsPath(), []);
-  const next = Array.isArray(queued) ? queued : [];
-  next.push({
-    id: createId('uptime-run'),
-    queuedAt: nowIso(),
-    projectId: String(projectId || '').trim(),
-    monitorId: String(monitorId || '').trim()
-  });
-  await writeJsonFilePretty(getUptimeCommandsPath(), next);
-}
-
-async function readAndClearRunNowCommands() {
-  const queued = await readJsonFileSafe(getUptimeCommandsPath(), []);
-  await writeJsonFilePretty(getUptimeCommandsPath(), []);
-  return Array.isArray(queued) ? queued : [];
-}
-
-async function cacheUptimeProjects(projects) {
-  await writeJsonFilePretty(getUptimeConfigCachePath(), {
-    updatedAt: nowIso(),
-    projects: sanitizeUptimeProjects(projects)
-  });
-}
-
-async function readCachedUptimeProjects() {
-  const cached = await readJsonFileSafe(getUptimeConfigCachePath(), { projects: [] });
-  return sanitizeUptimeProjects(cached.projects);
-}
-
-function parseHeaderMap(headers) {
-  if (!headers) return {};
-  if (typeof headers.entries === 'function') {
-    return Object.fromEntries([...headers.entries()].map(([key, value]) => [String(key).toLowerCase(), String(value)]));
-  }
-  return Object.fromEntries(
-    Object.entries(headers).map(([key, value]) => [String(key || '').toLowerCase(), Array.isArray(value) ? value.join(', ') : String(value || '')])
-  );
-}
-
-async function runHttpMonitorCheck(monitor) {
-  const url = String(monitor.http?.url || '').trim();
-  if (!url) {
-    return { ok: false, summary: 'HTTP URL is required.', error: 'Missing URL' };
-  }
-
-  const requestUrl = new URL(url);
-  const client = requestUrl.protocol === 'http:' ? http : https;
-  const startedAt = nowMs();
-  const body = await new Promise((resolve, reject) => {
-    const request = client.request(
-      requestUrl,
-      {
-        method: monitor.http.method || 'GET',
-        headers: normalizeMonitorHeaders(monitor.http.headers),
-        timeout: Number(monitor.timeoutMs || 10000)
-      },
-      (response) => {
-        const chunks = [];
-        response.on('data', (chunk) => {
-          if ((monitor.http.method || 'GET') === 'HEAD') return;
-          chunks.push(chunk);
-        });
-        response.on('end', () => {
-          resolve({
-            statusCode: Number(response.statusCode || 0),
-            headers: parseHeaderMap(response.headers),
-            body: Buffer.concat(chunks).toString('utf8')
-          });
-        });
-      }
-    );
-
-    request.on('timeout', () => request.destroy(new Error('Request timed out.')));
-    request.on('error', reject);
-    request.end();
-  });
-
-  const latencyMs = nowMs() - startedAt;
-  const expectedStatuses = normalizeExpectedStatuses(monitor.http.expectedStatusCodes);
-  if (!expectedStatuses.includes(body.statusCode)) {
-    return {
-      ok: false,
-      latencyMs,
-      summary: `Expected status ${expectedStatuses.join(', ')} but received ${body.statusCode}.`,
-      error: `Unexpected status ${body.statusCode}`,
-      details: { statusCode: body.statusCode }
-    };
-  }
-
-  for (const assertion of normalizeHeaderAssertions(monitor.http.headerAssertions)) {
-    const actual = String(body.headers[String(assertion.key).toLowerCase()] || '');
-    const passed = assertion.mode === 'contains' ? actual.includes(assertion.expected) : actual === assertion.expected;
-    if (!passed) {
-      return {
-        ok: false,
-        latencyMs,
-        summary: `Header ${assertion.key} did not match ${assertion.mode} assertion.`,
-        error: `Header assertion failed for ${assertion.key}`,
-        details: { header: assertion.key, actual }
-      };
-    }
-  }
-
-  if ((monitor.http.method || 'GET') !== 'HEAD') {
-    for (const text of trimStringList(monitor.http.bodyMustContain)) {
-      if (!body.body.includes(text)) {
-        return {
-          ok: false,
-          latencyMs,
-          summary: `Response body did not contain required text: ${text}.`,
-          error: `Missing body text: ${text}`
-        };
-      }
-    }
-    for (const text of trimStringList(monitor.http.bodyMustNotContain)) {
-      if (body.body.includes(text)) {
-        return {
-          ok: false,
-          latencyMs,
-          summary: `Response body contained blocked text: ${text}.`,
-          error: `Blocked body text present: ${text}`
-        };
-      }
-    }
-  }
-
-  return {
-    ok: true,
-    latencyMs,
-    summary: `${monitor.http.method || 'GET'} ${body.statusCode} in ${latencyMs} ms`,
-    details: { statusCode: body.statusCode }
-  };
-}
-
-async function runTcpMonitorCheck(monitor) {
-  const host = String(monitor.tcp?.host || '').trim();
-  const port = Number(monitor.tcp?.port || 0);
-  if (!host || !port) {
-    return { ok: false, summary: 'TCP host and port are required.', error: 'Missing TCP target' };
-  }
-
-  const startedAt = nowMs();
-  return new Promise((resolve) => {
-    const socket = new net.Socket();
-    let finished = false;
-    const finish = (payload) => {
-      if (finished) return;
-      finished = true;
-      socket.destroy();
-      resolve(payload);
-    };
-
-    socket.setTimeout(Number(monitor.timeoutMs || 10000));
-    socket.once('connect', () => {
-      const latencyMs = nowMs() - startedAt;
-      finish({
-        ok: true,
-        latencyMs,
-        summary: `TCP connect in ${latencyMs} ms`
-      });
-    });
-    socket.once('timeout', () => finish({ ok: false, summary: 'TCP connection timed out.', error: 'Connection timed out' }));
-    socket.once('error', (error) =>
-      finish({
-        ok: false,
-        summary: error.message || 'TCP connection failed.',
-        error: error.message || 'TCP connection failed'
-      })
-    );
-    socket.connect(port, host);
-  });
-}
-
-async function runUptimeMonitorCheck(monitor) {
-  const result = monitor.type === 'tcp' ? await runTcpMonitorCheck(monitor) : await runHttpMonitorCheck(monitor);
-  if (result.ok && Number(monitor.latencyBudgetMs || 0) > 0 && Number(result.latencyMs || 0) > Number(monitor.latencyBudgetMs)) {
-    return {
-      ok: false,
-      latencyMs: result.latencyMs,
-      summary: `Latency ${result.latencyMs} ms exceeded budget ${monitor.latencyBudgetMs} ms.`,
-      error: 'Latency budget exceeded',
-      details: result.details || {}
-    };
-  }
-  return result;
-}
-
-function summarizeProjectRuntime(monitors = []) {
-  const summary = { total: monitors.length, up: 0, degraded: 0, down: 0, paused: 0, idle: 0 };
-  for (const monitor of monitors) {
-    const status = monitor.runtime?.status || 'idle';
-    if (Object.prototype.hasOwnProperty.call(summary, status)) summary[status] += 1;
-    else summary.idle += 1;
-  }
-  return summary;
-}
-
-function buildUptimeServiceSnapshot(runtime = null) {
-  const workerRuntime = runtime?.worker || {};
-  return {
-    ...uptimeWorkerState,
-    ...workerRuntime,
-    pid: Number(workerRuntime.pid || uptimeWorkerState.pid || process.pid),
-    active: Boolean(workerRuntime.active || uptimeWorkerState.active),
-    autostartEnabled: Boolean(
-      Object.prototype.hasOwnProperty.call(workerRuntime, 'autostartEnabled') ? workerRuntime.autostartEnabled : uptimeWorkerState.autostartEnabled
-    )
-  };
-}
-
-async function getUptimeServiceStatus() {
-  const runtime = await readUptimeRuntime();
-  const snapshot = buildUptimeServiceSnapshot(runtime);
-  snapshot.autostartEnabled = await resolveWorkerAutostartEnabled().catch(() => snapshot.autostartEnabled);
-  snapshot.active = snapshot.active && (await isProcessRunning(snapshot.pid));
-  return snapshot;
-}
-
-function emitUptimeEvent(type, payload = {}) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send('uptime:event', {
-    type,
-    payload,
-    at: nowIso()
-  });
-}
-
-async function writeWorkerRuntimeStatus(extra = {}) {
-  const autostartEnabled = await resolveWorkerAutostartEnabled().catch(() => uptimeWorkerState.autostartEnabled);
-  const heartbeatAt = nowIso();
-  uptimeWorkerState.lastHeartbeatAt = heartbeatAt;
-  const runtime = await mutateUptimeRuntime((current) => {
-    current.heartbeatAt = heartbeatAt;
-    current.worker = {
-      ...current.worker,
-      ...uptimeWorkerState,
-      ...extra,
-      active: true,
-      pid: process.pid,
-      mode: serviceModeLabel(),
-      autostartEnabled,
-      startedAt: uptimeWorkerState.startedAt || current.worker.startedAt || heartbeatAt
-    };
-    return current;
-  });
-  uptimeWorkerState = buildUptimeServiceSnapshot(runtime);
-}
-
-async function deleteUptimeMonitorArtifacts(projectId, monitorId) {
-  const normalizedProjectId = String(projectId || '').trim();
-  const normalizedMonitorId = String(monitorId || '').trim();
-  if (!normalizedProjectId || !normalizedMonitorId) return;
-  await fs.rm(getUptimeMonitorPath(normalizedProjectId, normalizedMonitorId), { recursive: true, force: true }).catch(() => {});
-  const runtime = await mutateUptimeRuntime((current) => {
-    if (current.projects?.[normalizedProjectId]?.monitors) {
-      delete current.projects[normalizedProjectId].monitors[normalizedMonitorId];
-      if (!Object.keys(current.projects[normalizedProjectId].monitors).length) delete current.projects[normalizedProjectId];
-    }
-    return current;
-  });
-  emitUptimeEvent('uptime:monitor-removed', {
-    projectId: normalizedProjectId,
-    monitorId: normalizedMonitorId,
-    service: buildUptimeServiceSnapshot(runtime)
-  });
-}
-
-async function deleteUptimeProjectArtifacts(projectId) {
-  const normalizedProjectId = String(projectId || '').trim();
-  if (!normalizedProjectId) return;
-  await fs.rm(getUptimeProjectPath(normalizedProjectId), { recursive: true, force: true }).catch(() => {});
-  const runtime = await mutateUptimeRuntime((current) => {
-    delete current.projects[normalizedProjectId];
-    return current;
-  });
-  emitUptimeEvent('uptime:project-removed', {
-    projectId: normalizedProjectId,
-    service: buildUptimeServiceSnapshot(runtime)
-  });
-}
-
-async function pruneRemovedMonitorArtifacts(previousProject, nextProject) {
-  const previousMonitors = new Set(normalizeUptimeMonitors(previousProject?.uptimeMonitors).map((monitor) => String(monitor.id)));
-  const nextMonitors = new Set(normalizeUptimeMonitors(nextProject?.uptimeMonitors).map((monitor) => String(monitor.id)));
-  for (const monitorId of previousMonitors) {
-    if (!nextMonitors.has(monitorId)) {
-      await deleteUptimeMonitorArtifacts(nextProject?.id || previousProject?.id, monitorId);
-    }
-  }
-}
-
-function shouldOpenDownIncident(state) {
-  return state.consecutiveFailures >= 2 && !state.activeIncidentId;
-}
-
-function monitorSummaryText(result) {
-  if (result.summary) return String(result.summary);
-  if (result.ok) return 'Check passed.';
-  return result.error || 'Check failed.';
-}
-
-async function showUptimeNotification(title, body) {
-  if (!Notification.isSupported()) return;
-  try {
-    new Notification({
-      title,
-      body,
-      silent: false
-    }).show();
-  } catch {
-    // Notification support varies by platform/runtime.
-  }
-}
-
-async function recordMonitorCheck(project, monitor, result) {
-  const checkedAt = nowIso();
-  const runtime = await mutateUptimeRuntime((current) => {
-    const state = ensureRuntimeMonitorState(current, project.id, monitor.id);
-    state.lastCheckAt = checkedAt;
-    state.lastLatencyMs = result.latencyMs == null ? state.lastLatencyMs : Number(result.latencyMs || 0);
-    state.summary = monitorSummaryText(result);
-    state.lastError = result.ok ? '' : String(result.error || result.summary || 'Check failed');
-    state.checkCount = Number(state.checkCount || 0) + 1;
-    if (!monitor.enabled) {
-      state.status = 'paused';
-      state.pausedAt = checkedAt;
-      state.nextCheckAt = '';
-      return current;
-    }
-
-    if (result.ok) {
-      state.lastSuccessAt = checkedAt;
-      state.consecutiveFailures = 0;
-      state.status = 'up';
-      state.nextCheckAt = new Date(nowMs() + Number(monitor.intervalSec || 300) * 1000).toISOString();
-      const incidentId = state.activeIncidentId;
-      if (incidentId) {
-        appendNdjson(getUptimeIncidentPath(project.id, monitor.id), {
-          incidentId,
-          event: 'resolved',
-          projectId: project.id,
-          monitorId: monitor.id,
-          monitorName: monitor.name,
-          at: checkedAt,
-          message: state.summary
-        }).catch(() => {});
-        showUptimeNotification(`Recovered: ${monitor.name}`, `${project.name} is back up.`).catch(() => {});
-      }
-      state.activeIncidentId = '';
-      state.incidentOpenSince = '';
-    } else {
-      state.lastFailureAt = checkedAt;
-      state.consecutiveFailures = Number(state.consecutiveFailures || 0) + 1;
-      state.nextCheckAt = new Date(nowMs() + Number(monitor.intervalSec || 300) * 1000).toISOString();
-      state.status = state.consecutiveFailures >= 2 ? 'down' : 'degraded';
-      if (shouldOpenDownIncident(state)) {
-        const incidentId = createId('incident');
-        state.activeIncidentId = incidentId;
-        state.incidentOpenSince = state.lastFailureAt || checkedAt;
-        appendNdjson(getUptimeIncidentPath(project.id, monitor.id), {
-          incidentId,
-          event: 'opened',
-          projectId: project.id,
-          monitorId: monitor.id,
-          monitorName: monitor.name,
-          at: checkedAt,
-          message: state.summary
-        }).catch(() => {});
-        showUptimeNotification(`Down: ${monitor.name}`, `${project.name} requires attention.`).catch(() => {});
-      }
-    }
-
-    return current;
-  });
-
-  const runtimeState = runtime.projects?.[project.id]?.monitors?.[monitor.id] || defaultRuntimeMonitorState();
-  await appendNdjson(getUptimeHistoryPath(project.id, monitor.id), {
-    id: createId('check'),
-    projectId: project.id,
-    projectName: project.name,
-    monitorId: monitor.id,
-    monitorName: monitor.name,
-    type: monitor.type,
-    at: checkedAt,
-    ok: Boolean(result.ok),
-    status: runtimeState.status,
-    latencyMs: result.latencyMs == null ? null : Number(result.latencyMs || 0),
-    summary: monitorSummaryText(result),
-    error: result.ok ? '' : String(result.error || ''),
-    details: result.details || {}
-  });
-  emitUptimeEvent('uptime:monitor-updated', {
-    projectId: project.id,
-    monitorId: monitor.id,
-    runtime: runtimeState,
-    service: buildUptimeServiceSnapshot(runtime)
-  });
-  return runtimeState;
-}
-
-async function refreshUptimeWorkerProjects() {
-  try {
-    const store = await readCurrentStore();
-    uptimeWorkerProjects = sanitizeUptimeProjects(store.projects);
-    await cacheUptimeProjects(uptimeWorkerProjects);
-    uptimeWorkerState.syncWarning = '';
-    uptimeWorkerState.projectsLoaded = uptimeWorkerProjects.length;
-    uptimeWorkerState.monitorCount = countUptimeMonitors(uptimeWorkerProjects);
-    uptimeWorkerState.lastConfigRefreshAt = nowIso();
-  } catch (error) {
-    const cachedProjects = await readCachedUptimeProjects();
-    uptimeWorkerProjects = cachedProjects;
-    uptimeWorkerState.syncWarning = error.message || 'Could not refresh uptime monitor config.';
-    uptimeWorkerState.projectsLoaded = cachedProjects.length;
-    uptimeWorkerState.monitorCount = countUptimeMonitors(cachedProjects);
-    uptimeWorkerState.lastConfigRefreshAt = nowIso();
-  }
-  await writeWorkerRuntimeStatus({
-    lastConfigRefreshAt: uptimeWorkerState.lastConfigRefreshAt,
-    syncWarning: uptimeWorkerState.syncWarning,
-    projectsLoaded: uptimeWorkerState.projectsLoaded,
-    monitorCount: uptimeWorkerState.monitorCount
-  });
-}
-
-async function maybePrimePausedMonitorState(project, monitor) {
-  if (monitor.enabled) return;
-  await mutateUptimeRuntime((current) => {
-    const state = ensureRuntimeMonitorState(current, project.id, monitor.id);
-    state.status = 'paused';
-    state.pausedAt = state.pausedAt || nowIso();
-    state.nextCheckAt = '';
-    state.summary = 'Monitoring paused.';
-    return current;
-  });
-}
-
-async function runMonitorNow(project, monitor) {
-  const key = monitorRunKey(project.id, monitor.id);
-  if (uptimeMonitorRuns.has(key)) return;
-  uptimeMonitorRuns.add(key);
-  try {
-    await maybePrimePausedMonitorState(project, monitor);
-    if (!monitor.enabled) return;
-    let result;
-    try {
-      result = await runUptimeMonitorCheck(monitor);
-    } catch (error) {
-      result = {
-        ok: false,
-        summary: error.message || 'Monitor check failed.',
-        error: error.message || 'Monitor check failed'
-      };
-    }
-    await recordMonitorCheck(project, monitor, result);
-  } finally {
-    uptimeMonitorRuns.delete(key);
-  }
-}
-
-async function processRunNowCommands() {
-  const commands = await readAndClearRunNowCommands();
-  if (!commands.length) return;
-  const queuedKeys = new Set(
-    commands.map((command) => monitorRunKey(command.projectId, command.monitorId || '*'))
-  );
-  for (const command of commands) {
-    if (!command.projectId) continue;
-    if (!command.monitorId) {
-      for (const project of uptimeWorkerProjects) {
-        if (project.id !== command.projectId) continue;
-        for (const monitor of project.uptimeMonitors) {
-          uptimeRunNowQueue.add(monitorRunKey(project.id, monitor.id));
-        }
-      }
-      continue;
-    }
-    uptimeRunNowQueue.add(monitorRunKey(command.projectId, command.monitorId));
-  }
-  uptimeWorkerState.commandPollAt = nowIso();
-  await writeWorkerRuntimeStatus({
-    commandPollAt: uptimeWorkerState.commandPollAt,
-    projectsLoaded: uptimeWorkerState.projectsLoaded,
-    monitorCount: uptimeWorkerState.monitorCount
-  });
-  return queuedKeys;
-}
-
-async function runDueUptimeChecks() {
-  const runtime = await readUptimeRuntime();
-  const now = nowMs();
-  for (const project of uptimeWorkerProjects) {
-    for (const monitor of project.uptimeMonitors) {
-      const runtimeState = runtime.projects?.[project.id]?.monitors?.[monitor.id] || defaultRuntimeMonitorState();
-      if (!monitor.enabled) {
-        await maybePrimePausedMonitorState(project, monitor);
-        continue;
-      }
-
-      const queuedKey = monitorRunKey(project.id, monitor.id);
-      const isQueued = uptimeRunNowQueue.has(queuedKey);
-      const dueAt = runtimeState.nextCheckAt ? new Date(runtimeState.nextCheckAt).getTime() : 0;
-      const shouldRun = isQueued || !runtimeState.lastCheckAt || !dueAt || dueAt <= now;
-      if (!shouldRun) continue;
-      uptimeRunNowQueue.delete(queuedKey);
-      try {
-        await runMonitorNow(project, monitor);
-      } catch {
-        // The check itself records failure state; keep the scheduler moving.
-      }
-    }
-  }
-
-  uptimeWorkerState.runLoopTickAt = nowIso();
-  await writeWorkerRuntimeStatus({
-    runLoopTickAt: uptimeWorkerState.runLoopTickAt,
-    projectsLoaded: uptimeWorkerState.projectsLoaded,
-    monitorCount: uptimeWorkerState.monitorCount
-  });
-}
-
-async function startUptimeWindowPolling() {
-  if (uptimeWindowPollTimer) clearInterval(uptimeWindowPollTimer);
-  uptimeWindowLastHeartbeat = '';
-  uptimeWindowPollTimer = setInterval(async () => {
-    try {
-      const runtime = await readUptimeRuntime();
-      const heartbeat = `${runtime.heartbeatAt || ''}:${runtime.worker?.runLoopTickAt || ''}:${runtime.worker?.syncWarning || ''}`;
-      if (heartbeat && heartbeat !== uptimeWindowLastHeartbeat) {
-        uptimeWindowLastHeartbeat = heartbeat;
-        emitUptimeEvent('uptime:heartbeat', {
-          service: buildUptimeServiceSnapshot(runtime)
-        });
-      }
-    } catch {
-      // Ignore polling errors; explicit IPC calls surface details.
-    }
-  }, 4000);
-}
-
-async function maybeStartDetachedUptimeWorker() {
-  if (isWorkerMode()) return;
-  if (uptimeWorkerLaunchPromise) return uptimeWorkerLaunchPromise;
-  const launch = (async () => {
-    const serviceStatus = await getUptimeServiceStatusV2().catch(() => ({ active: false }));
-    if (serviceStatus.active && serviceStatus.processId && Number(serviceStatus.processId) !== process.pid) {
-      uptimeWorkerLaunchError = '';
-      return { started: false, processId: Number(serviceStatus.processId) };
-    }
-    return new Promise((resolve, reject) => {
-      const child = execFile(process.execPath, buildWorkerArgs(), {
-        detached: true,
-        windowsHide: true,
-        stdio: 'ignore'
-      });
-      child.once('error', reject);
-      child.once('exit', () => {
-        if (detachedUptimeWorkerPid === Number(child.pid || 0)) detachedUptimeWorkerPid = 0;
-      });
-      child.once('spawn', () => {
-        detachedUptimeWorkerPid = Number(child.pid || 0);
-        child.unref();
-        resolve({ started: true, processId: child.pid });
-      });
-    });
-  })();
-  uptimeWorkerLaunchPromise = launch;
-  try {
-    const result = await launch;
-    uptimeWorkerLaunchError = '';
-    return result;
-  } catch (error) {
-    uptimeWorkerLaunchError = `Background worker could not start: ${String(error?.message || error)}`;
-    throw error;
-  } finally {
-    if (uptimeWorkerLaunchPromise === launch) uptimeWorkerLaunchPromise = null;
-  }
-}
-
-async function restartDetachedUptimeWorkerForWorkspaceChange(previousWorkspaceId) {
-  if (isWorkerMode()) return;
-  const workspaceId = String(previousWorkspaceId || '').trim();
-  if (workspaceId && uptimeControlDatabase && backupDeviceId) {
-    const probeId = `local-windows:${backupDeviceId}`;
-    const heartbeat = (await uptimeControlDatabase.listWorkerHeartbeats(workspaceId).catch(() => []))
-      .find((item) => String(item.probeId) === probeId);
-    const processId = Number(heartbeat?.processId || 0);
-    if (processId && processId !== process.pid && await isProcessRunning(processId)) {
-      try { process.kill(processId); } catch {}
-      for (let attempt = 0; attempt < 20 && await isProcessRunning(processId); attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-    }
-  }
-  uptimeWorkerLaunchPromise = null;
-  uptimeWorkerLaunchError = '';
-  uptimeCloudLastSyncAt.clear();
-  await maybeStartDetachedUptimeWorker().catch(() => {});
-}
-
-function queueWorkspaceSwitchMaintenance(previousWorkspaceId, workspaceId, actorId) {
+function queueWorkspaceSwitchMaintenance(workspaceId) {
   workspaceSwitchMaintenancePromise = workspaceSwitchMaintenancePromise.catch(() => {}).then(async () => {
-    if (String(previousWorkspaceId || '') !== String(workspaceId || '')) {
-      await restartDetachedUptimeWorkerForWorkspaceChange(previousWorkspaceId);
-    }
     const settings = await readSettings().catch(() => null);
     if (String(settings?.activeTeamId || '') !== String(workspaceId || '')) return;
-    await Promise.all([
-      syncUptimeWorkspaceBestEffort({ workspaceId: String(workspaceId), actorId }, { force: true }),
-      syncWorkspaceControlFromCloud(String(workspaceId), { force: true })
-        .catch(async (error) => logWorkspaceControlSyncFailure(error, String(workspaceId)))
-    ]);
+    await syncWorkspaceControlFromCloud(workspaceId, { force: true })
+      .catch(error => logWorkspaceControlSyncFailure(error, workspaceId));
   }).catch(() => {});
 }
 
-async function initializeUptimeWorker() {
-  const hasLock = await acquireUptimeWorkerLock();
-  if (!hasLock) {
-    await app.quit();
-    return;
-  }
-  uptimeWorkerState = {
-    ...uptimeWorkerState,
-    active: true,
-    mode: 'worker',
-    startedAt: nowIso(),
-    lastHeartbeatAt: nowIso(),
-    pid: process.pid
-  };
-  await ensureWorkerAutostartEnabled().catch(() => {});
-  await refreshUptimeWorkerProjects();
-  await processRunNowCommands();
-  await runDueUptimeChecks();
-  uptimeWorkerInterval = setInterval(() => {
-    runDueUptimeChecks().catch(() => {});
-  }, UPTIME_COMMAND_POLL_MS);
-  uptimeConfigRefreshTimer = setInterval(() => {
-    refreshUptimeWorkerProjects().catch(() => {});
-  }, UPTIME_CONFIG_REFRESH_MS);
-  uptimeCommandPollTimer = setInterval(() => {
-    processRunNowCommands().catch(() => {});
-  }, UPTIME_COMMAND_POLL_MS);
-}
-
-async function getUptimeProjectState(projectId) {
-  const projectKey = String(projectId || '').trim();
-  let projects = [];
-  let syncWarning = '';
-  try {
-    const store = await readCurrentStore();
-    projects = sanitizeUptimeProjects(store.projects);
-  } catch (error) {
-    projects = await readCachedUptimeProjects();
-    syncWarning = error.message || 'Could not refresh live project data.';
-  }
-  const project = projects.find((item) => item.id === projectKey) || {
-    id: projectKey,
-    name: 'Project',
-    uptimeMonitors: []
-  };
-  const runtime = await readUptimeRuntime();
-  const service = buildUptimeServiceSnapshot(runtime);
-  if (syncWarning && !service.syncWarning) service.syncWarning = syncWarning;
-  const monitors = project.uptimeMonitors.map((monitor) => ({
-    ...monitor,
-    runtime: normalizeRuntimeMonitorState(runtime.projects?.[project.id]?.monitors?.[monitor.id])
-  }));
-  return {
-    projectId: project.id,
-    projectName: project.name,
-    service,
-    summary: summarizeProjectRuntime(monitors),
-    monitors
-  };
-}
-
-async function getUptimeMonitorHistory(projectId, monitorId) {
-  const normalizedProjectId = String(projectId || '').trim();
-  const normalizedMonitorId = String(monitorId || '').trim();
-  return {
-    history: await readNdjsonTail(getUptimeHistoryPath(normalizedProjectId, normalizedMonitorId), UPTIME_HISTORY_LIMIT),
-    incidents: await readNdjsonTail(getUptimeIncidentPath(normalizedProjectId, normalizedMonitorId), UPTIME_HISTORY_LIMIT)
-  };
-}
-
 async function deleteProjectFromCurrentStore(id) {
-  const existingStore = await readCurrentStore().catch(() => ({ projects: [] }));
-  const existingProject = Array.isArray(existingStore.projects)
-    ? existingStore.projects.find((project) => String(project.id) === String(id))
-    : null;
   const settings = await readSettings();
   if (settings.mode === 'cloud') {
     const teamId = await ensureActiveTeamUnlocked();
     await deleteDoc(['teams', teamId, 'projects', id]);
     await deleteProjectLocalSettings(id);
-    await deleteUptimeProjectArtifacts(id);
     return;
   }
   const data = await readStore();
   data.projects = data.projects.filter((project) => project.id !== id);
   await writeStore(data);
   await deleteProjectLocalSettings(id);
-  await deleteUptimeProjectArtifacts(existingProject?.id || id);
 }
 
 async function deleteTemplateFromCurrentStore(id) {
@@ -8734,9 +4986,16 @@ function createWindow(options = {}) {
 
   vncSessionManager = new VncSessionManager({
     onEvent: (event) => {
-      if (event.type === 'proxy-stopped') vncLocalFiles.closeSession(event.sessionId);
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      mainWindow.webContents.send('vnc:event', event);
+      if (event.type === 'proxy-stopped') {
+        if (!vncSessionManager?.session && vncKeyboard) {
+          if (mainWindow && !mainWindow.isDestroyed()) vncKeyboard.setEnabled(false);
+          vncKeyboard.stopCapture();
+        }
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('vnc:event', event);
+      if (event.type === 'proxy-stopped') {
+        return Promise.allSettled([releaseDesktopNetworkSession(event.sessionId), vncLocalFiles.closeSession(event.sessionId)]);
+      }
     }
   });
   vncKeyboard = createVncKeyboard(mainWindow, {
@@ -8745,28 +5004,35 @@ function createWindow(options = {}) {
   });
   mainWindow.on('blur', () => vncKeyboard?.setEnabled(false));
   mainWindow.webContents.on('render-process-gone', () => {
+    desktopStartGeneration++;
     vncKeyboard?.setEnabled(false);
     vncSessionManager?.closeAll().catch(() => {});
+    rdpSessionManager?.closeAll().catch(() => {});
   });
   rdpSessionManager = new RdpSessionManager({
     onEvent: (event) => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      mainWindow.webContents.send('rdp:event', event);
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('rdp:event', event);
+      if (event.type === 'proxy-stopped') {
+        return Promise.allSettled([releaseDesktopNetworkSession(event.sessionId), rdpClipboard.closeSession(event.sessionId)]);
+      }
     }
   });
 
+  // SSH scripts and remote desktop transports keep their timing in the tray.
+  // Tell presentation-only work when a window with unthrottled timers is hidden.
+  const publishVisibility = () => {
+    mainWindow.webContents.send('app:visibility', mainWindow.isVisible() && !mainWindow.isMinimized());
+  };
+  for (const event of ['hide', 'show', 'minimize', 'restore']) mainWindow.on(event, publishVisibility);
+  mainWindow.webContents.once('did-finish-load', publishVisibility);
   mainWindow.setMenu(null);
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
   mainWindow.on('close', (event) => {
-    const disposition = uptimeWindowCloseDisposition({
-      isAppQuitting,
-      platform: process.platform
-    });
-    if (!disposition.preventClose) return;
+    if (isAppQuitting) return;
     event.preventDefault();
-    if (disposition.hideWindow) mainWindow.hide();
-    if (disposition.hideDock) app.dock?.hide();
+    mainWindow.hide();
+    if (process.platform === 'darwin') app.dock?.hide();
   });
   mainWindow.on('enter-full-screen', () => {
     if (mainWindowFullscreenOwner === 'vnc') mainWindow?.webContents.send('vnc:fullscreen-changed', true);
@@ -8785,10 +5051,11 @@ function createWindow(options = {}) {
     }
   });
   mainWindow.on('closed', () => {
+    desktopStartGeneration++;
     vncLocalFiles.closeSession();
     vncKeyboard?.close();
     vncKeyboard = null;
-    serverMonitoringSessionManager.stopAll();
+    emergencyStop();
     rdpSessionManager?.closeAll().catch(() => {});
     vncSessionManager?.closeAll().catch(() => {});
     releaseAllVncNetworkSessions().catch(() => {});
@@ -8804,8 +5071,6 @@ function createWindow(options = {}) {
   });
   mainWindow.webContents.once('did-finish-load', () => {
     sendUpdateStateToRenderer();
-    const uptimeTarget = parseUptimeNavigationArgument();
-    if (uptimeTarget) mainWindow.webContents.send('uptime:navigate', uptimeTarget);
     if (typeof options.onReady === 'function') {
       Promise.resolve(options.onReady(mainWindow)).catch(() => options.onFailure?.('DATABASE_MANAGER_PACKAGED_SMOKE_EXECUTION_FAILED'));
     }
@@ -8825,7 +5090,7 @@ function createWindow(options = {}) {
     const reason = String(details.reason || 'unknown renderer failure');
     handleApplicationStartupFailure(new Error(`The DeployerX renderer stopped unexpectedly: ${reason}.`));
   });
-  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html')).catch((error) => {
+  mainWindowLoadPromise = mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html')).catch((error) => {
     handleApplicationStartupFailure(error);
   });
 }
@@ -8869,7 +5134,7 @@ function proxyModeUsesManualEndpoint(mode) {
 function projectProxyValidationError(project) {
   const proxy = normalizeProjectProxy(project?.proxy || {});
   if (['vnc', 'rdp'].includes(project?.serverType) && proxyModeUsesManualEndpoint(proxy.mode)) {
-    return 'VNC connections currently support only direct access or a Windows VPN profile.';
+    return `${project.serverType.toUpperCase()} connections currently support only direct access or a Windows VPN profile.`;
   }
   if (proxy.mode === 'windows-vpn' && !proxy.windowsVpnProfile) return 'Windows VPN profile is required.';
   if (proxyModeUsesManualEndpoint(proxy.mode) && !proxy.host) return 'Proxy host is required.';
@@ -8930,7 +5195,11 @@ async function disconnectWindowsVpnProfile(profileName) {
   }
 }
 
-async function acquireWindowsVpnProfile(profileName) {
+function acquireWindowsVpnProfile(profileName) {
+  return serializeVpnOperation(() => acquireWindowsVpnProfileLease(profileName));
+}
+
+async function acquireWindowsVpnProfileLease(profileName) {
   const name = String(profileName || '').trim();
   if (!name) throw new Error('Windows VPN profile is required.');
   const key = name.toLowerCase();
@@ -8964,7 +5233,11 @@ async function acquireWindowsVpnProfile(profileName) {
   };
 }
 
-async function releaseWindowsVpnProfileLease(key) {
+function releaseWindowsVpnProfileLease(key) {
+  return serializeVpnOperation(() => releaseVpnLease(key));
+}
+
+async function releaseVpnLease(key) {
   const active = activeWindowsVpnProfiles.get(key);
   if (!active) return;
   active.count -= 1;
@@ -8973,13 +5246,23 @@ async function releaseWindowsVpnProfileLease(key) {
   if (active.connectedByApp) await disconnectWindowsVpnProfile(active.profileName).catch(() => {});
 }
 
+async function releaseDesktopNetworkSession(id) {
+  const access = activeVncNetworkSessions.get(id);
+  activeVncNetworkSessions.delete(id);
+  await access?.release?.();
+}
+
 async function releaseAllVncNetworkSessions() {
   const sessions = [...activeVncNetworkSessions.values()];
   activeVncNetworkSessions.clear();
   await Promise.all(sessions.map((networkAccess) => networkAccess?.release?.().catch(() => {})));
 }
 
-async function releaseAllWindowsVpnProfiles() {
+function releaseAllWindowsVpnProfiles() {
+  return serializeVpnOperation(disconnectManagedVpnProfiles);
+}
+
+async function disconnectManagedVpnProfiles() {
   const profiles = [...activeWindowsVpnProfiles.values()];
   activeWindowsVpnProfiles.clear();
   await Promise.all(
@@ -9175,13 +5458,14 @@ async function prepareProjectNetworkAccess(project, { targetHost, targetPort, pr
   };
 }
 
-async function connectClientWithProjectRoute(connection, project, config, { protocol = 'ssh' } = {}) {
+async function connectClientWithProjectRoute(connection, project, config, { protocol = 'ssh', isCurrent } = {}) {
   const networkAccess = await prepareProjectNetworkAccess(project, {
     targetHost: config.host,
     targetPort: config.port,
     protocol
   });
   try {
+    if (isCurrent && !isCurrent()) throw new Error('Connection request was cancelled.');
     connection.connect(networkAccess.sock ? { ...config, sock: networkAccess.sock } : config);
   } catch (error) {
     await networkAccess.release();
@@ -9288,15 +5572,6 @@ function normalizeTerminalConnectionError(error, project, config = {}) {
     code: error?.code || 'SSH_CONNECTION_FAILED',
     cause: error
   });
-}
-
-function validateProject(project) {
-  const connectionError = validateConnectionProject(project, { requireSsh: true });
-  if (connectionError) return connectionError;
-  if (!Array.isArray(project.commands) || project.commands.length === 0) {
-    return 'At least one command is required.';
-  }
-  return null;
 }
 
 function projectHasSshDetails(project = {}) {
@@ -9473,7 +5748,6 @@ function normalizeProjectImport(project) {
     pinned: Boolean(project?.pinned),
     serverType: ['rdp', 'vnc'].includes(project?.serverType) ? project.serverType : project?.serverType || 'ubuntu',
     commands,
-    uptimeMonitors: normalizeUptimeMonitors(project?.uptimeMonitors),
     variables: project?.variables && typeof project.variables === 'object' ? project.variables : {},
     proxy: normalizeProjectProxy(proxy),
     ssh: normalizeProjectSsh(ssh),
@@ -9618,421 +5892,10 @@ async function mergeImportsByName(existingItems, importedItems, itemLabel, norma
   return { items, stats };
 }
 
-function emitDeployment(runId, type, payload) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('deployment:event', { runId, type, payload });
-  }
-}
-
 function emitTerminal(sessionId, type, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('terminal:event', { sessionId, type, payload });
   }
-}
-
-function runCommand(connection, command, runId, deploymentState) {
-  return new Promise((resolve, reject) => {
-    emitDeployment(runId, 'log', `$ ${command}\n`);
-    connection.exec(command, { pty: true }, (error, stream) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-
-      deploymentState.currentStream = stream;
-      stream.on('close', (code) => {
-        deploymentState.currentStream = null;
-        if (deploymentState.stopped) {
-          reject(new Error('Deployment stopped.'));
-          return;
-        }
-
-        if (code === 0) {
-          resolve();
-        } else {
-          reject(new Error(`Command exited with code ${code}: ${command}`));
-        }
-      });
-
-      stream.on('data', (data) => emitDeployment(runId, 'log', data.toString()));
-      stream.stderr.on('data', (data) => emitDeployment(runId, 'error', data.toString()));
-    });
-  });
-}
-
-function uploadFile(connection, upload, runId) {
-  return new Promise((resolve, reject) => {
-    connection.sftp((error, sftp) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-
-      emitDeployment(runId, 'log', `Uploading ${upload.localPath} to ${upload.remotePath}\n`);
-      sftp.fastPut(upload.localPath, upload.remotePath, (uploadError) => {
-        if (uploadError) {
-          reject(uploadError);
-          return;
-        }
-
-        emitDeployment(runId, 'log', `Upload completed: ${upload.remotePath}\n`);
-        resolve();
-      });
-    });
-  });
-}
-
-async function executeDeployment(project, upload, runId) {
-  const validationError = validateProject(project);
-  if (validationError) throw new Error(validationError);
-
-  const connection = new Client();
-  const deploymentState = { connection, currentStream: null, stopped: false, networkAccess: null };
-  activeDeployments.set(runId, deploymentState);
-
-  try {
-    deploymentState.networkAccess = await connectClientWithProjectRoute(connection, project, toConnectionConfig(project), { protocol: 'ssh' });
-  } catch (error) {
-    activeDeployments.delete(runId);
-    throw error;
-  }
-
-  return new Promise((resolve, reject) => {
-    connection.on('ready', async () => {
-      emitDeployment(runId, 'log', 'SSH connected.\n');
-      try {
-        if (upload && upload.localPath && upload.remotePath) {
-          await uploadFile(connection, upload, runId);
-        }
-
-        for (const command of project.commands) {
-          if (deploymentState.stopped) throw new Error('Deployment stopped.');
-          if (command.trim()) await runCommand(connection, command.trim(), runId, deploymentState);
-        }
-
-        emitDeployment(runId, 'done', 'Deployment completed.');
-        activeDeployments.delete(runId);
-        connection.end();
-        resolve();
-      } catch (error) {
-        emitDeployment(runId, 'failed', error.message);
-        activeDeployments.delete(runId);
-        connection.end();
-        reject(error);
-      }
-    });
-
-    connection.on('error', (error) => {
-      emitDeployment(runId, 'failed', error.message);
-      activeDeployments.delete(runId);
-      deploymentState.networkAccess?.release().catch(() => {});
-      reject(error);
-    });
-
-    connection.on('close', () => {
-      activeDeployments.delete(runId);
-      deploymentState.networkAccess?.release().catch(() => {});
-    });
-  });
-}
-
-function emitAiDeployment(runId, type, payload) {
-  const workspaceId = payload?.deployment?.workspaceId || activeAiDeployments.get(runId)?.workspaceId;
-  if (workspaceId && workspaceId !== aiDeploymentWorkspaceId(settingsCache || {})) return;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('ai-deployment:event', { runId, type, payload });
-  }
-}
-
-function sftpRealpath(sftp, remotePath) {
-  return new Promise((resolve, reject) => {
-    sftp.realpath(remotePath, (error, resolvedPath) => error ? reject(error) : resolve(resolvedPath));
-  });
-}
-
-async function uploadAiDeploymentArchive(connection, localArchivePath, archiveName, onProgress = () => {}) {
-  let sftp;
-  try {
-    sftp = await openSftpChannel(connection);
-    const homePath = await sftpRealpath(sftp, '.');
-    const deployerxPath = joinRemotePath(homePath, '.deployerx');
-    const uploadPath = joinRemotePath(deployerxPath, 'uploads');
-    await sftpEnsureMkdir(sftp, deployerxPath);
-    await sftpEnsureMkdir(sftp, uploadPath);
-    const remoteArchivePath = joinRemotePath(uploadPath, archiveName);
-    await sftpFastPut(sftp, localArchivePath, remoteArchivePath, {
-      step: (transferredBytes, _chunkBytes, totalBytes) => onProgress(transferredBytes, totalBytes)
-    });
-    return remoteArchivePath;
-  } finally {
-    sftp?.end?.();
-  }
-}
-
-const startingAiDeployments = new Set();
-async function runAiDeployment(deploymentId, options = {}) {
-  const id = String(deploymentId || '');
-  if (startingAiDeployments.has(id)) throw new Error('This deployment is already starting.');
-  startingAiDeployments.add(id);
-  try { return await prepareAiDeployment(id, options); }
-  finally { startingAiDeployments.delete(id); }
-}
-
-async function prepareAiDeployment(deploymentId, options = {}) {
-  const storedDeployment = (await listAiDeployments()).find((item) => item.id === String(deploymentId || ''));
-  if (!storedDeployment) throw new Error('Deployment was not found.');
-  const deployment = validateAiDeployment(storedDeployment);
-  if ([...activeAiDeployments.values()].some((run) => run.deploymentId === deployment.id)) {
-    throw new Error('This deployment is already running.');
-  }
-
-  const store = await readCurrentStore();
-  const project = (store.projects || []).find((item) => String(item.id) === deployment.projectId);
-  if (deployment.workspaceId && deployment.workspaceId !== aiDeploymentWorkspaceId(await readSettings())) throw new Error('Workspace changed. Reopen Deployments and try again.');
-  if (!project) throw new Error('Selected server is no longer available.');
-  if (['vnc', 'rdp'].includes(project.serverType)) throw new Error('AI deployment requires an SSH-capable server.');
-
-  const agent = (await listLocalAgents()).find((item) => item.id === deployment.agentId);
-  if (!agent?.installed) throw new Error('Selected agent is not installed.');
-  if (!agent.commandPath) throw new Error('Selected agent does not provide a supported command-line runner.');
-
-  const runOptions = normalizeAiDeploymentRunOptions(options);
-  const temporaryFiles = [];
-  for (const filePath of runOptions.temporaryFiles) {
-    const resolvedPath = path.resolve(filePath);
-    const stats = await fs.stat(resolvedPath).catch(() => null);
-    if (!stats?.isFile()) throw new Error(`Temporary file is unavailable: ${path.basename(resolvedPath) || 'file'}`);
-    temporaryFiles.push({ localPath: resolvedPath, name: path.basename(resolvedPath) });
-  }
-
-  const runId = createId('ai-run');
-  const run = { child: null, connection: null, deploymentId: deployment.id, workspaceId: deployment.workspaceId, stopped: false, stdout: '', stderr: '', log: '', percent: 2, label: 'Preparing project files.' };
-  const appendRunLog = (message, level = 'INFO') => {
-    const value = String(message || '').trimEnd();
-    if (!value) return;
-    run.log = `${run.log}${run.log ? '\n' : ''}[${nowIso()}] ${level} ${value}`.slice(-100000);
-    emitAiDeployment(runId, 'log', { deploymentId: deployment.id, message: value, level });
-  };
-  appendRunLog(`Deployment started: ${deployment.name}`);
-  appendRunLog(`Server: ${project.name || deployment.projectId}`);
-  appendRunLog(deployment.sourceType === 'github'
-    ? `GitHub source: ${deployment.githubRepo} (${deployment.githubBranch || 'main'})`
-    : `Local folder: ${deployment.localPath}`);
-  appendRunLog(`Server folder: ${deployment.remotePath || 'Agent decides from instructions'}`);
-  if (runOptions.temporaryPrompt) appendRunLog('Using a temporary prompt for this run.');
-  if (temporaryFiles.length) appendRunLog(`Temporary files: ${temporaryFiles.length}`);
-  appendRunLog('Preparing project files.');
-  activeAiDeployments.set(runId, run);
-  let running;
-  try {
-    running = await updateAiDeploymentStatus(deployment.id, 'running', 'Preparing project files.', run.log, runId);
-  } catch (error) {
-    activeAiDeployments.delete(runId);
-    throw error;
-  }
-  emitAiDeployment(runId, 'started', { deployment: running, percent: 2 });
-  const progress = (percent, label) => {
-    Object.assign(run, { percent, label });
-    emitAiDeployment(runId, 'progress', { deploymentId: deployment.id, percent, label });
-  };
-  let settled = false;
-  const finalize = async (status, message) => {
-    if (settled) return;
-    settled = true;
-    appendRunLog(
-      status === 'successful' ? 'Deployment completed successfully.' : `Deployment failed: ${message || 'Unknown error.'}`,
-      status === 'successful' ? 'SUCCESS' : 'ERROR'
-    );
-    const saved = await updateAiDeploymentStatus(deployment.id, status, message, run.log, runId).catch(() => null);
-    activeAiDeployments.delete(runId);
-    emitAiDeployment(runId, status === 'successful' ? 'done' : 'failed', {
-      deployment: saved,
-      deploymentId: deployment.id,
-      message
-    });
-  };
-
-  const stagingDirectory = path.join(app.getPath('temp'), 'DeployerX', 'ai-deployments', runId);
-  const sourceName = deployment.sourceType === 'github' ? deployment.githubRepo.split('/').pop() : path.basename(deployment.localPath);
-  const archiveName = `${String(sourceName || 'project').replace(/[^a-z0-9._-]+/gi, '-')}-${Date.now()}.zip`;
-  const localArchivePath = path.join(stagingDirectory, archiveName);
-  const execute = async () => {
-    let bridge;
-    let networkAccess;
-    try {
-      if (deployment.sourceType === 'github') {
-        appendRunLog('Downloading GitHub repository archive.');
-        progress(5, 'Downloading GitHub repository…');
-        const source = await downloadGithubArchive(deployment.githubRepo, deployment.githubBranch, localArchivePath);
-        await updateAiDeploymentGithubCommit(deployment.id, source.commit);
-        appendRunLog(`GitHub archive downloaded at commit ${source.commit.slice(0, 12)}.`);
-      } else {
-        appendRunLog('Compressing local project folder.');
-        progress(5, 'Compressing local project folder…');
-        await createProjectArchive(deployment.localPath, localArchivePath);
-        appendRunLog(`Project ZIP created: ${archiveName}`);
-      }
-      if (run.stopped) throw new Error('Deployment stopped.');
-      appendRunLog('Uploading project ZIP to server.');
-      progress(30, 'Uploading project ZIP to server…');
-      const connection = new Client();
-      run.connection = connection;
-      await new Promise((resolve, reject) => {
-        connection.once('ready', resolve);
-        connection.on('error', reject);
-        connection.once('close', () => reject(new Error('Deployment SSH connection closed.')));
-        connectClientWithProjectRoute(connection, project, toConnectionConfig(project), { protocol: 'ssh' })
-          .then((access) => { networkAccess = access; if (run.stopped) connection.end(); }, reject);
-      });
-      if (run.stopped) throw new Error('Deployment stopped.');
-      let lastUploadPercent = 30;
-      const remoteArchivePath = await uploadAiDeploymentArchive(connection, localArchivePath, archiveName, (transferredBytes, totalBytes) => {
-        const uploaded = totalBytes > 0 ? transferredBytes / totalBytes : 0;
-        const percent = 30 + Math.round(Math.min(1, uploaded) * 40);
-        if (percent === lastUploadPercent) return;
-        lastUploadPercent = percent;
-        progress(percent, 'Uploading project ZIP to server…');
-      });
-      appendRunLog(`Project ZIP uploaded: ${remoteArchivePath}`);
-      if (run.stopped) throw new Error('Deployment stopped.');
-      const uploadedTemporaryFiles = [];
-      for (const [index, file] of temporaryFiles.entries()) {
-        if (run.stopped) throw new Error('Deployment stopped.');
-        progress(70 + Math.round(((index + 1) / temporaryFiles.length) * 2), `Uploading temporary files (${index + 1}/${temporaryFiles.length})…`);
-        const safeName = file.name.replace(/[^a-z0-9._-]+/gi, '-') || `attachment-${index + 1}`;
-        const remotePath = await uploadAiDeploymentArchive(connection, file.localPath, `${runId}-${index + 1}-${safeName}`);
-        uploadedTemporaryFiles.push({ name: file.name, remotePath });
-        appendRunLog(`Temporary file uploaded: ${file.name}`);
-      }
-      appendRunLog(`Starting ${agent.name || agent.id} deployment agent.`);
-      progress(72, 'Starting AI deployment agent…');
-      bridge = await createDeploymentSshBridge((command, timeoutMs, onOutput) => {
-        if (run.stopped) throw new Error('Deployment stopped.');
-        appendRunLog(`$ ${command}`, 'SSH');
-        return executeDeploymentSsh(connection, command, timeoutMs, (stream, output) => {
-          appendRunLog(output, stream === 'stderr' ? 'SSH ERROR' : 'SSH');
-          onOutput(stream, output);
-        });
-      });
-      const helperPath = path.join(stagingDirectory, 'deployment-ssh.cjs');
-      await fs.copyFile(path.join(__dirname, 'deployment-ssh.js'), helperPath);
-      // A per-run capability file also works when the agent filters shell environment variables.
-      await fs.writeFile(path.join(stagingDirectory, '.deployment-ssh.json'), JSON.stringify(bridge.env), { mode: 0o600 });
-      const shellQuote = (value) => process.platform === 'win32'
-        ? `'${String(value).replace(/'/g, "''")}'` : `'${String(value).replace(/'/g, `'\\''`)}'`;
-      const invocation = `${shellQuote(process.execPath)} ${shellQuote(helperPath)}`;
-      const sshCommand = process.platform === 'win32'
-        ? `PowerShell: $env:ELECTRON_RUN_AS_NODE='1'; & ${invocation}\nBash: ELECTRON_RUN_AS_NODE=1 '${process.execPath.replace(/\\/g, '/')}' '${helperPath.replace(/\\/g, '/')}'`
-        : `ELECTRON_RUN_AS_NODE=1 ${invocation}`;
-      const prompt = buildAgentPrompt(deployment, project, remoteArchivePath, {
-        temporaryPrompt: runOptions.temporaryPrompt,
-        temporaryFiles: uploadedTemporaryFiles,
-        sshCommand
-      });
-      const args = await directAgentArguments(agent, prompt);
-      if (run.stopped) throw new Error('Deployment stopped.');
-      const child = spawn(agent.commandPath, [...(agent.commandArgs || []), ...args], {
-        cwd: stagingDirectory,
-        env: { ...process.env, ...bridge.env, ELECTRON_RUN_AS_NODE: '1' },
-        windowsHide: true,
-        shell: false,
-        stdio: ['pipe', 'pipe', 'pipe']
-      });
-      run.child = child;
-      appendRunLog('Deployment agent started.');
-      progress(75, 'AI agent is deploying and verifying the project…');
-      const collect = (key, data, type) => {
-        const value = String(data || '');
-        run[key] = `${run[key]}${value}`.slice(-2000);
-        appendRunLog(value, type === 'error' ? 'ERROR' : 'AGENT');
-      };
-      let pendingOutput = '';
-      const structured = ['codex', 'claude-code'].includes(agent.id);
-      const consumeLine = (line) => {
-        if (!line.trim()) return;
-        const event = parseAgentEvent(line);
-        if (event.sessionId) {
-          run.sessionId = event.sessionId;
-          appendRunLog(`Agent session: ${event.sessionId}`);
-          emitAiDeployment(runId, 'session', { deploymentId: deployment.id, sessionId: event.sessionId });
-        }
-        if (event.error) { run.agentError = event.error; collect('stderr', event.error, 'error'); }
-        if (event.text) collect('stdout', event.text, 'log');
-        if (event.result) run.result = event.result;
-      };
-      child.stdout?.setEncoding('utf8');
-      child.stdout?.on('data', (data) => {
-        if (!structured) return collect('stdout', data, 'log');
-        pendingOutput += data;
-        let newline;
-        while ((newline = pendingOutput.indexOf('\n')) >= 0) {
-          consumeLine(pendingOutput.slice(0, newline));
-          pendingOutput = pendingOutput.slice(newline + 1);
-        }
-        if (pendingOutput.length > 1000000) { consumeLine(pendingOutput); pendingOutput = ''; }
-      });
-      child.stderr?.on('data', (data) => collect('stderr', data, 'error'));
-      const code = await new Promise((resolve, reject) => {
-        child.once('error', reject);
-        child.once('close', resolve);
-        child.stdin.on('error', (error) => { if (error.code !== 'EPIPE') reject(error); });
-        child.stdin.end(structured ? prompt : undefined);
-      });
-      if (structured) consumeLine(pendingOutput);
-      if (run.stopped) await finalize('failed', 'Deployment stopped.');
-      else if (code === 0 && !run.agentError) await finalize('successful', String(run.result || run.stdout || 'Deployment completed.').slice(-2000));
-      else await finalize('failed', String(run.agentError || run.stderr || run.stdout || `Agent exited with code ${code}.`).slice(-2000));
-    } catch (error) {
-      await finalize('failed', error.message || 'Deployment failed.');
-    } finally {
-      bridge?.close();
-      run.connection?.end();
-      await networkAccess?.release().catch(() => {});
-      await fs.rm(stagingDirectory, { recursive: true, force: true }).catch(() => {});
-    }
-  };
-  execute().catch((error) => console.error('AI deployment cleanup failed:', error.message));
-  return { runId, deployment: running };
-}
-
-function stopAiDeployment(runId) {
-  const run = activeAiDeployments.get(String(runId || ''));
-  if (!run) return false;
-  run.stopped = true;
-  run.child?.kill();
-  run.connection?.end();
-  return true;
-}
-
-async function checkAutomatedGithubDeployments() {
-  if (githubDeploymentCheckRunning || isAppQuitting) return;
-  githubDeploymentCheckRunning = true;
-  try {
-    const settings = await readSettings();
-    if (!publicGithubIntegration(settings.githubIntegration).connected) return;
-    const token = await githubToken(settings);
-    const deployments = (await listAiDeployments()).filter((deployment) => deployment.sourceType === 'github' && deployment.autoDeploy);
-    for (const deployment of deployments) {
-      if (startingAiDeployments.has(deployment.id) || [...activeAiDeployments.values()].some((run) => run.deploymentId === deployment.id)) continue;
-      try {
-        const commit = await githubCommit(token, deployment.githubRepo, deployment.githubBranch || 'main');
-        if (!commit || commit === deployment.githubLastCommit) continue;
-        if (aiDeploymentWorkspaceId(await readSettings()) !== deployment.workspaceId) break;
-        await updateAiDeploymentGithubCommit(deployment.id, commit);
-        await runAiDeployment(deployment.id, { automatic: true });
-      } catch (error) {
-        console.error(`Automated GitHub deployment check failed for ${deployment.name}:`, error.message);
-      }
-    }
-  } finally {
-    githubDeploymentCheckRunning = false;
-  }
-}
-
-function startGithubDeploymentWatcher() {
-  if (githubDeploymentTimer) clearInterval(githubDeploymentTimer);
-  githubDeploymentTimer = setInterval(() => checkAutomatedGithubDeployments().catch(() => {}), 60_000);
-  githubDeploymentTimer.unref?.();
 }
 
 function emitMcpTerminal(project, type, payload, sessionId = '') {
@@ -10057,6 +5920,8 @@ function mcpConnectionEntries(projectId, create = false) {
 }
 
 function removeMcpConnectionEntry(projectId, entry) {
+  clearTimeout(entry.idleTimer);
+  entry.ready = false;
   const entries = mcpConnectionEntries(projectId);
   if (!entries) return;
   entries.delete(entry);
@@ -10066,6 +5931,13 @@ function removeMcpConnectionEntry(projectId, entry) {
 function releaseMcpConnectionEntry(entry) {
   if (!entry || entry.busy < 1) return;
   entry.busy -= 1;
+  if (!entry.busy && entry.ready) {
+    entry.idleTimer = setTimeout(() => {
+      entry.ready = false;
+      entry.connection.end();
+    }, 60000);
+    entry.idleTimer.unref?.();
+  }
 }
 
 function reusableSshConnection(projectId) {
@@ -10077,6 +5949,7 @@ function reusableSshConnection(projectId) {
   }
   const managed = [...(mcpConnectionEntries(id) || [])].find((entry) => entry.ready && entry.connection && entry.busy === 0);
   if (managed) {
+    clearTimeout(managed.idleTimer);
     managed.busy = 1;
     return { connection: managed.connection, reused: true, terminalSessionId: '', entry: managed };
   }
@@ -10108,6 +5981,7 @@ async function managedMcpSshConnection(project) {
     });
     connection.on('error', fail);
     connection.on('close', () => {
+      if (opening) reject(new Error('SSH connection closed before it was ready.'));
       removeMcpConnectionEntry(projectId, entry);
       entry.networkAccess?.release().catch(() => {});
     });
@@ -10122,9 +5996,10 @@ async function managedMcpSshConnection(project) {
 }
 
 function appendMcpCommandOutput(chunks, data, currentBytes) {
-  const buffer = Buffer.from(data);
+  const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
   const remaining = Math.max(0, 1024 * 1024 - currentBytes);
-  if (remaining) chunks.push(buffer.subarray(0, remaining));
+  if (remaining >= buffer.length) chunks.push(buffer);
+  else if (remaining) chunks.push(Buffer.from(buffer.subarray(0, remaining)));
   return currentBytes + buffer.length;
 }
 
@@ -10134,6 +6009,11 @@ async function executeManagedMcpSshCommand(project, command, timeoutMs, { onOutp
   ensureWorkspaceServerAllowed(member, project.id);
   const validationError = validateConnectionProject(project, { requireSsh: true });
   if (validationError) throw new Error(validationError);
+  // The first SSH command needs a renderer to retain its mirrored terminal transcript.
+  if (isMcpAutostartMode()) {
+    if (!mainWindow || mainWindow.isDestroyed()) createWindow({ show: false });
+    await mainWindowLoadPromise;
+  }
   const { connection, reused, terminalSessionId, entry, terminalEntry } = await managedMcpSshConnection(project);
   const sessionId = `mcp-${Date.now()}-${crypto.randomUUID()}`;
   let mirrorEndedWithCarriageReturn = false;
@@ -10186,6 +6066,7 @@ async function executeManagedMcpSshCommand(project, command, timeoutMs, { onOutp
 
     connection.exec(command, (error, channel) => {
       if (error) return finish(error);
+      if (settled) { channel.close(); return; }
       stream = channel;
       channel.on('data', (data) => {
         const text = data.toString();
@@ -10228,8 +6109,11 @@ async function startTerminal(project, sessionId, size = {}) {
   activeTerminals.set(sessionId, terminalState);
 
   try {
-    terminalState.networkAccess = await connectClientWithProjectRoute(connection, project, connectionConfig, { protocol: 'ssh' });
+    terminalState.networkAccess = await connectClientWithProjectRoute(connection, project, connectionConfig, {
+      protocol: 'ssh', isCurrent: () => activeTerminals.get(sessionId) === terminalState
+    });
   } catch (error) {
+    if (activeTerminals.get(sessionId) !== terminalState) return;
     activeTerminals.delete(sessionId);
     throw normalizeTerminalConnectionError(error, project, connectionConfig);
   }
@@ -10746,14 +6630,16 @@ function connectSftp(project, sessionId) {
 
   return (async () => {
     try {
-      ftpState.networkAccess = await connectClientWithProjectRoute(connection, project, config, { protocol: 'sftp' });
+      ftpState.networkAccess = await connectClientWithProjectRoute(connection, project, config, {
+        protocol: 'sftp', isCurrent: () => activeFtpSessions.get(sessionId) === ftpState
+      });
     } catch (error) {
-      activeFtpSessions.delete(sessionId);
+      if (activeFtpSessions.get(sessionId) === ftpState) activeFtpSessions.delete(sessionId);
       throw error;
     }
     return new Promise((resolve, reject) => {
       const fail = (error) => {
-        activeFtpSessions.delete(sessionId);
+        if (activeFtpSessions.get(sessionId) === ftpState) activeFtpSessions.delete(sessionId);
         connection.end();
         ftpState.networkAccess?.release().catch(() => {});
         reject(normalizeFtpConnectionError(error, project, config));
@@ -10773,7 +6659,8 @@ function connectSftp(project, sessionId) {
 
       connection.on('error', fail);
       connection.on('close', () => {
-        activeFtpSessions.delete(sessionId);
+        reject(new Error('SFTP connection closed.'));
+        if (activeFtpSessions.get(sessionId) === ftpState) activeFtpSessions.delete(sessionId);
         ftpState.networkAccess?.release().catch(() => {});
       });
     });
@@ -11218,18 +7105,6 @@ function disconnectFtp(sessionId) {
   return true;
 }
 
-function stopDeployment(runId) {
-  const deployment = activeDeployments.get(runId);
-  if (!deployment) return false;
-  deployment.stopped = true;
-  if (deployment.currentStream) deployment.currentStream.close();
-  deployment.connection.end();
-  activeDeployments.delete(runId);
-  deployment.networkAccess?.release().catch(() => {});
-  emitDeployment(runId, 'failed', 'Emergency stop requested.');
-  return true;
-}
-
 function stopTerminal(sessionId) {
   cancelTerminalUpload(sessionId);
   const terminal = activeTerminals.get(sessionId);
@@ -11244,12 +7119,7 @@ function stopTerminal(sessionId) {
 }
 
 function emergencyStop() {
-  for (const runId of [...activeDeployments.keys()]) {
-    stopDeployment(runId);
-  }
-  for (const runId of [...activeAiDeployments.keys()]) {
-    stopAiDeployment(runId);
-  }
+  desktopStartGeneration++;
   for (const sessionId of [...activeTerminals.keys()]) {
     stopTerminal(sessionId);
   }
@@ -11263,16 +7133,24 @@ function emergencyStop() {
 }
 
 app.whenReady().then(async () => {
+  if (retiredWorkerLaunch) {
+    app.quit();
+    return;
+  }
   if (!hasSingleInstanceLock) return;
+  // Remove the dedicated startup entry installed by earlier versions.
+  if (process.platform === 'win32') {
+    const args = app.isPackaged ? ['--uptime-worker'] : [app.getAppPath(), '--uptime-worker'];
+    app.setLoginItemSettings({ openAtLogin: false, path: process.execPath, args, name: 'DeployerX Uptime Worker' });
+  } else if (process.platform === 'linux') {
+    await fs.rm(path.join(os.homedir(), '.config', 'autostart', 'deployerx-uptime-worker.desktop'), { force: true }).catch(() => {});
+  }
   await cleanupDeployerXProcesses({ allowElevation: true }).catch(() => {});
-  listMcpClientsForRenderer().catch(() => {});
   await ensureStore();
-  await ensureUptimeRoot();
-  getBackupNativeToolManager();
 
   if (isDatabaseManagerPackagedSmokeMode()) {
     try {
-      await initializeBackupControlDatabase();
+      await initializeControlDatabase();
       createWindow({
         show: false,
         onReady: async (window) => publishDatabaseManagerPackagedSmoke(await runDatabaseManagerPackagedSmoke(window)),
@@ -11284,29 +7162,10 @@ app.whenReady().then(async () => {
     return;
   }
 
-  if (isWorkerMode()) {
-    const hasWorkerLock = await acquireUptimeWorkerLock();
-    if (!hasWorkerLock) {
-      app.quit();
-      return;
-    }
-    await initializeBackupControlDatabase();
-    await initializeUptimeControlPlane({ startWorker: true });
-    await initializeScheduledBackupWorker().catch(async (error) => {
-      await getBackupLogStore().logger({ workspaceId: 'local', component: 'backup-scheduled-worker' }).error(
-        'Scheduled backup worker could not start.',
-        { code: error.code || 'BACKUP_SCHEDULED_WORKER_START_FAILED', error }
-      ).catch(() => {});
-    });
-    return;
-  }
-
-  await initializeBackupControlDatabase();
-  await initializeUptimeControlPlane().catch(() => {});
+  await initializeControlDatabase();
   await restoreMcpIntegration().catch(() => {});
-  startMcpHealthWatchdog();
-  startGithubDeploymentWatcher();
-  createWindow({ show: !isMcpAutostartMode() });
+  desktopStartupReady = true;
+  if (!isMcpAutostartMode()) createWindow();
   if (pendingSecondInstanceArguments) {
     const argv = pendingSecondInstanceArguments;
     pendingSecondInstanceArguments = null;
@@ -11314,8 +7173,6 @@ app.whenReady().then(async () => {
   }
   if (!isMcpAutostartMode()) createTray();
   initializeAutoUpdater();
-  await maybeStartDetachedUptimeWorker().catch(() => {});
-  await startUptimeWindowPolling();
 
   app.on('activate', () => {
     showMainWindow();
@@ -11328,13 +7185,10 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isAppQuitting = true;
-  for (const runId of activeAiDeployments.keys()) stopAiDeployment(runId);
-  activeAiDeployments.clear();
   if (updateInstallRequested || startupFailureHandled || updateState.status === 'downloaded') {
-    stopDetachedUptimeWorker({ force: true }).catch(() => {});
     cleanupDeployerXProcesses({ includeCurrentExecutable: true }).catch(() => {});
   }
-  serverMonitoringSessionManager.stopAll();
+  emergencyStop();
   rdpSessionManager?.closeAll().catch(() => {});
   vncSessionManager?.closeAll().catch(() => {});
   releaseAllVncNetworkSessions().catch(() => {});
@@ -11349,7 +7203,10 @@ app.on('before-quit', () => {
   databaseConnectionService?.closeAll().catch(() => {});
   databaseDriverRuntimeRegistry?.stopAll().catch(() => {});
   for (const entries of mcpSshConnections.values()) {
-    for (const entry of entries) entry.connection?.end();
+    for (const entry of entries) {
+      clearTimeout(entry.idleTimer);
+      entry.connection?.end();
+    }
   }
   mcpSshConnections.clear();
   if (tray && !tray.isDestroyed()) tray.destroy();
@@ -11359,39 +7216,21 @@ app.on('before-quit', () => {
   mcpRestartTimer = null;
   if (mcpHealthTimer) clearInterval(mcpHealthTimer);
   mcpHealthTimer = null;
-  if (githubDeploymentTimer) clearInterval(githubDeploymentTimer);
-  githubDeploymentTimer = null;
-  if (backupScheduledWorkerService && isWorkerMode()) backupScheduledWorkerService.stop({ drain: false }).catch(() => {});
-  if (uptimeScheduledWorkerService && isWorkerMode()) uptimeScheduledWorkerService.stop({ drain: false }).catch(() => {});
-  if (uptimeControlDatabase) uptimeControlDatabase.close().catch(() => {});
-  if (backupControlDatabase) backupControlDatabase.close().catch(() => {});
+  if (databaseControlStore) databaseControlStore.close().catch(() => {});
   if (autoUpdateTimer) clearInterval(autoUpdateTimer);
-  if (uptimeWindowPollTimer) clearInterval(uptimeWindowPollTimer);
-  if (uptimeWorkerInterval) clearInterval(uptimeWorkerInterval);
-  if (uptimeConfigRefreshTimer) clearInterval(uptimeConfigRefreshTimer);
-  if (uptimeCommandPollTimer) clearInterval(uptimeCommandPollTimer);
   if (databaseCloudSyncTimer) clearInterval(databaseCloudSyncTimer);
   if (workspaceControlSyncTimer) clearInterval(workspaceControlSyncTimer);
-  if (workspaceUptimeSyncTimer) clearInterval(workspaceUptimeSyncTimer);
-  workspaceUptimeSyncTimer = null;
-  if (isWorkerMode()) {
-    mutateUptimeRuntime((current) => {
-      current.worker = {
-        ...current.worker,
-        active: false,
-        pid: process.pid,
-        lastHeartbeatAt: nowIso()
-      };
-      return current;
-    }).catch(() => {});
-    releaseUptimeWorkerLock().catch(() => {});
-  }
 });
 
 ipcMain.handle('app:metadata', async () => ({
   name: app.getName(),
   version: app.getVersion(),
   updates: publicUpdateState()
+}));
+
+ipcMain.handle('database-manager:credentials:list', wrapDatabaseManagerIpc(async () => {
+  const { workspaceId } = await databaseManagerContext();
+  return getCredentialStore().list(workspaceId);
 }));
 
 ipcMain.handle('database-manager:profiles:list', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
@@ -11579,11 +7418,6 @@ ipcMain.handle('database-manager:access:open', wrapDatabaseManagerIpc(async (_ev
     });
     throw error;
   }
-}));
-
-ipcMain.handle('database-manager:backup:prepare', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseBackupHandoffService().prepare(context.workspaceId, context.actorId, payload.id);
 }));
 
 ipcMain.handle('database-manager:queries:execute', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
@@ -11878,78 +7712,52 @@ ipcMain.handle('database-manager:local-resources:bind', wrapDatabaseManagerIpc(a
   return getDatabaseLocalResourceStore().bind({ workspaceId: context.workspaceId, profileId: profile.id, kind, path: selection.filePaths[0] });
 }));
 
-ipcMain.handle('vnc:start', async (_event, payload = {}) => {
+async function startDesktopSession(event, protocol, payload = {}) {
+  const manager = protocol === 'vnc' ? vncSessionManager : rdpSessionManager;
+  if (!manager || event.sender !== mainWindow?.webContents) throw new Error('Remote desktop is not ready.');
+  const generation = ++desktopStartGeneration;
+  const projectId = String(payload.projectId || '');
+  const member = await ensureActiveWorkspacePermission('server.terminal.open');
+  ensureWorkspaceServerAllowed(member, projectId);
+  const store = projectId ? await readCurrentStore() : null;
+  const project = store?.projects?.find(item => String(item.id || '') === projectId);
+  const connection = payload[protocol] || {};
+  const endpoint = {
+    host: connection.host || project?.[protocol]?.host,
+    port: connection.port || project?.[protocol]?.port || (protocol === 'rdp' ? 3389 : 5900)
+  };
+  if (generation !== desktopStartGeneration) throw new Error('Remote desktop connection cancelled.');
+  const networkAccess = project && await prepareProjectNetworkAccess(project, {
+    targetHost: endpoint.host, targetPort: endpoint.port, protocol
+  });
+  try {
+    if (generation !== desktopStartGeneration) throw new Error('Remote desktop connection cancelled.');
+    const session = await manager.start({ projectId, [protocol]: endpoint });
+    if (generation !== desktopStartGeneration) {
+      await manager.stop(session.sessionId);
+      throw new Error('Remote desktop connection cancelled.');
+    }
+    activeVncNetworkSessions.set(session.sessionId, networkAccess);
+    return session;
+  } catch (error) {
+    await networkAccess?.release?.().catch(() => {});
+    throw error;
+  }
+}
+
+ipcMain.handle('vnc:start', (event, payload) => {
   vncKeyboard?.setEnabled(false);
-  if (!vncSessionManager) throw new Error('VNC is not ready.');
-  const projectId = String(payload.projectId || '');
-  const member = await ensureActiveWorkspacePermission('server.terminal.open');
-  ensureWorkspaceServerAllowed(member, projectId);
-  const vnc = payload?.vnc && typeof payload.vnc === 'object' ? payload.vnc : {};
-  const store = projectId ? await readCurrentStore().catch(() => ({ projects: [] })) : { projects: [] };
-  const project = Array.isArray(store.projects)
-    ? store.projects.find((item) => String(item.id || '') === projectId) || null
-    : null;
-  const networkAccess = project
-    ? await prepareProjectNetworkAccess(project, {
-        targetHost: String(vnc.host || project.vnc?.host || project.rdp?.host || '').trim(),
-        targetPort: Number(vnc.port || project.vnc?.port || 5900),
-        protocol: 'vnc'
-      })
-    : { release: async () => {} };
-  try {
-    const session = await vncSessionManager.start(payload);
-    activeVncNetworkSessions.set(session.sessionId, networkAccess);
-    return session;
-  } catch (error) {
-    await networkAccess.release?.().catch(() => {});
-    throw error;
-  }
+  return startDesktopSession(event, 'vnc', payload);
 });
-
-ipcMain.handle('rdp:start', async (_event, payload = {}) => {
-  if (!rdpSessionManager) throw new Error('Remote Desktop is not ready.');
-  const projectId = String(payload.projectId || '');
-  const member = await ensureActiveWorkspacePermission('server.terminal.open');
-  ensureWorkspaceServerAllowed(member, projectId);
-  const rdp = payload?.rdp && typeof payload.rdp === 'object' ? payload.rdp : {};
-  const store = projectId ? await readCurrentStore().catch(() => ({ projects: [] })) : { projects: [] };
-  const project = Array.isArray(store.projects)
-    ? store.projects.find((item) => String(item.id || '') === projectId) || null
-    : null;
-  const networkAccess = project
-    ? await prepareProjectNetworkAccess(project, {
-        targetHost: String(rdp.host || project.rdp?.host || '').trim(),
-        targetPort: Number(rdp.port || project.rdp?.port || 3389),
-        protocol: 'rdp'
-      })
-    : { release: async () => {} };
-  try {
-    const session = await rdpSessionManager.start(payload);
-    activeVncNetworkSessions.set(session.sessionId, networkAccess);
-    return session;
-  } catch (error) {
-    await networkAccess.release?.().catch(() => {});
-    throw error;
-  }
-});
-
-ipcMain.handle('rdp:wasm', async () => fs.readFile(RDP_WASM_FILE));
+ipcMain.handle('rdp:start', (event, payload) => startDesktopSession(event, 'rdp', payload));
 
 ipcMain.handle('rdp:stop', async (_event, sessionId) => {
-  const stopped = rdpSessionManager?.stop(sessionId) || false;
-  const networkAccess = activeVncNetworkSessions.get(sessionId);
-  activeVncNetworkSessions.delete(sessionId);
-  await networkAccess?.release?.().catch(() => {});
-  return stopped;
+  return await rdpSessionManager?.stop(sessionId) || false;
 });
 
 ipcMain.handle('vnc:stop', async (_event, sessionId) => {
   if (vncSessionManager?.session?.id === sessionId) vncKeyboard?.setEnabled(false);
-  const stopped = vncSessionManager?.stop(sessionId) || false;
-  const networkAccess = activeVncNetworkSessions.get(sessionId);
-  activeVncNetworkSessions.delete(sessionId);
-  await networkAccess?.release?.().catch(() => {});
-  return stopped;
+  return await vncSessionManager?.stop(sessionId) || false;
 });
 
 ipcMain.on('vnc:keyboard-focus', (event, enabled) => {
@@ -12059,2471 +7867,6 @@ ipcMain.handle('server-monitoring:fullscreen', async (_event, payload) => {
     restoreServerMonitoringWindowState();
   }
   return fullscreen;
-});
-
-ipcMain.handle('backup:secrets:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupSecretStore().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:secrets:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'secret.create', resourceType: 'secret-ref', component: 'backup-secret-store', details: { name: payload.name, secretType: payload.secretType } },
-    () => getBackupSecretStore().create({
-      workspaceId: context.workspaceId,
-      actorId: context.actorId,
-      name: payload.name,
-      secretType: payload.secretType,
-      value: payload.value,
-      scope: payload.scope,
-      expiresAt: payload.expiresAt
-    })
-  );
-});
-
-ipcMain.handle('backup:secrets:rotate', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'secret.rotate', resourceType: 'secret-ref', resourceId: payload.id, component: 'backup-secret-store' },
-    () => getBackupSecretStore().rotate({
-      workspaceId: context.workspaceId,
-      actorId: context.actorId,
-      id: payload.id,
-      value: payload.value,
-      expiresAt: payload.expiresAt
-    })
-  );
-});
-
-ipcMain.handle('backup:secrets:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'secret.delete', resourceType: 'secret-ref', resourceId: payload.id, component: 'backup-secret-store' },
-    async () => {
-      await getBackupSecretStore().delete({ workspaceId: context.workspaceId, id: payload.id });
-      return { id: payload.id };
-    }
-  );
-});
-
-ipcMain.handle('backup:audit:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupAuditStore().list(context.workspaceId, { limit: payload.limit });
-});
-
-ipcMain.handle('backup:audit:verify', async () => {
-  const context = await backupSecretContext();
-  return getBackupAuditStore().verify(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  try {
-    return await runAuditedBackupMutation(
-      context,
-      { action: 'connection.delete', resourceType: 'connection', resourceId: payload.id, component: 'backup-connection' },
-      async () => {
-        const repository = getBackupControlDatabase().repository('connection');
-        const connection = await repository.get(context.workspaceId, payload.id);
-        if (!connection) throw new Error('Backup source connection was not found.');
-        const deleted = await repository.softDelete(context.workspaceId, connection.id, {
-          expectedRevision: payload.revision,
-          actorId: context.actorId,
-          cascadeSources: true
-        });
-        const credentialsNotRemoved = [];
-        for (const secretRefId of connection.secretRefIds || []) {
-          try {
-            await getBackupSecretStore().delete({ workspaceId: context.workspaceId, id: secretRefId });
-            const secretRef = await getBackupControlDatabase().repository('secretRef').get(context.workspaceId, secretRefId);
-            if (secretRef) {
-              await getBackupControlDatabase().repository('secretRef').softDelete(context.workspaceId, secretRefId, {
-                expectedRevision: secretRef.revision,
-                actorId: context.actorId
-              });
-            }
-          } catch {
-            credentialsNotRemoved.push(secretRefId);
-          }
-        }
-        return { connection: deleted, credentialsNotRemoved };
-      }
-    );
-  } catch (error) {
-    if (error?.code === 'BACKUP_CONTROL_RECORD_REFERENCED') {
-      return { blocked: true, error: { code: error.code, message: error.message } };
-    }
-    throw error;
-  }
-});
-
-ipcMain.handle('backup:connections:local:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupLocalConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:local:ensure', async () => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.ensure-local', resourceType: 'connection', component: 'backup-local-connection' },
-    () => getBackupLocalConnectionService().ensure(context.workspaceId, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:local:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-local', resourceType: 'connection', resourceId: payload.id, component: 'backup-local-connection' },
-    () => getBackupLocalConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:local:browse', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupLocalConnectionService().browse(context.workspaceId, payload.id, {
-    path: payload.path,
-    cursor: payload.cursor,
-    pageSize: payload.pageSize
-  });
-});
-
-ipcMain.handle('backup:connections:ssh:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupSshConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:ssh:scan-host-key', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.scan-ssh-host-key', resourceType: 'connection', component: 'backup-ssh-connection', details: { host: payload.host, port: payload.port } },
-    () => getBackupSshConnectionService().scanHostKey({ host: payload.host, port: payload.port, timeoutMs: payload.timeoutMs })
-  );
-});
-
-ipcMain.handle('backup:connections:ssh:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-ssh', resourceType: 'connection', component: 'backup-ssh-connection', details: { name: payload.name, host: payload.host, port: payload.port, authType: payload.authType } },
-    () => getBackupSshConnectionService().create(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:connections:ssh:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-ssh', resourceType: 'connection', resourceId: payload.id, component: 'backup-ssh-connection' },
-    () => getBackupSshConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:ssh:browse', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSshConnectionService().browse(context.workspaceId, payload.id, {
-    path: payload.path,
-    cursor: payload.cursor,
-    pageSize: payload.pageSize
-  });
-});
-
-ipcMain.handle('backup:native-tools:status', async (_event, payload = {}) => {
-  return getBackupNativeToolManager().status(payload.engine);
-});
-
-ipcMain.handle('backup:native-tools:install', async (_event, payload = {}) => {
-  const engine = String(payload.engine || '').trim().toLowerCase();
-  const sender = _event.sender;
-  let lastProgressSentAt = 0;
-  const sendProgress = (progress = {}) => {
-    const now = Date.now();
-    const percentValue = progress.percent;
-    const percent = percentValue !== null && percentValue !== undefined && percentValue !== '' && Number.isFinite(Number(percentValue))
-      ? Number(percentValue)
-      : null;
-    if (percent !== 100 && now - lastProgressSentAt < 100) return;
-    lastProgressSentAt = now;
-    if (!sender.isDestroyed()) sender.send('backup:native-tools:progress', {
-      engine,
-      phase: 'download',
-      receivedBytes: Number(progress.receivedBytes || 0),
-      totalBytes: Number(progress.totalBytes || 0),
-      percent
-    });
-  };
-  return getBackupNativeToolManager().install(engine, { onProgress: sendProgress });
-});
-
-ipcMain.handle('backup:connections:mysql:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupMysqlConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:mysql:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-mysql', resourceType: 'connection', component: 'backup-mysql-connection', details: { name: payload.name, host: payload.host, port: payload.port, username: payload.username, tlsMode: payload.tlsMode } },
-    () => createCoreDatabaseConnection(MYSQL_ADAPTER_ID, () => getBackupMysqlConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:mysql:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-mysql', resourceType: 'connection', resourceId: payload.id, component: 'backup-mysql-connection' },
-    () => getBackupMysqlConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:mysql:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMysqlConnectionService().discover(context.workspaceId, payload.id, { includeSystem: payload.includeSystem, kind: payload.kind, database: payload.database, schema: payload.schema });
-});
-
-ipcMain.handle('backup:connections:mariadb:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupMariadbConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:mariadb:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-mariadb', resourceType: 'connection', component: 'backup-mariadb-connection', details: { name: payload.name, host: payload.host, port: payload.port, username: payload.username, tlsMode: payload.tlsMode } },
-    () => createCoreDatabaseConnection(MARIADB_ADAPTER_ID, () => getBackupMariadbConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:mariadb:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-mariadb', resourceType: 'connection', resourceId: payload.id, component: 'backup-mariadb-connection' },
-    () => getBackupMariadbConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:mariadb:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMariadbConnectionService().discover(context.workspaceId, payload.id, { includeSystem: payload.includeSystem, kind: payload.kind, database: payload.database, schema: payload.schema });
-});
-
-ipcMain.handle('backup:connections:postgresql:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupPostgresqlConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:postgresql:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-postgresql', resourceType: 'connection', component: 'backup-postgresql-connection', details: { name: payload.name, host: payload.host, port: payload.port, username: payload.username, maintenanceDatabase: payload.maintenanceDatabase, tlsMode: payload.tlsMode } },
-    () => createCoreDatabaseConnection(POSTGRESQL_ADAPTER_ID, () => getBackupPostgresqlConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:postgresql:update', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.update-postgresql', resourceType: 'connection', resourceId: payload.id, component: 'backup-postgresql-connection', details: { name: payload.name, host: payload.host, port: payload.port, username: payload.username, maintenanceDatabase: payload.maintenanceDatabase, tlsMode: payload.tlsMode } },
-    () => getBackupPostgresqlConnectionService().update(context.workspaceId, context.actorId, payload.id, payload)
-  );
-});
-
-ipcMain.handle('backup:connections:postgresql:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-postgresql', resourceType: 'connection', resourceId: payload.id, component: 'backup-postgresql-connection' },
-    () => getBackupPostgresqlConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:postgresql:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupPostgresqlConnectionService().discover(context.workspaceId, payload.id, { includeSystem: payload.includeSystem, kind: payload.kind, database: payload.database, schema: payload.schema });
-});
-
-ipcMain.handle('backup:connections:sqlserver:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupSqlServerConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:sqlserver:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-sqlserver', resourceType: 'connection', component: 'backup-sqlserver-connection', details: { name: payload.name, host: payload.host, port: payload.port, username: payload.username, tlsMode: payload.tlsMode } },
-    () => createCoreDatabaseConnection(SQLSERVER_ADAPTER_ID, () => getBackupSqlServerConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:sqlserver:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-sqlserver', resourceType: 'connection', resourceId: payload.id, component: 'backup-sqlserver-connection' },
-    () => getBackupSqlServerConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:sqlserver:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSqlServerConnectionService().discover(context.workspaceId, payload.id, { includeSystem: payload.includeSystem });
-});
-
-ipcMain.handle('backup:connections:oracle:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupOracleConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:oracle:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-oracle', resourceType: 'connection', component: 'backup-oracle-connection', details: { name: payload.name, host: payload.host, port: payload.port, serviceName: payload.serviceName, username: payload.username, tlsMode: payload.tlsMode } },
-    () => createCoreDatabaseConnection(ORACLE_ADAPTER_ID, () => getBackupOracleConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:oracle:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-oracle', resourceType: 'connection', resourceId: payload.id, component: 'backup-oracle-connection' },
-    () => getBackupOracleConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:oracle:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupOracleConnectionService().discover(context.workspaceId, payload.id);
-});
-
-ipcMain.handle('backup:connections:mongodb:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupMongoDbConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:mongodb:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-mongodb', resourceType: 'connection', component: 'backup-mongodb-connection', details: { name: payload.name, host: payload.host, port: payload.port, username: payload.username, authSource: payload.authSource, replicaSet: payload.replicaSet, expectedTopology: payload.expectedTopology, tlsMode: payload.tlsMode } },
-    () => createCoreDatabaseConnection(MONGODB_ADAPTER_ID, () => getBackupMongoDbConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:mongodb:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-mongodb', resourceType: 'connection', resourceId: payload.id, component: 'backup-mongodb-connection' },
-    () => getBackupMongoDbConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:mongodb:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMongoDbConnectionService().discover(context.workspaceId, payload.id, { includeSystem: payload.includeSystem });
-});
-
-ipcMain.handle('backup:connections:redis:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupRedisConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:redis:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-redis', resourceType: 'connection', component: 'backup-redis-connection', details: { name: payload.name, host: payload.host, port: payload.port, username: payload.username, expectedTopology: payload.expectedTopology, tlsMode: payload.tlsMode, filesystemConnectionId: payload.filesystemConnectionId } },
-    () => createCoreDatabaseConnection(REDIS_ADAPTER_ID, () => getBackupRedisConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:redis:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-redis', resourceType: 'connection', resourceId: payload.id, component: 'backup-redis-connection' },
-    () => getBackupRedisConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:redis:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupRedisConnectionService().discover(context.workspaceId, payload.id);
-});
-
-ipcMain.handle('backup:connections:neo4j:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupNeo4jConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:clickhouse:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupClickHouseConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:influxdb:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDbConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:influxdb:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-influxdb', resourceType: 'connection', component: 'backup-influxdb-connection', details: { name: payload.name, protocol: payload.protocol, allowInsecureHttp: payload.allowInsecureHttp === true, host: payload.host, port: payload.port } },
-    () => createCoreDatabaseConnection(INFLUXDB_ADAPTER_ID, () => getBackupInfluxDbConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:influxdb:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-influxdb', resourceType: 'connection', resourceId: payload.id, component: 'backup-influxdb-connection' },
-    () => getBackupInfluxDbConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:influxdb:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDbConnectionService().discover(context.workspaceId, payload.id, { kind: payload.kind });
-});
-
-ipcMain.handle('backup:connections:influxdb3-enterprise:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:influxdb3-enterprise:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-influxdb3-enterprise', resourceType: 'connection', component: 'backup-influxdb3-enterprise-connection', details: { name: payload.name, protocol: payload.protocol, allowInsecureHttp: payload.allowInsecureHttp === true, host: payload.host, port: payload.port } },
-    () => createCoreDatabaseConnection(INFLUXDB3_ENTERPRISE_ADAPTER_ID, () => getBackupInfluxDb3EnterpriseConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:influxdb3-enterprise:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-influxdb3-enterprise', resourceType: 'connection', resourceId: payload.id, component: 'backup-influxdb3-enterprise-connection' },
-    () => getBackupInfluxDb3EnterpriseConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:influxdb3-enterprise:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseConnectionService().discover(context.workspaceId, payload.id, { kind: payload.kind });
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-restores:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseRestoreService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = await requestInAppConfirmation({
-    message: 'Roll back this InfluxDB 3 Enterprise live cluster?',
-    detail: 'This is a destructive, in-place, cluster-wide point-in-time rollback. The catalog is rewritten and WAL is truncated to the backup watermark. Row deletes may persist because row-delete state is not captured, and DeployerX cannot roll back the restore.',
-    confirmLabel: 'Roll Back Live Cluster'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-influxdb3-enterprise-in-place', resourceType: 'restore-run', component: 'backup-influxdb3-enterprise-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId || null, mode: 'in-place', destructive: true, confirmed } },
-    () => getBackupInfluxDb3EnterpriseRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: 'in-place', confirmed, confirmationText: confirmed ? INFLUXDB3_ENTERPRISE_RESTORE_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-influxdb3-enterprise', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-influxdb3-enterprise-restore' }, () => getBackupInfluxDb3EnterpriseRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-retention:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const details = influxDb3EnterpriseRetentionAuditDetails();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'retention.preview-influxdb3-enterprise-native', resourceType: 'retention-plan', component: 'backup-influxdb3-enterprise-retention', details, failureAuditCode: 'INFLUXDB3_ENTERPRISE_RETENTION_OPERATION_FAILED', resultAudit: influxDb3EnterpriseRetentionPreviewResultAudit },
-    () => getBackupInfluxDb3EnterpriseRetentionService().preview(context.workspaceId, { recoveryPointId: payload.recoveryPointId })
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-retention:execute', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const textMatched = payload.confirmed === true && payload.confirmationText === INFLUXDB3_ENTERPRISE_DELETE_CONFIRMATION;
-  const confirmed = textMatched && await requestInAppConfirmation({
-    message: 'Delete this InfluxDB 3 Enterprise native backup closure?',
-    detail: 'InfluxDB 3 Enterprise will delete the reviewed backup and every incremental descendant. Repository metadata is preserved, but the deleted native recovery points cannot be restored.',
-    confirmLabel: 'Delete Native Backups'
-  });
-  const request = { recoveryPointId: payload.recoveryPointId, planId: payload.planId, confirmed, confirmationText: confirmed ? INFLUXDB3_ENTERPRISE_DELETE_CONFIRMATION : '' };
-  const details = influxDb3EnterpriseRetentionAuditDetails(request);
-  return runAuditedBackupMutation(
-    context,
-    { action: 'retention.execute-influxdb3-enterprise-native', resourceType: 'retention-plan', resourceId: details.planId, component: 'backup-influxdb3-enterprise-retention', details, failureAuditCode: 'INFLUXDB3_ENTERPRISE_RETENTION_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseRetentionService().execute(context.workspaceId, context.actorId, request)
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-verifications:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.list-influxdb3-enterprise', resourceType: 'verification-run', component: 'backup-influxdb3-enterprise-verification', details: { mode: INFLUXDB3_ENTERPRISE_METADATA_MODE }, failureAuditCode: 'INFLUXDB3_ENTERPRISE_VERIFICATION_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseRecoveryTestService().list(context.workspaceId, payload)
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-verifications:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.start-influxdb3-enterprise', resourceType: 'verification-run', component: 'backup-influxdb3-enterprise-verification', details: { mode: INFLUXDB3_ENTERPRISE_METADATA_MODE }, failureAuditCode: 'INFLUXDB3_ENTERPRISE_VERIFICATION_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseRecoveryTestService().start(context.workspaceId, context.actorId, { recoveryPointId: payload.recoveryPointId, mode: INFLUXDB3_ENTERPRISE_METADATA_MODE })
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-verifications:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.wait-influxdb3-enterprise', resourceType: 'verification-run', component: 'backup-influxdb3-enterprise-verification', failureAuditCode: 'INFLUXDB3_ENTERPRISE_VERIFICATION_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseRecoveryTestService().wait(context.workspaceId, payload.verificationRunId)
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-verifications:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.cancel-influxdb3-enterprise', resourceType: 'verification-run', component: 'backup-influxdb3-enterprise-verification', failureAuditCode: 'INFLUXDB3_ENTERPRISE_VERIFICATION_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseRecoveryTestService().cancel(context.workspaceId, context.actorId, payload.verificationRunId)
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-retention:plan', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseLegacyRetentionService().planDeletion(context.workspaceId, payload.recoveryPointId, payload.repositoryId);
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-retention:execute', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'retention.delete-influxdb3-enterprise-legacy-copy', resourceType: 'recovery-point', resourceId: payload.recoveryPointId, component: 'backup-influxdb3-enterprise-legacy-retention', details: { planId: payload.planId, repositoryId: payload.repositoryId } },
-    () => getBackupInfluxDb3EnterpriseLegacyRetentionService().executeDeletion(context.workspaceId, context.actorId, payload.recoveryPointId, payload.repositoryId, payload.planId)
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-restores:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseLegacyRestoreService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseLegacyRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = await requestInAppConfirmation({
-    message: 'Restore this InfluxDB 3 Enterprise legacy cluster to alternate storage?',
-    detail: 'DeployerX authenticates the complete legacy filesystem media, requires an empty stopped alternate target, preserves partial target data for inspection, and never claims cleanup or rollback.',
-    confirmLabel: 'Restore alternate storage'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-influxdb3-enterprise-legacy', resourceType: 'restore-run', component: 'backup-influxdb3-enterprise-legacy-restore', details: { recoveryPointId: payload.recoveryPointId, mode: 'alternate', confirmed }, failureAuditCode: 'INFLUXDB3_ENTERPRISE_LEGACY_RESTORE_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseLegacyRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: 'alternate', confirmed, confirmationText: confirmed ? INFLUXDB3_ENTERPRISE_LEGACY_RESTORE_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseLegacyRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.cancel-influxdb3-enterprise-legacy', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-influxdb3-enterprise-legacy-restore', failureAuditCode: 'INFLUXDB3_ENTERPRISE_LEGACY_RESTORE_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseLegacyRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId)
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-verifications:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseLegacyRecoveryTestService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-verifications:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const requestedMode = String(payload.mode || INFLUXDB3_ENTERPRISE_LEGACY_METADATA_MODE);
-  let confirmed = false;
-  if (requestedMode === INFLUXDB3_ENTERPRISE_LEGACY_DRILL_MODE) {
-    confirmed = await requestInAppConfirmation({
-      message: 'Run a full InfluxDB 3 Enterprise legacy recovery drill?',
-      detail: 'DeployerX authenticates the complete legacy media, proves the exact cluster is stopped, restores to isolated alternate storage, validates the installed filesystem, and preserves the target for inspection without cleanup or rollback.',
-      confirmLabel: 'Run recovery drill'
-    });
-  }
-  const auditMode = [INFLUXDB3_ENTERPRISE_LEGACY_METADATA_MODE, INFLUXDB3_ENTERPRISE_LEGACY_DRILL_MODE].includes(requestedMode) ? requestedMode : null;
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.start-influxdb3-enterprise-legacy', resourceType: 'verification-run', component: 'backup-influxdb3-enterprise-legacy-verification', details: { recoveryPointId: payload.recoveryPointId, mode: auditMode, confirmed }, failureAuditCode: 'INFLUXDB3_ENTERPRISE_LEGACY_VERIFICATION_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseLegacyRecoveryTestService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? INFLUXDB3_ENTERPRISE_LEGACY_DRILL_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-verifications:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3EnterpriseLegacyRecoveryTestService().wait(context.workspaceId, payload.verificationRunId);
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-verifications:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.cancel-influxdb3-enterprise-legacy', resourceType: 'verification-run', resourceId: payload.verificationRunId, component: 'backup-influxdb3-enterprise-legacy-verification', failureAuditCode: 'INFLUXDB3_ENTERPRISE_LEGACY_VERIFICATION_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseLegacyRecoveryTestService().cancel(context.workspaceId, context.actorId, payload.verificationRunId)
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-stop-bindings:list', async () => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'stop-binding.list-influxdb3-enterprise-legacy', resourceType: 'stop-binding', component: 'backup-influxdb3-enterprise-legacy-stop-binding', failureAuditCode: 'INFLUXDB3_ENTERPRISE_LEGACY_STOP_BINDING_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseLegacyStopBindingService().list(context.workspaceId)
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-stop-bindings:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'stop-binding.create-influxdb3-enterprise-legacy', resourceType: 'stop-binding', component: 'backup-influxdb3-enterprise-legacy-stop-binding', failureAuditCode: 'INFLUXDB3_ENTERPRISE_LEGACY_STOP_BINDING_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseLegacyStopBindingService().create(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:influxdb3-enterprise-legacy-stop-bindings:remove', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'stop-binding.remove-influxdb3-enterprise-legacy', resourceType: 'stop-binding', resourceId: payload.bindingId, component: 'backup-influxdb3-enterprise-legacy-stop-binding', failureAuditCode: 'INFLUXDB3_ENTERPRISE_LEGACY_STOP_BINDING_OPERATION_FAILED' },
-    () => getBackupInfluxDb3EnterpriseLegacyStopBindingService().remove(context.workspaceId, payload.bindingId, context.actorId, { expectedRevision: payload.expectedRevision })
-  );
-});
-
-ipcMain.handle('backup:connections:influxdb3-core:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3CoreConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:influxdb3-core:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-influxdb3-core', resourceType: 'connection', component: 'backup-influxdb3-core-connection', details: { name: payload.name, protocol: payload.protocol, allowInsecureHttp: payload.allowInsecureHttp === true, host: payload.host, port: payload.port, nodeId: payload.nodeId, objectStore: ['file', 's3', 'azure', 'google'].includes(payload.objectStore) ? payload.objectStore : 'unknown', filesystemBindingConfirmed: payload.confirmationText === 'BIND INFLUXDB CORE FILESYSTEM', s3BindingConfirmed: payload.confirmationText === 'BIND INFLUXDB CORE S3', azureBindingConfirmed: payload.confirmationText === 'BIND INFLUXDB CORE AZURE', gcsBindingConfirmed: payload.confirmationText === 'BIND INFLUXDB CORE GCS' } },
-    () => createCoreDatabaseConnection(INFLUXDB3_CORE_ADAPTER_ID, () => getBackupInfluxDb3CoreConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:influxdb3-core:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-influxdb3-core', resourceType: 'connection', resourceId: payload.id, component: 'backup-influxdb3-core-connection' },
-    () => getBackupInfluxDb3CoreConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:influxdb3-core:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3CoreConnectionService().discover(context.workspaceId, payload.id, { kind: payload.kind });
-});
-
-ipcMain.handle('backup:influxdb3-core-restores:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3CoreRestoreService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb3-core-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3CoreRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb3-core-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = payload.confirmed === true && String(payload.confirmationText || '').trim() === INFLUXDB3_CORE_RESTORE_CONFIRMATION;
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-influxdb3-core-alternate', resourceType: 'restore-run', component: 'backup-influxdb3-core-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, mode: 'alternate', confirmed } },
-    () => getBackupInfluxDb3CoreRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: 'alternate', confirmed, confirmationText: confirmed ? INFLUXDB3_CORE_RESTORE_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:influxdb3-core-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3CoreRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:influxdb3-core-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-influxdb3-core', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-influxdb3-core-restore' }, () => getBackupInfluxDb3CoreRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:influxdb3-core-verifications:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3CoreRecoveryTestService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb3-core-verifications:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = String(payload.mode || '') === INFLUXDB3_CORE_DRILL_MODE
-    && payload.confirmed === true
-    && String(payload.confirmationText || '').trim() === INFLUXDB3_CORE_DRILL_CONFIRMATION;
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.start-influxdb3-core', resourceType: 'verification-run', component: 'backup-influxdb3-core-verification', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, mode: payload.mode, confirmed } },
-    () => getBackupInfluxDb3CoreRecoveryTestService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? INFLUXDB3_CORE_DRILL_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:influxdb3-core-verifications:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDb3CoreRecoveryTestService().wait(context.workspaceId, payload.verificationRunId);
-});
-
-ipcMain.handle('backup:influxdb3-core-verifications:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'verification.cancel-influxdb3-core', resourceType: 'verification-run', resourceId: payload.verificationRunId, component: 'backup-influxdb3-core-verification' }, () => getBackupInfluxDb3CoreRecoveryTestService().cancel(context.workspaceId, context.actorId, payload.verificationRunId));
-});
-
-ipcMain.handle('backup:influxdb-restores:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDbRestoreService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDbRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = await requestInAppConfirmation({
-    message: 'Restore this InfluxDB backup to the alternate instance?',
-    detail: 'DeployerX authenticates every encrypted native member, requires a distinct exact-version target, and validates restored organization, bucket, and retention identities. Once native restore begins, cancellation cannot claim rollback.',
-    confirmLabel: 'Recover InfluxDB'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-influxdb-alternate', resourceType: 'restore-run', component: 'backup-influxdb-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, mode: 'alternate', confirmed } },
-    () => getBackupInfluxDbRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: 'alternate', confirmed, confirmationText: confirmed ? INFLUXDB_RESTORE_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:influxdb-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDbRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:influxdb-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-influxdb', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-influxdb-restore' }, () => getBackupInfluxDbRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:influxdb-verifications:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDbRecoveryTestService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:influxdb-verifications:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  let confirmed = false;
-  if (String(payload.mode || '') === INFLUXDB_DRILL_MODE) {
-    confirmed = await requestInAppConfirmation({
-      message: 'Run a full InfluxDB recovery drill?',
-      detail: 'The complete encrypted backup will be authenticated, restored to the tested alternate instance, and validated. The alternate instance remains preserved; no cleanup or rollback is claimed.',
-      confirmLabel: 'Run Recovery Drill'
-    });
-  }
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.start-influxdb', resourceType: 'verification-run', component: 'backup-influxdb-verification', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, mode: payload.mode, confirmed } },
-    () => getBackupInfluxDbRecoveryTestService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? INFLUXDB_DRILL_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:influxdb-verifications:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupInfluxDbRecoveryTestService().wait(context.workspaceId, payload.verificationRunId);
-});
-
-ipcMain.handle('backup:influxdb-verifications:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'verification.cancel-influxdb', resourceType: 'verification-run', resourceId: payload.verificationRunId, component: 'backup-influxdb-verification' }, () => getBackupInfluxDbRecoveryTestService().cancel(context.workspaceId, context.actorId, payload.verificationRunId));
-});
-
-ipcMain.handle('backup:connections:cockroachdb:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupCockroachDbConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:cockroachdb:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-cockroachdb', resourceType: 'connection', component: 'backup-cockroachdb-connection', details: { name: payload.name, executionMode: payload.executionMode, sshConnectionId: payload.sshConnectionId, authMode: payload.authMode, allowInsecure: payload.allowInsecure === true, host: payload.host, port: payload.port, username: payload.username, database: payload.database } },
-    () => createCoreDatabaseConnection(COCKROACHDB_ADAPTER_ID, () => getBackupCockroachDbConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:cockroachdb:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-cockroachdb', resourceType: 'connection', resourceId: payload.id, component: 'backup-cockroachdb-connection' },
-    () => getBackupCockroachDbConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:cockroachdb:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupCockroachDbConnectionService().discover(context.workspaceId, payload.id, { kind: payload.kind });
-});
-
-ipcMain.handle('backup:connections:cockroachdb:approve-destination', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const destination = payload.destination && typeof payload.destination === 'object' ? payload.destination : {};
-  return runAuditedBackupMutation(
-    context,
-    {
-      action: 'connection.approve-cockroachdb-backup-destination',
-      resourceType: 'connection',
-      resourceId: payload.id,
-      component: 'backup-cockroachdb-connection',
-      details: {
-        destinationType: destination.type || payload.type || null,
-        localityBindingCount: Array.isArray(destination.localities || payload.localities) ? (destination.localities || payload.localities).length : 1,
-        confirmed: String(payload.confirmationText || '').trim() === COCKROACHDB_BACKUP_DESTINATION_CONFIRMATION
-      }
-    },
-    () => getBackupCockroachDbConnectionService().approveDestination(context.workspaceId, payload.id, payload, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-schedules:plan', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'schedule.plan-cockroachdb-native', resourceType: 'backup-job', resourceId: payload.jobId, component: 'backup-cockroachdb-schedule', failureAuditCode: 'COCKROACH_NATIVE_SCHEDULE_OPERATION_FAILED' },
-    () => getBackupCockroachDbScheduleService().preview(context.workspaceId, payload)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-schedules:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'schedule.create-cockroachdb-native', resourceType: 'backup-job', resourceId: payload.jobId, component: 'backup-cockroachdb-schedule', failureAuditCode: 'COCKROACH_NATIVE_SCHEDULE_OPERATION_FAILED' },
-    () => getBackupCockroachDbScheduleService().create(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-schedules:list', async () => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'schedule.list-cockroachdb-native', resourceType: 'backup-job', component: 'backup-cockroachdb-schedule', failureAuditCode: 'COCKROACH_NATIVE_SCHEDULE_OPERATION_FAILED' },
-    () => getBackupCockroachDbScheduleService().list(context.workspaceId)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-schedules:reconcile', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'schedule.reconcile-cockroachdb-native', resourceType: 'backup-job', resourceId: payload.jobId, component: 'backup-cockroachdb-schedule', failureAuditCode: 'COCKROACH_NATIVE_SCHEDULE_OPERATION_FAILED' },
-    () => getBackupCockroachDbScheduleService().reconcile(context.workspaceId, context.actorId, payload.jobId)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-schedules:pause', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'schedule.pause-cockroachdb-native', resourceType: 'backup-job', resourceId: payload.jobId, component: 'backup-cockroachdb-schedule', failureAuditCode: 'COCKROACH_NATIVE_SCHEDULE_OPERATION_FAILED' },
-    () => getBackupCockroachDbScheduleService().pause(context.workspaceId, context.actorId, payload.jobId)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-schedules:resume', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'schedule.resume-cockroachdb-native', resourceType: 'backup-job', resourceId: payload.jobId, component: 'backup-cockroachdb-schedule', failureAuditCode: 'COCKROACH_NATIVE_SCHEDULE_OPERATION_FAILED' },
-    () => getBackupCockroachDbScheduleService().resume(context.workspaceId, context.actorId, payload.jobId)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-retention:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const details = cockroachDbRetentionAuditDetails(payload);
-  return runAuditedBackupMutation(
-    context,
-    { action: 'retention.preview-cockroachdb', resourceType: 'retention-plan', resourceId: details.planId, component: 'backup-cockroachdb-retention', details, failureAuditCode: 'COCKROACH_RETENTION_OPERATION_FAILED' },
-    () => getBackupCockroachDbRetentionService().preview(context.workspaceId, payload)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-retention:execute', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const details = cockroachDbRetentionAuditDetails(payload);
-  return runAuditedBackupMutation(
-    context,
-    { action: 'retention.execute-cockroachdb', resourceType: 'retention-plan', resourceId: details.planId, component: 'backup-cockroachdb-retention', details, failureAuditCode: 'COCKROACH_RETENTION_OPERATION_FAILED' },
-    () => getBackupCockroachDbRetentionService().execute(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-restores:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupCockroachDbRestoreService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:cockroachdb-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupCockroachDbRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:cockroachdb-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = await requestInAppConfirmation({
-    message: 'Restore this CockroachDB backup to the empty alternate target?',
-    detail: 'DeployerX authenticates the complete native chain, validates revision-history bounds and region compatibility, submits one exact detached restore, and preserves the alternate target for inspection. Once native submission begins, cancellation cannot claim rollback.',
-    confirmLabel: 'Recover CockroachDB'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-cockroachdb-alternate', resourceType: 'restore-run', component: 'backup-cockroachdb-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, targetDatabase: payload.targetDatabase, restoreTimestamp: payload.restoreTimestamp || null, mode: 'alternate', confirmed } },
-    () => getBackupCockroachDbRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: 'alternate', confirmed, confirmationText: confirmed ? COCKROACHDB_RESTORE_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupCockroachDbRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:cockroachdb-restores:pause', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.pause-cockroachdb', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-cockroachdb-restore' }, () => getBackupCockroachDbRestoreService().pause(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:cockroachdb-restores:resume', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.resume-cockroachdb', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-cockroachdb-restore' }, () => getBackupCockroachDbRestoreService().resume(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:cockroachdb-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-cockroachdb', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-cockroachdb-restore' }, () => getBackupCockroachDbRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:cockroachdb-verifications:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.list-cockroachdb', resourceType: 'verification-run', component: 'backup-cockroachdb-verification', failureAuditCode: 'COCKROACH_VERIFICATION_OPERATION_FAILED' },
-    () => getBackupCockroachDbRecoveryTestService().list(context.workspaceId, payload)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-verifications:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const requestedMode = String(payload.mode || COCKROACHDB_METADATA_MODE);
-  let confirmed = false;
-  if (requestedMode === COCKROACHDB_DRILL_MODE) {
-    confirmed = await requestInAppConfirmation({
-      message: 'Run a full CockroachDB recovery drill?',
-      detail: 'DeployerX authenticates the complete native chain, revalidates the protected cluster, restores the selected point to one empty alternate database, and runs native integrity validation. The alternate target remains preserved for inspection; cleanup and rollback are not claimed.',
-      confirmLabel: 'Run recovery drill'
-    });
-  }
-  const auditMode = [COCKROACHDB_METADATA_MODE, COCKROACHDB_DRILL_MODE].includes(requestedMode) ? requestedMode : null;
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.start-cockroachdb', resourceType: 'verification-run', component: 'backup-cockroachdb-verification', details: { recoveryPointId: payload.recoveryPointId, mode: auditMode, confirmed }, failureAuditCode: 'COCKROACH_VERIFICATION_OPERATION_FAILED' },
-    () => getBackupCockroachDbRecoveryTestService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? COCKROACHDB_DRILL_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-verifications:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.wait-cockroachdb', resourceType: 'verification-run', resourceId: payload.verificationRunId, component: 'backup-cockroachdb-verification', failureAuditCode: 'COCKROACH_VERIFICATION_OPERATION_FAILED' },
-    () => getBackupCockroachDbRecoveryTestService().wait(context.workspaceId, payload.verificationRunId)
-  );
-});
-
-ipcMain.handle('backup:cockroachdb-verifications:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.cancel-cockroachdb', resourceType: 'verification-run', resourceId: payload.verificationRunId, component: 'backup-cockroachdb-verification', failureAuditCode: 'COCKROACH_VERIFICATION_OPERATION_FAILED' },
-    () => getBackupCockroachDbRecoveryTestService().cancel(context.workspaceId, context.actorId, payload.verificationRunId)
-  );
-});
-
-ipcMain.handle('backup:connections:clickhouse:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-clickhouse', resourceType: 'connection', component: 'backup-clickhouse-connection', details: { name: payload.name, executionMode: payload.executionMode, sshConnectionId: payload.sshConnectionId, host: payload.host, port: payload.port, tlsMode: payload.tlsMode, username: payload.username } },
-    () => createCoreDatabaseConnection(CLICKHOUSE_ADAPTER_ID, () => getBackupClickHouseConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:clickhouse:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-clickhouse', resourceType: 'connection', resourceId: payload.id, component: 'backup-clickhouse-connection' },
-    () => getBackupClickHouseConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:clickhouse:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupClickHouseConnectionService().discover(context.workspaceId, payload.id, { kind: payload.kind });
-});
-
-ipcMain.handle('backup:connections:clickhouse:approve-destination', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = String(payload.confirmationText || '').trim() === CLICKHOUSE_DESTINATION_CONFIRMATION;
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.approve-clickhouse-destination', resourceType: 'connection', resourceId: payload.id, component: 'backup-clickhouse-connection', details: { diskName: payload.diskName, confirmed } },
-    () => getBackupClickHouseConnectionService().approveDestination(context.workspaceId, payload.id, { diskName: payload.diskName, confirmationText: payload.confirmationText }, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:clickhouse-restores:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupClickHouseRestoreService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:clickhouse-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupClickHouseRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:clickhouse-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = await requestInAppConfirmation({
-    message: 'Restore the ClickHouse backup into the empty alternate database?',
-    detail: 'DeployerX authenticates the complete native chain, revalidates the tested target and backup disk, monitors one exact native restore, and validates restored object and row/part evidence. Once native submission begins, cancellation cannot claim rollback.',
-    confirmLabel: 'Recover ClickHouse'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-clickhouse-alternate', resourceType: 'restore-run', component: 'backup-clickhouse-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, targetDatabase: payload.targetDatabase, mode: 'alternate', confirmed } },
-    () => getBackupClickHouseRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: 'alternate', confirmed, confirmationText: confirmed ? CLICKHOUSE_RESTORE_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:clickhouse-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupClickHouseRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:clickhouse-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-clickhouse', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-clickhouse-restore' }, () => getBackupClickHouseRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:clickhouse-verifications:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupClickHouseRecoveryTestService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:clickhouse-verifications:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  let confirmed = false;
-  if (String(payload.mode || '') === CLICKHOUSE_DRILL_MODE) {
-    confirmed = await requestInAppConfirmation({
-      message: 'Run a full ClickHouse recovery drill?',
-      detail: 'DeployerX authenticates the complete backup chain, revalidates the protected source, restores one empty alternate database scope, and validates native object and row/part evidence. The target remains preserved for inspection; cleanup and rollback are not claimed.',
-      confirmLabel: 'Run recovery drill'
-    });
-  }
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.start-clickhouse', resourceType: 'verification-run', component: 'backup-clickhouse-verification', details: { recoveryPointId: payload.recoveryPointId, mode: payload.mode, targetConnectionId: payload.targetConnectionId, targetDatabase: payload.targetDatabase, confirmed } },
-    () => getBackupClickHouseRecoveryTestService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? CLICKHOUSE_DRILL_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:clickhouse-verifications:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupClickHouseRecoveryTestService().wait(context.workspaceId, payload.verificationRunId);
-});
-
-ipcMain.handle('backup:clickhouse-verifications:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'verification.cancel-clickhouse', resourceType: 'verification-run', resourceId: payload.verificationRunId, component: 'backup-clickhouse-verification' }, () => getBackupClickHouseRecoveryTestService().cancel(context.workspaceId, context.actorId, payload.verificationRunId));
-});
-
-ipcMain.handle('backup:connections:neo4j:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-neo4j', resourceType: 'connection', component: 'backup-neo4j-connection', details: { name: payload.name, expectedEdition: payload.expectedEdition, executionMode: payload.executionMode, sshConnectionId: payload.sshConnectionId, address: payload.address, username: payload.username } },
-    () => createCoreDatabaseConnection(NEO4J_ADAPTER_ID, () => getBackupNeo4jConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:neo4j:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-neo4j', resourceType: 'connection', resourceId: payload.id, component: 'backup-neo4j-connection' },
-    () => getBackupNeo4jConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:neo4j:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupNeo4jConnectionService().discover(context.workspaceId, payload.id, { kind: payload.kind });
-});
-
-ipcMain.handle('backup:connections:cassandra-scylla:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupCassandraScyllaConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:cassandra-scylla:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-cassandra-scylla', resourceType: 'connection', component: 'backup-cassandra-scylla-connection', details: { name: payload.name, expectedProduct: payload.expectedProduct, executionMode: payload.executionMode, sshConnectionId: payload.sshConnectionId, contactHost: payload.contactHost, nativePort: payload.nativePort, cqlUsername: payload.cqlUsername } },
-    () => createCoreDatabaseConnection(CASSANDRA_SCYLLA_ADAPTER_ID, () => getBackupCassandraScyllaConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:cassandra-scylla:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-cassandra-scylla', resourceType: 'connection', resourceId: payload.id, component: 'backup-cassandra-scylla-connection' },
-    () => getBackupCassandraScyllaConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:cassandra-scylla:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupCassandraScyllaConnectionService().discover(context.workspaceId, payload.id, { kind: payload.kind });
-});
-
-ipcMain.handle('backup:cassandra-scylla-restores:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupCassandraScyllaRestoreService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:cassandra-scylla-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupCassandraScyllaRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:cassandra-scylla-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-cassandra-scylla', resourceType: 'restore-run', component: 'backup-cassandra-scylla-restore', details: { recoveryPointId: payload.recoveryPointId, mode: payload.mode, targetSeedConnectionId: payload.targetSeedConnectionId, conflictPolicy: payload.conflictPolicy } },
-    () => getBackupCassandraScyllaRestoreService().start(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:cassandra-scylla-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupCassandraScyllaRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:cassandra-scylla-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.cancel-cassandra-scylla', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-cassandra-scylla-restore' },
-    () => getBackupCassandraScyllaRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId)
-  );
-});
-
-ipcMain.handle('backup:connections:scylla-manager:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:scylla-manager:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-scylla-manager', resourceType: 'connection', component: 'backup-scylla-manager-connection', details: { name: payload.name, host: payload.host, port: payload.port, basePath: payload.basePath, authMode: payload.authMode, username: payload.username, managedClusterId: payload.managedClusterId, tlsMode: payload.tlsMode } },
-    () => createCoreDatabaseConnection(SCYLLA_MANAGER_ADAPTER_ID, () => getBackupScyllaManagerConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:scylla-manager:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-scylla-manager', resourceType: 'connection', resourceId: payload.id, component: 'backup-scylla-manager-connection' },
-    () => getBackupScyllaManagerConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:scylla-manager:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerConnectionService().discover(context.workspaceId, payload.id, { kind: payload.kind });
-});
-
-ipcMain.handle('backup:connections:scylla-manager:verify-target', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.verify-scylla-manager-target', resourceType: 'connection', resourceId: payload.id, component: 'backup-scylla-manager-connection', details: { taskName: payload.taskUpdate?.name, managedClusterId: payload.managedClusterId } },
-    () => getBackupScyllaManagerConnectionService().verifyTarget(context.workspaceId, payload.id, { taskUpdate: payload.taskUpdate }, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:scylla-manager:tasks:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerConnectionService().listTasks(context.workspaceId, payload.connectionId, { type: payload.type });
-});
-
-ipcMain.handle('backup:scylla-manager:tasks:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'task.start-scylla-manager', resourceType: 'manager-task', resourceId: payload.taskId, component: 'backup-scylla-manager-task', details: { connectionId: payload.connectionId, type: payload.type, continue: payload.continue === true } }, () => getBackupScyllaManagerConnectionService().startTask(context.workspaceId, payload.connectionId, payload));
-});
-
-ipcMain.handle('backup:scylla-manager:tasks:stop', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'task.stop-scylla-manager', resourceType: 'manager-task', resourceId: payload.taskId, component: 'backup-scylla-manager-task', details: { connectionId: payload.connectionId, type: payload.type, disable: payload.disable === true } }, () => getBackupScyllaManagerConnectionService().stopTask(context.workspaceId, payload.connectionId, payload));
-});
-
-ipcMain.handle('backup:scylla-manager:tasks:history', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerConnectionService().history(context.workspaceId, payload.connectionId, payload);
-});
-
-ipcMain.handle('backup:scylla-manager:tasks:progress', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerConnectionService().progress(context.workspaceId, payload.connectionId, payload);
-});
-
-ipcMain.handle('backup:scylla-manager:backups:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerConnectionService().listBackups(context.workspaceId, payload.connectionId, payload);
-});
-
-ipcMain.handle('backup:scylla-manager-restores:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerRestoreService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:scylla-manager-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:scylla-manager-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = String(payload.confirmationText || '').trim() === SCYLLA_MANAGER_RESTORE_CONFIRMATION;
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-scylla-manager-alternate', resourceType: 'restore-run', component: 'backup-scylla-manager-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, confirmed } },
-    () => getBackupScyllaManagerRestoreService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? SCYLLA_MANAGER_RESTORE_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:scylla-manager-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:scylla-manager-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-scylla-manager', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-scylla-manager-restore' }, () => getBackupScyllaManagerRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:scylla-manager-verifications:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerRecoveryTestService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:scylla-manager-verifications:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = String(payload.confirmationText || '').trim() === SCYLLA_MANAGER_DRILL_CONFIRMATION;
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.start-scylla-manager', resourceType: 'verification-run', component: 'backup-scylla-manager-verification', details: { recoveryPointId: payload.recoveryPointId, mode: payload.mode, targetConnectionId: payload.targetConnectionId, confirmed } },
-    () => getBackupScyllaManagerRecoveryTestService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? SCYLLA_MANAGER_DRILL_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:scylla-manager-verifications:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupScyllaManagerRecoveryTestService().wait(context.workspaceId, payload.verificationRunId);
-});
-
-ipcMain.handle('backup:scylla-manager-verifications:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'verification.cancel-scylla-manager', resourceType: 'verification-run', resourceId: payload.verificationRunId, component: 'backup-scylla-manager-verification' }, () => getBackupScyllaManagerRecoveryTestService().cancel(context.workspaceId, context.actorId, payload.verificationRunId));
-});
-
-ipcMain.handle('backup:connections:search-snapshot:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupSearchSnapshotConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:search-snapshot:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-search-snapshot', resourceType: 'connection', component: 'backup-search-snapshot-connection', details: { name: payload.name, host: payload.host, port: payload.port, basePath: payload.basePath, authMode: payload.authMode, username: payload.username, expectedProduct: payload.expectedProduct, tlsMode: payload.tlsMode } },
-    () => createCoreDatabaseConnection(SEARCH_SNAPSHOT_ADAPTER_ID, () => getBackupSearchSnapshotConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:search-snapshot:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-search-snapshot', resourceType: 'connection', resourceId: payload.id, component: 'backup-search-snapshot-connection' },
-    () => getBackupSearchSnapshotConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:search-snapshot:verify-repository', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.verify-search-repository', resourceType: 'connection', resourceId: payload.id, component: 'backup-search-snapshot-connection', details: { repositoryName: payload.repositoryName } },
-    () => getBackupSearchSnapshotConnectionService().verifyRepository(context.workspaceId, payload.id, payload.repositoryName, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:search-snapshot:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSearchSnapshotConnectionService().discover(context.workspaceId, payload.id, { kind: payload.kind });
-});
-
-ipcMain.handle('backup:search-snapshot-restores:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSearchSnapshotRestoreService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:search-snapshot-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSearchSnapshotRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:search-snapshot-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = String(payload.confirmationText || '').trim() === SEARCH_RESTORE_CONFIRMATION;
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-search-alternate', resourceType: 'restore-run', component: 'backup-search-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, renamePrefix: payload.renamePrefix, confirmed } },
-    () => getBackupSearchSnapshotRestoreService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? SEARCH_RESTORE_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:search-snapshot-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSearchSnapshotRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:search-snapshot-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-search', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-search-restore' }, () => getBackupSearchSnapshotRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:search-snapshot-retention:plan', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSearchSnapshotMaintenanceService().planRetention(context.workspaceId, payload.recoveryPointId);
-});
-
-ipcMain.handle('backup:search-snapshot-retention:execute', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'retention.delete-search-snapshot', resourceType: 'recovery-point', resourceId: payload.recoveryPointId, component: 'backup-search-retention', details: { planId: payload.planId } },
-    () => getBackupSearchSnapshotMaintenanceService().executeRetention(context.workspaceId, context.actorId, payload.recoveryPointId, payload.planId)
-  );
-});
-
-ipcMain.handle('backup:search-snapshot-repositories:cleanup', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = String(payload.confirmationText || '').trim() === SEARCH_CLEANUP_CONFIRMATION;
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.cleanup-search-native', resourceType: 'connection', resourceId: payload.connectionId, component: 'backup-search-maintenance', details: { repositoryName: payload.repositoryName, confirmed } },
-    () => getBackupSearchSnapshotMaintenanceService().cleanupRepository(context.workspaceId, context.actorId, { ...payload, confirmationText: confirmed ? SEARCH_CLEANUP_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:search-snapshot-verifications:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSearchSnapshotRecoveryTestService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:search-snapshot-verifications:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = String(payload.confirmationText || '').trim() === SEARCH_DRILL_CONFIRMATION;
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.start-search-snapshot', resourceType: 'verification-run', component: 'backup-search-verification', details: { recoveryPointId: payload.recoveryPointId, mode: payload.mode, targetConnectionId: payload.targetConnectionId, confirmed } },
-    () => getBackupSearchSnapshotRecoveryTestService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? SEARCH_DRILL_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:search-snapshot-verifications:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSearchSnapshotRecoveryTestService().wait(context.workspaceId, payload.verificationRunId);
-});
-
-ipcMain.handle('backup:search-snapshot-verifications:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'verification.cancel-search-snapshot', resourceType: 'verification-run', resourceId: payload.verificationRunId, component: 'backup-search-verification' }, () => getBackupSearchSnapshotRecoveryTestService().cancel(context.workspaceId, context.actorId, payload.verificationRunId));
-});
-
-ipcMain.handle('backup:connections:sqlite:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupSqliteConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:connections:sqlite:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.create-sqlite', resourceType: 'connection', component: 'backup-sqlite-connection', details: { name: payload.name } },
-    () => createCoreDatabaseConnection(SQLITE_ADAPTER_ID, () => getBackupSqliteConnectionService().create(context.workspaceId, context.actorId, payload))
-  );
-});
-
-ipcMain.handle('backup:connections:sqlite:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'connection.test-sqlite', resourceType: 'connection', resourceId: payload.id, component: 'backup-sqlite-connection' },
-    () => getBackupSqliteConnectionService().test(context.workspaceId, payload.id, context.actorId)
-  );
-});
-
-ipcMain.handle('backup:connections:sqlite:discover', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSqliteConnectionService().discover(context.workspaceId, payload.id, { kind: payload.kind });
-});
-
-ipcMain.handle('backup:file-sources:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupFileSourceService().list(context.workspaceId, { connectionId: payload.connectionId });
-});
-
-ipcMain.handle('backup:file-sources:save', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: payload.id ? 'source.update-files' : 'source.create-files', resourceType: 'source', resourceId: payload.id, component: 'backup-file-source', details: { name: payload.name, connectionId: payload.connectionId } },
-    () => getBackupFileSourceService().save(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:file-sources:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'source.delete-files', resourceType: 'source', resourceId: payload.id, component: 'backup-file-source' },
-    () => getBackupFileSourceService().remove(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:database-adapters:list', async () => {
-  await backupSecretContext();
-  return getBackupDatabaseSourceService().listAdapters();
-});
-
-ipcMain.handle('backup:database-sources:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupDatabaseSourceService().list(context.workspaceId, { connectionId: payload.connectionId });
-});
-
-ipcMain.handle('backup:database-sources:save', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: payload.id ? 'source.update-database' : 'source.create-database', resourceType: 'source', resourceId: payload.id, component: 'backup-database-source', details: { name: payload.name, connectionId: payload.connectionId, adapterId: payload.adapterId } },
-    () => getBackupDatabaseSourceService().save(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:database-sources:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'source.delete-database', resourceType: 'source', resourceId: payload.id, component: 'backup-database-source' },
-    () => getBackupDatabaseSourceService().remove(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:jobs:readiness', async () => {
-  const context = await backupSecretContext();
-  return getBackupJobService().readiness(context.workspaceId);
-});
-
-ipcMain.handle('backup:jobs:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupJobService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:objectives:status', async () => {
-  const context = await backupSecretContext();
-  return getBackupObjectiveStatusService().report(context.workspaceId);
-});
-
-ipcMain.handle('backup:jobs:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'job.create', resourceType: 'backup-job', component: 'backup-job', details: { name: payload.name, sourceId: payload.sourceId, repositoryCount: Array.isArray(payload.repositoryIds) ? payload.repositoryIds.length : 0, backupMode: payload.backupMode, scheduleType: String(payload.schedule?.type || 'manual').slice(0, 32) } },
-    () => getBackupJobService().create(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:jobs:pause', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'job.pause', resourceType: 'backup-job', resourceId: payload.id, component: 'backup-job' },
-    () => getBackupJobService().pause(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:jobs:resume', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'job.resume', resourceType: 'backup-job', resourceId: payload.id, component: 'backup-job' },
-    () => getBackupJobService().resume(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:jobs:clone', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'job.clone', resourceType: 'backup-job', resourceId: payload.id, component: 'backup-job', details: { requestedName: String(payload.name || '').slice(0, 200) || null } },
-    () => getBackupJobService().clone(context.workspaceId, context.actorId, payload.id, payload.revision, { name: payload.name })
-  );
-});
-
-ipcMain.handle('backup:jobs:disable', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'job.disable', resourceType: 'backup-job', resourceId: payload.id, component: 'backup-job' },
-    () => getBackupJobService().disable(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:jobs:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'job.delete', resourceType: 'backup-job', resourceId: payload.id, component: 'backup-job' },
-    () => getBackupJobService().delete(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:jobs:runs:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupManualBackupService().list(context.workspaceId, { jobId: payload.jobId, limit: payload.limit });
-});
-
-ipcMain.handle('backup:worker:status', async () => getBackupScheduledWorkerStatus());
-
-ipcMain.handle('backup:recovery-points:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSnapshotBrowserService().listRecoveryPoints(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:snapshots:browse', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSnapshotBrowserService().browse(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:snapshots:search', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSnapshotBrowserService().search(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:snapshots:file-versions', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSnapshotBrowserService().fileVersions(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupFileRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-selected-files', resourceType: 'restore-run', component: 'backup-file-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, mode: payload.mode, conflictPolicy: payload.conflictPolicy, itemCount: Array.isArray(payload.paths) ? payload.paths.length : 0 } },
-    () => getBackupFileRestoreService().start(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupFileRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-function databaseRestorePrompt(engineLabel, targetKind, payload = {}) {
-  const mode = String(payload.mode || 'original');
-  if (!['original', 'alternate', 'new-database'].includes(mode)) throw new TypeError('Database restore target mode is invalid.');
-  if (mode === 'new-database') return {
-    mode,
-    message: `Create and restore the new ${engineLabel} database?`,
-    detail: `The database is created only if the requested name is absent. The authenticated dump and native validation run against the new database.`,
-    confirmLabel: 'Create and restore'
-  };
-  if (mode === 'alternate') return {
-    mode,
-    message: `Restore this backup to the alternate ${engineLabel} ${targetKind}?`,
-    detail: payload.conflictPolicy === 'overwrite'
-      ? `Protected database objects and data on the selected alternate ${targetKind} can be replaced. The verified alternate identity and native validation evidence are recorded.`
-      : `The restore stops before streaming if a protected database already exists on the selected alternate ${targetKind}.`,
-    confirmLabel: `Restore ${engineLabel}`
-  };
-  return {
-    mode,
-    message: `Restore this ${engineLabel} backup to its original ${targetKind}?`,
-    detail: `Protected database objects and data on the original ${targetKind} can be replaced. Server identity and native integrity are validated.`,
-    confirmLabel: `Restore ${engineLabel}`
-  };
-}
-
-ipcMain.handle('backup:mysql-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMysqlRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:mysql-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const prompt = databaseRestorePrompt('MySQL', 'server', payload);
-  const confirmed = await requestInAppConfirmation(prompt);
-  return runAuditedBackupMutation(
-    context,
-    { action: `restore.start-mysql-${prompt.mode}`, resourceType: 'restore-run', component: 'backup-mysql-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, targetDatabase: payload.targetDatabase, conflictPolicy: payload.conflictPolicy, mode: prompt.mode, confirmed } },
-    () => getBackupMysqlRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: prompt.mode, confirmed, confirmationText: confirmed ? MYSQL_RESTORE_CONFIRMATIONS[prompt.mode] : '' })
-  );
-});
-
-ipcMain.handle('backup:mysql-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMysqlRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:mysql-physical-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMysqlPhysicalRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:mysql-physical-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const mode = String(payload.mode || 'original');
-  if (!MYSQL_PHYSICAL_RESTORE_CONFIRMATIONS[mode]) throw new TypeError('MySQL physical restore target mode is invalid.');
-  const confirmed = await requestInAppConfirmation({
-    message: mode === 'alternate' ? 'Restore this physical backup to the alternate MySQL server?' : 'Restore this physical backup to the original MySQL server?',
-    detail: 'MySQL will be stopped. The configured datadir must already be empty; DeployerX will not delete or overwrite existing datadir files. The authenticated XtraBackup chain is prepared and copied back before MySQL is restarted and validated.',
-    confirmLabel: 'Restore physical backup'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: `restore.start-mysql-physical-${mode}`, resourceType: 'restore-run', component: 'backup-mysql-physical-restore', details: { recoveryPointId: payload.recoveryPointId, targetSourceId: payload.targetSourceId, mode, confirmed } },
-    () => getBackupMysqlPhysicalRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode, confirmed, confirmationText: confirmed ? MYSQL_PHYSICAL_RESTORE_CONFIRMATIONS[mode] : '' })
-  );
-});
-
-ipcMain.handle('backup:mysql-physical-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMysqlPhysicalRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:mysql-physical-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.cancel-mysql-physical', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-mysql-physical-restore' },
-    () => getBackupMysqlPhysicalRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId)
-  );
-});
-
-ipcMain.handle('backup:mariadb-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMariadbRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:mariadb-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const prompt = databaseRestorePrompt('MariaDB', 'server', payload);
-  const confirmed = await requestInAppConfirmation(prompt);
-  return runAuditedBackupMutation(
-    context,
-    { action: `restore.start-mariadb-${prompt.mode}`, resourceType: 'restore-run', component: 'backup-mariadb-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, targetDatabase: payload.targetDatabase, conflictPolicy: payload.conflictPolicy, mode: prompt.mode, confirmed } },
-    () => getBackupMariadbRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: prompt.mode, confirmed, confirmationText: confirmed ? MARIADB_RESTORE_CONFIRMATIONS[prompt.mode] : '' })
-  );
-});
-
-ipcMain.handle('backup:mariadb-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMariadbRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-function pointInTimeRestorePrompt(engineLabel, payload = {}) {
-  const target = payload.stop?.timestamp ? `timestamp ${String(payload.stop.timestamp).slice(0, 40)}` : `binary-log coordinate ${String(payload.stop?.coordinate?.file || '').slice(0, 255)}:${Number(payload.stop?.coordinate?.position) || 0}`;
-  return {
-    message: `Recover ${engineLabel} to the selected point in time?`,
-    detail: `The logical full anchor is restored first, then authenticated binary logs are replayed through ${target}. Existing target data can be replaced.`,
-    confirmLabel: `Recover ${engineLabel}`
-  };
-}
-
-ipcMain.handle('backup:mysql-pitr:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMysqlPitrService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:mysql-pitr:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = await requestInAppConfirmation(pointInTimeRestorePrompt('MySQL', payload));
-  return runAuditedBackupMutation(context, { action: 'restore.start-mysql-point-in-time', resourceType: 'restore-run', component: 'backup-mysql-pitr', details: { terminalRecoveryPointId: payload.terminalRecoveryPointId, targetConnectionId: payload.targetConnectionId, targetDatabase: payload.targetDatabase, mode: payload.mode, stopType: payload.stop?.timestamp ? 'timestamp' : 'coordinate', stopFile: payload.stop?.coordinate?.file, stopPosition: payload.stop?.coordinate?.position, confirmed } }, () => getBackupMysqlPitrService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? MYSQL_FAMILY_PITR_PROFILES.mysql.confirmation : '' }));
-});
-
-ipcMain.handle('backup:mysql-pitr:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMysqlPitrService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:mariadb-pitr:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMariadbPitrService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:mariadb-pitr:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = await requestInAppConfirmation(pointInTimeRestorePrompt('MariaDB', payload));
-  return runAuditedBackupMutation(context, { action: 'restore.start-mariadb-point-in-time', resourceType: 'restore-run', component: 'backup-mariadb-pitr', details: { terminalRecoveryPointId: payload.terminalRecoveryPointId, targetConnectionId: payload.targetConnectionId, targetDatabase: payload.targetDatabase, mode: payload.mode, stopType: payload.stop?.timestamp ? 'timestamp' : 'coordinate', stopFile: payload.stop?.coordinate?.file, stopPosition: payload.stop?.coordinate?.position, confirmed } }, () => getBackupMariadbPitrService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? MYSQL_FAMILY_PITR_PROFILES.mariadb.confirmation : '' }));
-});
-
-ipcMain.handle('backup:mariadb-pitr:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMariadbPitrService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:postgresql-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupPostgresqlRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:postgresql-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const prompt = databaseRestorePrompt('PostgreSQL', 'cluster', payload);
-  const confirmed = await requestInAppConfirmation(prompt);
-  return runAuditedBackupMutation(
-    context,
-    { action: `restore.start-postgresql-${prompt.mode}`, resourceType: 'restore-run', component: 'backup-postgresql-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, targetDatabase: payload.targetDatabase, conflictPolicy: payload.conflictPolicy, mode: prompt.mode, confirmed } },
-    () => getBackupPostgresqlRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: prompt.mode, confirmed, confirmationText: confirmed ? POSTGRESQL_RESTORE_CONFIRMATIONS[prompt.mode] : '' })
-  );
-});
-
-ipcMain.handle('backup:postgresql-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupPostgresqlRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:postgresql-pitr:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupPostgresqlPitrRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:postgresql-pitr:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const mode = String(payload.mode || 'original');
-  if (!POSTGRESQL_PITR_RESTORE_CONFIRMATIONS[mode]) throw new TypeError('PostgreSQL physical restore target mode is invalid.');
-  const confirmed = await requestInAppConfirmation({
-    message: mode === 'alternate' ? 'Recover PostgreSQL to the alternate host?' : 'Recover PostgreSQL to the original host?',
-    detail: 'PostgreSQL will be stopped. The configured data directory must already be empty. DeployerX verifies the base backup and archived WAL before copy-back, then PostgreSQL replays to the selected target and promotes.',
-    confirmLabel: 'Recover PostgreSQL'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: `restore.start-postgresql-pitr-${mode}`, resourceType: 'restore-run', component: 'backup-postgresql-pitr', details: { recoveryPointId: payload.recoveryPointId, targetSourceId: payload.targetSourceId, mode, recoveryTarget: payload.recoveryTarget, confirmed } },
-    () => getBackupPostgresqlPitrRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode, confirmed, confirmationText: confirmed ? POSTGRESQL_PITR_RESTORE_CONFIRMATIONS[mode] : '' })
-  );
-});
-
-ipcMain.handle('backup:postgresql-pitr:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupPostgresqlPitrRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:postgresql-pitr:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-postgresql-pitr', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-postgresql-pitr' }, () => getBackupPostgresqlPitrRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:sqlserver-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSqlServerRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:sqlserver-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const mode = String(payload.mode || 'original');
-  if (!SQLSERVER_RESTORE_CONFIRMATIONS[mode]) throw new TypeError('SQL Server restore target mode is invalid.');
-  const confirmed = await requestInAppConfirmation({
-    message: mode === 'alternate' ? 'Restore SQL Server to the alternate instance?' : 'Restore SQL Server to the original instance?',
-    detail: 'DeployerX authenticates and re-verifies every native backup before restoring the database. Existing database files are never selected as relocation targets.',
-    confirmLabel: 'Restore SQL Server'
-  });
-  let tailConfirmed = false;
-  let damagedTailConfirmed = false;
-  if (confirmed && mode === 'original' && payload.tailMode && payload.tailMode !== 'none') {
-    tailConfirmed = await requestInAppConfirmation({ message: 'Capture and publish the SQL Server tail log?', detail: payload.tailMode === 'online' ? 'The database will enter the restoring state after the tail is captured. The restore will stop if repository publication fails.' : 'This high-risk tail operation is intended for an offline or damaged database and may produce incomplete metadata.', confirmLabel: 'Capture tail log' });
-    if (tailConfirmed && payload.tailMode === 'damaged') damagedTailConfirmed = await requestInAppConfirmation({ message: 'Allow damaged tail-log media?', detail: 'SQL Server will use NO_TRUNCATE and CONTINUE_AFTER_ERROR. The resulting RecoveryPoint is marked as degraded evidence.', confirmLabel: 'Allow damaged media' });
-  }
-  return runAuditedBackupMutation(
-    context,
-    { action: `restore.start-sqlserver-${mode}`, resourceType: 'restore-run', component: 'backup-sqlserver-restore', details: { recoveryPointId: payload.recoveryPointId, targetSourceId: payload.targetSourceId, targetDatabase: payload.targetDatabase, mode, recoveryTarget: payload.recoveryTarget, tailMode: payload.tailMode, confirmed, tailConfirmed, damagedTailConfirmed } },
-    () => getBackupSqlServerRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode, confirmed, confirmationText: confirmed ? SQLSERVER_RESTORE_CONFIRMATIONS[mode] : '', tailConfirmed, tailConfirmationText: tailConfirmed ? SQLSERVER_TAIL_CONFIRMATION : '', damagedTailConfirmed, damagedTailConfirmationText: damagedTailConfirmed ? SQLSERVER_DAMAGED_TAIL_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:sqlserver-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSqlServerRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:sqlserver-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-sqlserver', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-sqlserver-restore' }, () => getBackupSqlServerRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:oracle-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupOracleRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:oracle-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const mode = String(payload.mode || 'original');
-  if (!ORACLE_RESTORE_CONFIRMATIONS[mode]) throw new TypeError('Oracle RMAN recovery target mode is invalid.');
-  const confirmed = await requestInAppConfirmation({
-    message: mode === 'alternate' ? 'Recover Oracle to the alternate instance?' : 'Recover Oracle to the original instance?',
-    detail: mode === 'alternate'
-      ? 'DeployerX will refuse existing SID markers and destination paths, then use the authenticated RMAN chain to create an independent database with a new DBID under the configured Oracle-managed destinations.'
-      : 'DeployerX will authenticate and stage the required RMAN chain, replace the selected Oracle database, and recover it to the requested SCN, archived-log sequence, or time.',
-    confirmLabel: 'Recover Oracle'
-  });
-  const resetlogsConfirmed = confirmed && await requestInAppConfirmation({
-    message: 'Open the recovered Oracle database with RESETLOGS?',
-    detail: 'OPEN RESETLOGS creates a new database incarnation. Existing backups remain evidence for the prior incarnation and cannot be appended to the new recovery chain.',
-    confirmLabel: 'Open with RESETLOGS'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: `restore.start-oracle-${mode}`, resourceType: 'restore-run', component: 'backup-oracle-restore', details: { recoveryPointId: payload.recoveryPointId, targetSourceId: payload.targetSourceId, targetSshConnectionId: payload.targetProfile?.sshConnectionId || null, targetOracleSid: payload.targetProfile?.oracleSid || null, targetDatabaseUniqueName: payload.targetProfile?.databaseUniqueName || null, mode, recoveryTarget: payload.recoveryTarget, deepValidation: Boolean(payload.deepValidation), confirmed, resetlogsConfirmed } },
-    () => getBackupOracleRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode, confirmed, confirmationText: confirmed ? ORACLE_RESTORE_CONFIRMATIONS[mode] : '', resetlogsConfirmed, resetlogsConfirmationText: resetlogsConfirmed ? ORACLE_RESETLOGS_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:oracle-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupOracleRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:oracle-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-oracle', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-oracle-restore' }, () => getBackupOracleRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:mongodb-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMongoDbRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:mongodb-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const mode = String(payload.mode || 'original');
-  if (!MONGODB_RESTORE_CONFIRMATIONS[mode]) throw new TypeError('MongoDB recovery target mode is invalid.');
-  const timestamp = payload.stop?.coordinate?.timestamp?.$timestamp;
-  const confirmed = await requestInAppConfirmation({
-    message: mode === 'alternate' ? 'Recover MongoDB to the alternate deployment?' : 'Recover MongoDB to the original deployment?',
-    detail: mode === 'alternate' && payload.conflictPolicy !== 'overwrite'
-      ? 'Recovery stops before archive streaming if a protected database already exists on the verified alternate deployment.'
-      : 'The authenticated logical anchor is restored with drop enabled, then continuous BSON oplog intervals are replayed through the selected boundary.',
-    confirmLabel: 'Recover MongoDB'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: `restore.start-mongodb-${mode}`, resourceType: 'restore-run', component: 'backup-mongodb-restore', details: { recoveryPointId: payload.recoveryPointId || payload.terminalRecoveryPointId, targetConnectionId: payload.targetConnectionId, mode, conflictPolicy: payload.conflictPolicy, stopType: payload.stop?.type || 'latest', stopSeconds: Number(timestamp?.t) || null, stopIncrement: Number(timestamp?.i) || null, confirmed } },
-    () => getBackupMongoDbRestoreService().start(context.workspaceId, context.actorId, { ...payload, recoveryPointId: payload.recoveryPointId || payload.terminalRecoveryPointId, mode, confirmed, confirmationText: confirmed ? MONGODB_RESTORE_CONFIRMATIONS[mode] : '' })
-  );
-});
-
-ipcMain.handle('backup:mongodb-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupMongoDbRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:mongodb-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-mongodb', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-mongodb-restore' }, () => getBackupMongoDbRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:sqlite-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSqliteRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:neo4j-restores:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupNeo4jRestoreService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:neo4j-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupNeo4jRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:neo4j-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = await requestInAppConfirmation({
-    message: 'Load the Neo4j backup into the empty alternate database?',
-    detail: 'DeployerX revalidates the separate target, authenticates the complete dump, runs native offline load and consistency checks, and leaves the database stopped. Once load begins, cancellation cannot claim rollback.',
-    confirmLabel: 'Recover Neo4j'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-neo4j-alternate', resourceType: 'restore-run', component: 'backup-neo4j-restore', details: { recoveryPointId: payload.recoveryPointId, targetConnectionId: payload.targetConnectionId, targetDatabase: payload.targetDatabase, mode: 'alternate', confirmed } },
-    () => getBackupNeo4jRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: 'alternate', confirmed, confirmationText: confirmed ? NEO4J_RESTORE_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:neo4j-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupNeo4jRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:neo4j-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-neo4j', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-neo4j-restore' }, () => getBackupNeo4jRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:neo4j-verifications:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupNeo4jRecoveryTestService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:neo4j-verifications:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  let confirmed = false;
-  if (String(payload.mode || '') === NEO4J_DRILL_MODE) {
-    confirmed = await requestInAppConfirmation({
-      message: 'Run a full Neo4j recovery drill?',
-      detail: 'DeployerX authenticates the complete backup chain, revalidates the protected source, loads an empty alternate database, runs native consistency checks, and leaves the target stopped for inspection. Cleanup and rollback are not claimed.',
-      confirmLabel: 'Run recovery drill'
-    });
-  }
-  return runAuditedBackupMutation(
-    context,
-    { action: 'verification.start-neo4j', resourceType: 'verification-run', component: 'backup-neo4j-verification', details: { recoveryPointId: payload.recoveryPointId, mode: payload.mode, targetConnectionId: payload.targetConnectionId, targetDatabase: payload.targetDatabase, confirmed } },
-    () => getBackupNeo4jRecoveryTestService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? NEO4J_DRILL_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:neo4j-verifications:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupNeo4jRecoveryTestService().wait(context.workspaceId, payload.verificationRunId);
-});
-
-ipcMain.handle('backup:neo4j-verifications:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'verification.cancel-neo4j', resourceType: 'verification-run', resourceId: payload.verificationRunId, component: 'backup-neo4j-verification' }, () => getBackupNeo4jRecoveryTestService().cancel(context.workspaceId, context.actorId, payload.verificationRunId));
-});
-
-ipcMain.handle('backup:neo4j-aggregations:preview', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupNeo4jAggregationService().preview(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:neo4j-aggregations:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupNeo4jAggregationService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:neo4j-aggregations:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = await requestInAppConfirmation({
-    message: 'Aggregate this Neo4j backup chain?',
-    detail: 'DeployerX authenticates every chain member, preserves the original backup media, and publishes one independently restorable full baseline. Additional temporary and repository capacity is required.',
-    confirmLabel: 'Aggregate chain'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: 'backup.aggregate-neo4j', resourceType: 'backup-run', component: 'backup-neo4j-aggregation', details: { recoveryPointId: payload.recoveryPointId, repositoryId: payload.repositoryId, expectedPlanId: payload.expectedPlanId, confirmed } },
-    () => getBackupNeo4jAggregationService().start(context.workspaceId, context.actorId, { ...payload, confirmed, confirmationText: confirmed ? NEO4J_AGGREGATION_CONFIRMATION : '' })
-  );
-});
-
-ipcMain.handle('backup:neo4j-aggregations:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupNeo4jAggregationService().wait(context.workspaceId, payload.runId);
-});
-
-ipcMain.handle('backup:neo4j-aggregations:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'backup.cancel-neo4j-aggregation', resourceType: 'backup-run', resourceId: payload.runId, component: 'backup-neo4j-aggregation' }, () => getBackupNeo4jAggregationService().cancel(context.workspaceId, context.actorId, payload.runId));
-});
-
-ipcMain.handle('backup:redis-restores:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupRedisRestoreService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:redis-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const recoveryPointId = String(payload.recoveryPointId || '');
-  const point = recoveryPointId ? await controlDatabase.repository('recoveryPoint').get(context.workspaceId, recoveryPointId) : null;
-  const source = point ? await controlDatabase.repository('source').get(context.workspaceId, point.sourceId) : null;
-  const cluster = source?.physicalExecution?.topology === 'cluster';
-  const confirmed = await requestInAppConfirmation({
-    message: cluster ? 'Recover the Redis Cluster to an offline alternate bundle?' : 'Recover Redis to the isolated alternate directory?',
-    detail: cluster
-      ? 'The target must be absent. DeployerX authenticates the complete cluster set, natively validates every master in isolation, shuts every process down, and publishes a non-running recovery bundle.'
-      : 'The target must be absent. DeployerX authenticates every artifact, starts a loopback-only disposable Redis validation copy, shuts it down, and then publishes the untouched target directory.',
-    confirmLabel: 'Recover Redis'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-redis-alternate', resourceType: 'restore-run', component: 'backup-redis-restore', details: { recoveryPointId: payload.recoveryPointId, targetName: path.basename(String(payload.targetDirectory || '')), mode: 'alternate', topology: cluster ? 'cluster' : 'standalone', confirmed } },
-    () => getBackupRedisRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: 'alternate', confirmed, confirmationText: confirmed ? cluster ? REDIS_RESTORE_CONFIRMATIONS.clusterAlternate : REDIS_RESTORE_CONFIRMATIONS.alternate : '' })
-  );
-});
-
-ipcMain.handle('backup:redis-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupRedisRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:redis-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-redis', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-redis-restore' }, () => getBackupRedisRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:sqlite-restores:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const confirmed = await requestInAppConfirmation({
-    message: 'Recover SQLite to the alternate path?',
-    detail: 'The target must be absent. DeployerX authenticates and validates the database in same-directory staging before atomic publication.',
-    confirmLabel: 'Recover SQLite'
-  });
-  return runAuditedBackupMutation(
-    context,
-    { action: 'restore.start-sqlite-alternate', resourceType: 'restore-run', component: 'backup-sqlite-restore', details: { recoveryPointId: payload.recoveryPointId, targetName: path.basename(String(payload.targetPath || '')), mode: 'alternate', confirmed } },
-    () => getBackupSqliteRestoreService().start(context.workspaceId, context.actorId, { ...payload, mode: 'alternate', confirmed, confirmationText: confirmed ? SQLITE_RESTORE_CONFIRMATIONS.alternate : '' })
-  );
-});
-
-ipcMain.handle('backup:sqlite-restores:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupSqliteRestoreService().wait(context.workspaceId, payload.restoreRunId);
-});
-
-ipcMain.handle('backup:sqlite-restores:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(context, { action: 'restore.cancel-sqlite', resourceType: 'restore-run', resourceId: payload.restoreRunId, component: 'backup-sqlite-restore' }, () => getBackupSqliteRestoreService().cancel(context.workspaceId, context.actorId, payload.restoreRunId));
-});
-
-ipcMain.handle('backup:verifications:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupRepositoryVerificationService().list(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:verifications:start', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: payload.mode === 'checksum' ? 'verification.start-repository-checksum' : 'verification.start-sampled-restore', resourceType: 'verification-run', component: 'backup-repository-verification', details: { mode: payload.mode, repositoryId: payload.repositoryId, recoveryPointId: payload.recoveryPointId, samplePercent: payload.samplePercent } },
-    () => getBackupRepositoryVerificationService().start(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:verifications:wait', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupRepositoryVerificationService().wait(context.workspaceId, payload.verificationRunId);
-});
-
-ipcMain.handle('backup:logs:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  const runId = String(payload.runId || '').trim();
-  const run = runId ? await getBackupControlDatabase().repository('run').get(context.workspaceId, runId) : null;
-  if (!run) throw new Error('The backup run was not found.');
-  return getBackupLogStore().list(context.workspaceId, {
-    limit: payload.limit,
-    correlationId: run.id,
-    component: 'backup-run',
-    levels: payload.levels
-  });
-});
-
-ipcMain.handle('backup:notifications:routes:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupNotificationService().listRoutes(context.workspaceId);
-});
-
-ipcMain.handle('backup:notifications:routes:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'notification-route.create', resourceType: 'notification-route', component: 'backup-notifications', details: { type: payload.type, eventCount: Array.isArray(payload.events) ? payload.events.length : 0 } },
-    () => getBackupNotificationService().createRoute(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:notifications:routes:update', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'notification-route.update', resourceType: 'notification-route', resourceId: payload.id, component: 'backup-notifications', details: { enabled: payload.enabled, eventCount: Array.isArray(payload.events) ? payload.events.length : undefined } },
-    () => getBackupNotificationService().updateRoute(context.workspaceId, context.actorId, payload.id, payload)
-  );
-});
-
-ipcMain.handle('backup:notifications:routes:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'notification-route.delete', resourceType: 'notification-route', resourceId: payload.id, component: 'backup-notifications' },
-    () => getBackupNotificationService().deleteRoute(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:notifications:routes:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'notification-route.test', resourceType: 'notification-route', resourceId: payload.id, component: 'backup-notifications' },
-    () => getBackupNotificationService().testRoute(context.workspaceId, payload.id)
-  );
-});
-
-ipcMain.handle('backup:notifications:deliveries:list', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupNotificationService().listDeliveries(context.workspaceId, payload);
-});
-
-ipcMain.handle('backup:jobs:run', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'run.start-manual-file-backup', resourceType: 'run', component: 'backup-manual-execution', details: { jobId: payload.jobId } },
-    () => getBackupManualBackupService().start(context.workspaceId, context.actorId, payload.jobId)
-  );
-});
-
-ipcMain.handle('backup:runs:resume', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'run.resume-manual-file-backup', resourceType: 'run', component: 'backup-manual-execution', details: { interruptedRunId: payload.runId } },
-    () => getBackupManualBackupService().resume(context.workspaceId, context.actorId, payload.runId)
-  );
-});
-
-ipcMain.handle('backup:runs:cancel', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'run.cancel-file-backup', resourceType: 'run', resourceId: payload.runId, component: 'backup-manual-execution' },
-    () => getBackupManualBackupService().cancel(context.workspaceId, context.actorId, payload.runId)
-  );
-});
-
-ipcMain.handle('backup:runs:retry', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'run.retry-file-backup', resourceType: 'run', resourceId: payload.runId, component: 'backup-manual-execution' },
-    () => getBackupManualBackupService().retry(context.workspaceId, context.actorId, payload.runId)
-  );
-});
-
-ipcMain.handle('backup:repositories:local:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupLocalRepositoryService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:storage-connections:s3:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupS3ConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:storage-connections:s3:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'storage-connection.create-s3', resourceType: 'connection', component: 'backup-storage-connection', details: { name: payload.name, endpoint: payload.endpoint } },
-    () => getBackupS3ConnectionService().create(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:storage-connections:s3:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'storage-connection.test-s3', resourceType: 'connection', resourceId: payload.id, component: 'backup-storage-connection' },
-    () => getBackupS3ConnectionService().test(context.workspaceId, context.actorId, payload.id, payload.location)
-  );
-});
-
-ipcMain.handle('backup:storage-connections:s3:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'storage-connection.delete-s3', resourceType: 'connection', resourceId: payload.id, component: 'backup-storage-connection' },
-    () => getBackupS3ConnectionService().remove(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:storage-backends:list', async () => {
-  await backupSecretContext();
-  return getBackupDestinationService().listBackends();
-});
-
-ipcMain.handle('backup:storage-connections:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupStorageConnectionService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:storage-connections:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'storage-connection.create', resourceType: 'connection', component: 'backup-storage-connection', details: { backendId: payload.backendId, name: payload.input?.name } },
-    () => getBackupStorageConnectionService().create(context.workspaceId, context.actorId, payload.backendId, payload.input)
-  );
-});
-
-ipcMain.handle('backup:storage-connections:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'storage-connection.test', resourceType: 'connection', resourceId: payload.id, component: 'backup-storage-connection', details: { backendId: payload.backendId } },
-    () => getBackupStorageConnectionService().test(context.workspaceId, context.actorId, payload.backendId, payload.id, payload.location)
-  );
-});
-
-ipcMain.handle('backup:storage-connections:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'storage-connection.delete', resourceType: 'connection', resourceId: payload.id, component: 'backup-storage-connection', details: { backendId: payload.backendId } },
-    () => getBackupStorageConnectionService().remove(context.workspaceId, context.actorId, payload.backendId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:destinations:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupDestinationService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:destinations:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'destination.create', resourceType: 'repository', component: 'backup-destination', details: { name: payload.name, backendId: payload.backendId } },
-    () => getBackupDestinationService().create(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:destinations:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'destination.test', resourceType: 'repository', resourceId: payload.id, component: 'backup-destination' },
-    () => getBackupDestinationService().test(context.workspaceId, context.actorId, payload.id)
-  );
-});
-
-ipcMain.handle('backup:destinations:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'destination.delete', resourceType: 'repository', resourceId: payload.id, component: 'backup-destination' },
-    () => getBackupDestinationService().remove(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:repositories:storage-policy:update', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.update-storage-policy', resourceType: 'repository', resourceId: payload.repositoryId, component: 'backup-repository-pruning' },
-    () => getBackupRepositoryPruningService().configure(context.workspaceId, context.actorId, payload.repositoryId, payload)
-  );
-});
-
-ipcMain.handle('backup:repositories:prune-plan', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return getBackupRepositoryPruningService().plan(context.workspaceId, payload.repositoryId);
-});
-
-ipcMain.handle('backup:repositories:prune', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.prune', resourceType: 'repository', resourceId: payload.repositoryId, component: 'backup-repository-pruning', details: { planId: payload.planId } },
-    () => getBackupRepositoryPruningService().execute(context.workspaceId, context.actorId, payload.repositoryId, payload.planId)
-  );
-});
-
-ipcMain.handle('backup:repositories:local:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.test-local', resourceType: 'repository', resourceId: payload.id, component: 'backup-local-repository' },
-    () => getBackupLocalRepositoryService().test(context.workspaceId, context.actorId, payload.id)
-  );
-});
-
-ipcMain.handle('backup:repositories:local:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.create-local', resourceType: 'repository', component: 'backup-local-repository', details: { name: payload.name, rootPath: payload.rootPath } },
-    () => getBackupLocalRepositoryService().create(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:repositories:local:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.delete-local-config', resourceType: 'repository', resourceId: payload.id, component: 'backup-local-repository' },
-    () => getBackupLocalRepositoryService().remove(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:repositories:sftp:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupSftpRepositoryService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:repositories:sftp:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.test-sftp', resourceType: 'repository', resourceId: payload.id, component: 'backup-sftp-repository' },
-    () => getBackupSftpRepositoryService().test(context.workspaceId, context.actorId, payload.id)
-  );
-});
-
-ipcMain.handle('backup:repositories:sftp:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.create-sftp', resourceType: 'repository', component: 'backup-sftp-repository', details: { name: payload.name, connectionId: payload.connectionId, rootPath: payload.rootPath } },
-    () => getBackupSftpRepositoryService().create(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:repositories:sftp:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.delete-sftp-config', resourceType: 'repository', resourceId: payload.id, component: 'backup-sftp-repository' },
-    () => getBackupSftpRepositoryService().remove(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
-});
-
-ipcMain.handle('backup:repositories:s3:list', async () => {
-  const context = await backupSecretContext();
-  return getBackupS3RepositoryService().list(context.workspaceId);
-});
-
-ipcMain.handle('backup:repositories:s3:test', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.test-s3', resourceType: 'repository', resourceId: payload.id, component: 'backup-s3-repository' },
-    () => getBackupS3RepositoryService().test(context.workspaceId, context.actorId, payload.id)
-  );
-});
-
-ipcMain.handle('backup:repositories:s3:create', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.create-s3', resourceType: 'repository', component: 'backup-s3-repository', details: { name: payload.name, endpoint: payload.endpoint, region: payload.region, bucket: payload.bucket, prefix: payload.prefix } },
-    () => getBackupS3RepositoryService().create(context.workspaceId, context.actorId, payload)
-  );
-});
-
-ipcMain.handle('backup:repositories:s3:delete', async (_event, payload = {}) => {
-  const context = await backupSecretContext();
-  return runAuditedBackupMutation(
-    context,
-    { action: 'repository.delete-s3-config', resourceType: 'repository', resourceId: payload.id, component: 'backup-s3-repository' },
-    () => getBackupS3RepositoryService().remove(context.workspaceId, context.actorId, payload.id, payload.revision)
-  );
 });
 
 ipcMain.handle('app:update-state', async () => publicUpdateState());
@@ -14735,35 +8078,6 @@ ipcMain.handle('mcp-integration:connect-client', async (_event, clientId) => con
 ipcMain.handle('mcp-integration:disconnect-client', async (_event, clientId) => disconnectMcpClientIntegration(clientId));
 ipcMain.handle('mcp-integration:connect-all', async () => connectAllMcpClientsIntegration());
 ipcMain.handle('mcp-integration:disconnect', async () => disconnectMcpIntegration());
-ipcMain.handle('github-integration:get', async () => publicGithubIntegration((await readSettings()).githubIntegration));
-ipcMain.handle('github-integration:connect', async (_event, payload = {}) => connectGithubIntegration(payload));
-ipcMain.handle('github-integration:disconnect', async () => disconnectGithubIntegration());
-ipcMain.handle('github-integration:repositories', async () => listGithubRepositories());
-ipcMain.handle('ai-deployments:agents', async () => listLocalAgents());
-ipcMain.handle('ai-deployments:list', async () => listAiDeployments());
-ipcMain.handle('ai-deployments:save', async (_event, payload = {}) => saveAiDeployment(payload));
-ipcMain.handle('ai-deployments:delete', async (_event, id) => deleteAiDeployment(id));
-ipcMain.handle('ai-deployments:select-temporary-files', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Attach Temporary Deployment Files',
-    properties: ['openFile', 'multiSelections']
-  });
-  if (result.canceled) return [];
-  return Promise.all(result.filePaths.map(async (filePath) => {
-    const stats = await fs.stat(filePath);
-    return { path: filePath, name: path.basename(filePath), size: stats.size };
-  }));
-});
-ipcMain.handle('ai-deployments:run', async (_event, payload = {}) => {
-  const request = typeof payload === 'string' ? { id: payload } : payload;
-  return runAiDeployment(request.id, request);
-});
-ipcMain.handle('ai-deployments:stop', async (_event, runId) => {
-  const run = activeAiDeployments.get(String(runId || ''));
-  if (run && !(await listAiDeployments()).some((deployment) => deployment.id === run.deploymentId)) throw new Error('Deployment was not found in this workspace.');
-  return stopAiDeployment(runId);
-});
-
 ipcMain.handle('auth:changePassword', async (_event, payload = {}) => {
   const currentPassword = String(payload.currentPassword || '');
   const newPassword = String(payload.newPassword || '');
@@ -14857,10 +8171,8 @@ ipcMain.handle('teams:create', async (_event, payload = {}) => {
 
   return withDatabaseAccessContextTransition(async () => {
     const settings = await readSettings();
-    const previousWorkspaceId = settings.mode === 'cloud' ? String(settings.activeTeamId || '') : 'local';
     cloudUnlock = { teamId, key: deriveWorkspaceKey(team) };
     await writeSettings({ ...settings, activeTeamId: teamId, activeTeamName: name, activeTeamUid: auth.uid });
-    await restartDetachedUptimeWorkerForWorkspaceChange(previousWorkspaceId);
     await syncWorkspaceControlFromCloud(teamId, { force: true }).catch(async (error) => logWorkspaceControlSyncFailure(error, teamId));
     return teamSnapshot();
   });
@@ -14875,7 +8187,6 @@ ipcMain.handle('teams:switch', async (_event, teamId) => {
   if (!team || !member) throw new Error('You do not have access to this team.');
   return withDatabaseAccessContextTransition(async () => {
     const settings = await readSettings();
-    const previousWorkspaceId = String(settings.activeTeamId || '');
     cloudUnlock = { teamId, key: deriveWorkspaceKey(team) };
     const nextSettings = await writeSettings({
       ...settings,
@@ -14883,7 +8194,7 @@ ipcMain.handle('teams:switch', async (_event, teamId) => {
       activeTeamName: team.name || 'Workspace',
       activeTeamUid: auth.uid
     });
-    queueWorkspaceSwitchMaintenance(previousWorkspaceId, String(teamId), auth.uid);
+    queueWorkspaceSwitchMaintenance(String(teamId));
     return switchedTeamSnapshot(nextSettings, auth, team, member);
   });
 });
@@ -15006,7 +8317,6 @@ ipcMain.handle('teams:acceptInvite', async (_event, payload = {}) => {
   await updateUserTeamRef(auth.uid, { teamId, name: team?.name || invite.teamName || 'Team', role: member.role });
   return withDatabaseAccessContextTransition(async () => {
     const previousSettings = await readSettings();
-    const previousWorkspaceId = String(previousSettings.activeTeamId || '');
     await writeSettings({
       ...previousSettings,
       activeTeamId: teamId,
@@ -15017,8 +8327,6 @@ ipcMain.handle('teams:acceptInvite', async (_event, payload = {}) => {
     const acceptedInvite = { ...invite, ...access, status: 'accepted', acceptedBy: auth.uid, updatedAt: acceptedAt };
     await patchDoc(['teams', teamId, 'invites', inviteId], acceptedInvite).catch(() => {});
     await deleteInviteInboxDocument(acceptedInvite).catch(() => {});
-    if (previousWorkspaceId !== String(teamId)) await restartDetachedUptimeWorkerForWorkspaceChange(previousWorkspaceId);
-    await syncUptimeWorkspaceBestEffort({ workspaceId: String(teamId), actorId: auth.uid }, { force: true });
     return teamSnapshot();
   });
 });
@@ -15105,10 +8413,6 @@ ipcMain.handle('teams:delete', async (_event, payload = {}) => {
   const deleteTeam = async () => {
     await deleteCollectionDocuments(['teams', teamId, 'projects']);
     await deleteCollectionDocuments(['teams', teamId, 'templates']);
-    await deleteCollectionDocuments(['teams', teamId, UPTIME_CLOUD_COLLECTIONS.monitors]);
-    await deleteCollectionDocuments(['teams', teamId, UPTIME_CLOUD_COLLECTIONS.checks]);
-    await deleteCollectionDocuments(['teams', teamId, UPTIME_CLOUD_COLLECTIONS.incidents]);
-    await deleteCollectionDocuments(['teams', teamId, UPTIME_CLOUD_COLLECTIONS.maintenance]);
     await deleteCollectionDocuments(['teams', teamId, WORKSPACE_CONTROL_CLOUD_COLLECTION]);
     await deleteCollectionDocuments(['teams', teamId, 'invites']);
     await deleteTeamMemberDocuments(teamId, auth.uid);
@@ -15176,7 +8480,8 @@ ipcMain.handle('projects:list', async () => {
       projects: [],
       templates: mergeBuiltInTemplates([]),
       workspaceAccess,
-      cloudError: error.message || 'Cloud data is temporarily unavailable.'
+      cloudError: error.message || 'Cloud data is temporarily unavailable.',
+      cloudRetryAt: Number(error.retryAt) || 0
     };
   }
   return {
@@ -15205,8 +8510,6 @@ ipcMain.handle('projects:save', async (_event, project) => {
     ensureWorkspaceServerAllowed(member, id, { creating: !previousProject });
     const teamId = await ensureActiveTeamUnlocked();
     await patchDoc(['teams', teamId, 'projects', id], prepareCloudProjectForSave(normalized));
-    await pruneRemovedMonitorArtifacts(previousProject, normalized);
-    emitUptimeEvent('uptime:project-saved', { projectId: id });
     return normalized;
   }
   const data = await readStore();
@@ -15214,8 +8517,6 @@ ipcMain.handle('projects:save', async (_event, project) => {
   if (index >= 0) data.projects[index] = normalized;
   else data.projects.unshift(normalized);
   await writeStore(data);
-  await pruneRemovedMonitorArtifacts(previousProject, normalized);
-  emitUptimeEvent('uptime:project-saved', { projectId: id });
   return normalized;
 });
 
@@ -15508,23 +8809,12 @@ ipcMain.handle('dialog:select-terminal-download', async (_event, defaultName = '
   return result.filePath;
 });
 
-ipcMain.handle('deployment:run', async (_event, payload) => {
-  await ensureWorkspaceCommandsAllowed(payload.project?.commands || []);
-  const member = await ensureActiveWorkspacePermission('server.view');
-  ensureWorkspaceServerAllowed(member, payload.project?.id);
-  const runId = payload.runId || `${Date.now()}`;
-  executeDeployment(payload.project, payload.upload, runId).catch(() => {});
-  return { runId };
-});
-
 ipcMain.handle('workspace:commands:validate', async (_event, payload = {}) => {
   await ensureWorkspaceCommandsAllowed(payload.commands || []);
   const member = await ensureActiveWorkspacePermission('server.view');
   ensureWorkspaceServerAllowed(member, payload.projectId);
   return true;
 });
-
-ipcMain.handle('deployment:stop', async (_event, runId) => stopDeployment(runId));
 
 ipcMain.handle('terminal:start', async (_event, payload) => {
   const member = await ensureActiveWorkspacePermission('server.terminal.open');
@@ -15649,119 +8939,6 @@ ipcMain.on('theme:get-sync', (event) => {
 });
 
 ipcMain.handle('theme:set', async (_event, themeId) => writeThemePreference(themeId));
-
-const uptimeIpcMain = {
-  handle(channel, handler) {
-    return ipcMain.handle(channel, wrapUptimeIpc(handler));
-  }
-};
-
-uptimeIpcMain.handle('uptime:monitors:list', async (_event, options = {}) => listUptimeMonitorsOperation(options));
-uptimeIpcMain.handle('uptime:monitors:get', async (_event, payload = {}) => getUptimeMonitorOperation(payload));
-
-uptimeIpcMain.handle('uptime:monitors:create', async (_event, input = {}) => createUptimeMonitorOperation(input));
-uptimeIpcMain.handle('uptime:monitors:update', async (_event, input = {}) => updateUptimeMonitorOperation(input));
-uptimeIpcMain.handle('uptime:monitors:delete', async (_event, payload = {}) => deleteUptimeMonitorOperation(payload));
-
-uptimeIpcMain.handle('uptime:monitors:test', async (_event, input = {}) => testUptimeMonitorOperation(input));
-
-uptimeIpcMain.handle('uptime:monitors:run-now', async (_event, payload = {}) => runUptimeMonitorNowOperation(payload));
-
-uptimeIpcMain.handle('uptime:checks:list', async (_event, payload = {}) => {
-  const context = await uptimeOperationalContext();
-  queueUptimeWorkspaceSync(context);
-  await syncUptimeWorkspaceBestEffort(context);
-  return getUptimeControlDatabaseV2().listChecks(context.workspaceId, payload.monitorId, payload);
-});
-
-uptimeIpcMain.handle('uptime:incidents:list', async (_event, options = {}) => {
-  const context = await uptimeOperationalContext();
-  queueUptimeWorkspaceSync(context);
-  await syncUptimeWorkspaceBestEffort(context);
-  return getUptimeControlDatabaseV2().listIncidents(context.workspaceId, options);
-});
-
-uptimeIpcMain.handle('uptime:incidents:acknowledge', async (_event, payload = {}) => acknowledgeUptimeIncidentOperation(payload));
-
-uptimeIpcMain.handle('uptime:maintenance:list', async (_event, options = {}) => {
-  const context = await uptimeOperationalContext();
-  queueUptimeWorkspaceSync(context);
-  await syncUptimeWorkspaceBestEffort(context);
-  return getUptimeControlDatabaseV2().listMaintenanceWindows(context.workspaceId, options);
-});
-
-uptimeIpcMain.handle('uptime:maintenance:create', async (_event, input = {}) => createUptimeMaintenanceOperation(input));
-uptimeIpcMain.handle('uptime:maintenance:update', async (_event, input = {}) => updateUptimeMaintenanceOperation(input));
-uptimeIpcMain.handle('uptime:maintenance:delete', async (_event, payload = {}) => deleteUptimeMaintenanceOperation(payload));
-
-uptimeIpcMain.handle('uptime:worker:status', async () => getUptimeServiceStatusV2());
-uptimeIpcMain.handle('uptime:settings:get', async () => getUptimeMonitoringSettings());
-uptimeIpcMain.handle('uptime:settings:update', async (_event, input = {}) => updateUptimeMonitoringSettings(input));
-
-uptimeIpcMain.handle('uptime:reports:get', async (_event, options = {}) => buildWorkspaceUptimeReport(options));
-
-uptimeIpcMain.handle('uptime:reports:export-csv', async (_event, options = {}) => {
-  const report = await buildWorkspaceUptimeReport(options);
-  const dataset = String(options.dataset || 'summary').toLowerCase();
-  const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Export Uptime report CSV',
-    defaultPath: `deployerx-uptime-${dataset}-${report.period.from.slice(0, 10)}.csv`,
-    filters: [{ name: 'CSV file', extensions: ['csv'] }]
-  });
-  if (result.canceled || !result.filePath) return { canceled: true };
-  await fs.writeFile(result.filePath, reportToCsv(report, dataset), 'utf8');
-  return { canceled: false, filePath: result.filePath, dataset };
-});
-
-uptimeIpcMain.handle('uptime:reports:export-pdf', async (_event, options = {}) => {
-  const report = await buildWorkspaceUptimeReport(options);
-  const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Export Uptime report PDF',
-    defaultPath: `deployerx-uptime-report-${report.period.from.slice(0, 10)}.pdf`,
-    filters: [{ name: 'PDF file', extensions: ['pdf'] }]
-  });
-  if (result.canceled || !result.filePath) return { canceled: true };
-  const reportWindow = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
-  try {
-    await reportWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(uptimeReportHtml(report))}`);
-    const bytes = await reportWindow.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
-    await fs.writeFile(result.filePath, bytes);
-    return { canceled: false, filePath: result.filePath };
-  } finally {
-    reportWindow.destroy();
-  }
-});
-
-ipcMain.handle('uptime:getProjectState', async (_event, projectId) => getUptimeProjectState(projectId));
-
-ipcMain.handle('uptime:getMonitorHistory', async (_event, payload = {}) =>
-  getUptimeMonitorHistory(payload.projectId, payload.monitorId)
-);
-
-ipcMain.handle('uptime:getServiceStatus', async () => getUptimeServiceStatus());
-
-ipcMain.handle('uptime:runNow', async (_event, payload = {}) => {
-  const projectId = String(payload.projectId || '').trim();
-  const monitorId = String(payload.monitorId || '').trim();
-  if (!projectId) throw new Error('Project id is required.');
-  if (isWorkerMode()) {
-    if (!monitorId) {
-      for (const project of uptimeWorkerProjects) {
-        if (project.id !== projectId) continue;
-        for (const monitor of project.uptimeMonitors) {
-          uptimeRunNowQueue.add(monitorRunKey(project.id, monitor.id));
-        }
-      }
-    } else {
-      uptimeRunNowQueue.add(monitorRunKey(projectId, monitorId));
-    }
-  } else {
-    await queueRunNowCommand(projectId, monitorId);
-    await maybeStartDetachedUptimeWorker().catch(() => {});
-  }
-  emitUptimeEvent('uptime:run-queued', { projectId, monitorId });
-  return { queued: true };
-});
 
 ipcMain.handle('local:open', async (_event, payload = {}) => openLocalEntry(payload.entry));
 

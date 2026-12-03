@@ -43,7 +43,7 @@ function selectDeployerXProcesses(records = [], {
   return candidates
     .filter((record) => !candidatePids.has(Number(record.parentPid || record.parentProcessId || 0)))
     .filter((record) => {
-      if (includeCurrentExecutable) return true;
+      if (includeCurrentExecutable || /(?:^|\s)--uptime-worker(?:\s|$)/i.test(record.commandLine || '')) return true;
       const executablePath = normalizeWindowsPath(record.executablePath);
       return !executablePath || executablePath !== currentExecutable;
     });

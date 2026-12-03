@@ -71,3 +71,101 @@ test('rejects a WebSocket request for a different RDP destination', async () => 
   assert.match(events.find((event) => event.type === 'proxy-error')?.message || '', /unexpected destination/);
   await manager.stop(session.sessionId);
 });
+
+const net = require('node:net');
+const tls = require('node:tls');
+const fs = require('node:fs');
+const { once } = require('node:events');
+
+async function openTestProxy(t, accept, timeout = 1500) {
+  const peers = new Set();
+  const server = net.createServer(socket => {
+    peers.add(socket);
+    socket.on('error', () => {});
+    socket.on('close', () => peers.delete(socket));
+    socket.once('data', () => accept(socket));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const errors = [];
+  const manager = new RdpSessionManager({ connectTimeoutMs: timeout,
+    onEvent: event => { if (event.type === 'proxy-error') errors.push(event.message); } });
+  const session = await manager.start({ rdp: { host: '127.0.0.1', port: server.address().port } });
+  const socket = new WebSocket(session.proxyUrl);
+  t.after(async () => {
+    socket.terminate();
+    await manager.closeAll();
+    for (const peer of peers) peer.destroy();
+    await new Promise(resolve => server.close(resolve));
+  });
+  await once(socket, 'open');
+  return { session, socket, errors, manager, start: () => socket.send(request(session.destination)) };
+}
+
+const confirm = Buffer.from('030000130ed000000000000200080002000000', 'hex');
+
+test('assembles split X.224 headers, negotiates TLS and relays a multi-frame desktop stream', { timeout: 5000 }, async t => {
+  const fixture = name => fs.readFileSync(require.resolve('ssh2/test/fixtures/https_' + name + '.pem'));
+  const context = tls.createSecureContext({ cert: fixture('cert'), key: fixture('key') });
+  const proxy = await openTestProxy(t, socket => {
+    socket.write(confirm.subarray(0, 2));
+    setTimeout(() => {
+      socket.write(confirm.subarray(2));
+      const secure = new tls.TLSSocket(socket, { isServer: true, secureContext: context });
+      secure.on('error', () => {});
+      secure.pipe(secure);
+    }, 10);
+  });
+  const reply = once(proxy.socket, 'message');
+  proxy.start();
+  assert.ok((await reply)[0].includes(confirm));
+  const sibling = new WebSocket(proxy.session.proxyUrl);
+  await once(sibling, 'open');
+  const secondReply = once(sibling, 'message');
+  sibling.send(request(proxy.session.destination));
+  assert.ok((await secondReply)[0].includes(confirm));
+  const siblingClosed = once(sibling, 'close');
+  sibling.close();
+  await siblingClosed;
+  const payload = require('node:crypto').randomBytes(1024 * 1024);
+  const result = new Promise(resolve => {
+    const chunks = [];
+    let received = 0;
+    proxy.socket.on('message', chunk => {
+      chunks.push(chunk);
+      received += chunk.length;
+      if (received === payload.length) resolve(Buffer.concat(chunks));
+    });
+  });
+  proxy.socket.send(payload);
+  assert.deepEqual(await result, payload);
+  assert.deepEqual(proxy.errors, []);
+});
+
+test('times out stalled TLS and reports an early EOF during negotiation', { timeout: 5000 }, async t => {
+  for (const [accept, message] of [[s => s.write(confirm), /timed out/], [s => s.end(), /closed during X.224/]]) {
+    const proxy = await openTestProxy(t, accept, 120);
+    const closed = once(proxy.socket, 'close');
+    proxy.start();
+    await closed;
+    assert.match(proxy.errors[0], message);
+  }
+});
+
+test('stopping a proxy while TLS is pending closes its upstream socket', { timeout: 5000 }, async t => {
+  let closed;
+  // Keep the close promise separate from the handshake notification.
+  const hello = Promise.withResolvers();
+  const proxy = await openTestProxy(t, socket => {
+    socket.write(confirm);
+    socket.once('data', () => {
+      closed = once(socket, 'close');
+      hello.resolve();
+    });
+  });
+  proxy.start();
+  await hello.promise;
+  await proxy.manager.closeAll();
+  await closed;
+  assert.deepEqual(proxy.errors, []);
+});

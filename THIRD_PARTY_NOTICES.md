@@ -1,5 +1,9 @@
 # Third-Party Notices
 
+## IronRDP
+
+DeployerX uses Devolutions’ `@devolutions/iron-remote-desktop-rdp` 0.8.0 for the embedded RDP client. The package is distributed under the MIT or Apache-2.0 license. The MIT license text is included in `third_party_licenses/MIT.txt`. [IronRDP source](https://github.com/Devolutions/IronRDP)
+
 ## noVNC
 
 DeployerX includes noVNC v1.6.0 for browser-native VNC sessions.

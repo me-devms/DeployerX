@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { BackupControlDatabase } = require('../backup-manager/control-database');
+const { ControlDatabase } = require('./control-database');
 const { DatabaseTaskService, DatabaseTaskStore } = require('./task-service');
 
 async function fixture(context, onEvent = null) {
@@ -11,7 +11,7 @@ async function fixture(context, onEvent = null) {
   context.after(() => fs.rm(rootPath, { recursive: true, force: true }));
   let now = Date.parse('2026-08-05T12:00:00.000Z');
   const clock = () => new Date(now).toISOString();
-  const controlDatabase = new BackupControlDatabase({ rootPath, clock });
+  const controlDatabase = new ControlDatabase({ rootPath, clock });
   await controlDatabase.initialize();
   context.after(() => controlDatabase.close());
   const connection = await controlDatabase.repository('connection').create({ workspaceId: 'workspace-a', name: 'Database host', kind: 'database', adapterId: 'deployerx.database', endpoint: {} });

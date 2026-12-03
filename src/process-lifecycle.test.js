@@ -45,6 +45,15 @@ test('does not treat unrelated Electron fixtures under the repository as Deploye
   }), false);
 });
 
+test('retires a legacy worker after an in-place upgrade while preserving a same-path desktop', () => {
+  const executablePath = 'C:/Current/DeployerX.exe';
+  const records = [
+    { pid: 201, executablePath, commandLine: 'DeployerX.exe --uptime-worker' },
+    { pid: 202, executablePath, commandLine: 'DeployerX.exe --mcp-autostart' }
+  ];
+  assert.deepEqual(selectDeployerXProcesses(records, { currentPid: 200, currentExecutablePath: executablePath }).map(record => record.pid), [201]);
+});
+
 test('update cleanup can include duplicate processes from the current executable path', () => {
   const records = [
     { pid: 100, name: 'DeployerX.exe', executablePath: 'C:\\Current\\DeployerX.exe', commandLine: 'DeployerX.exe' },

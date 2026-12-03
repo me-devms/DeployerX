@@ -56,12 +56,16 @@ function knownInstallPaths(definition) {
   return paths[definition.id] || [];
 }
 
-async function findCommand(commands = []) {
+async function commandCandidates(command) {
   const finder = process.platform === 'win32' ? 'where.exe' : 'which';
+  const { stdout } = await execFileAsync(finder, [command], { windowsHide: true, timeout: 3000 });
+  return String(stdout || '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+}
+
+async function findCommand(commands = [], lookup = commandCandidates) {
   for (const command of commands) {
     try {
-      const { stdout } = await execFileAsync(finder, [command], { windowsHide: true, timeout: 3000 });
-      const candidates = String(stdout || '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+      const candidates = await lookup(command);
       if (process.platform === 'win32' && command === 'codex') {
         const packagedCli = candidates.find((item) => /\\app\\resources\\codex\.exe$/i.test(item));
         const packageRoot = packagedCli ? path.dirname(path.dirname(path.dirname(packagedCli))) : '';
@@ -100,12 +104,10 @@ async function windowsShimRunner(shimPath) {
   return null;
 }
 
-async function findCommandRunner(commands = []) {
-  const finder = process.platform === 'win32' ? 'where.exe' : 'which';
+async function findCommandRunner(commands = [], lookup = commandCandidates) {
   for (const command of commands) {
     try {
-      const { stdout } = await execFileAsync(finder, [command], { windowsHide: true, timeout: 3000 });
-      const candidates = String(stdout || '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+      const candidates = await lookup(command);
       if (process.platform !== 'win32' && candidates[0]) return { commandPath: candidates[0], commandArgs: [] };
       const executable = candidates.find((item) => /\.(?:exe|com)$/i.test(item));
       if (executable) return { commandPath: executable, commandArgs: [] };
@@ -118,9 +120,9 @@ async function findCommandRunner(commands = []) {
   return { commandPath: '', commandArgs: [] };
 }
 
-async function findKnownInstall(definition) {
+async function findKnownInstall(definition, lookup) {
   for (const candidate of knownInstallPaths(definition)) if (await exists(candidate)) return candidate;
-  return findCommand(definition.commands);
+  return findCommand(definition.commands, lookup);
 }
 
 async function findExtensionAsset(prefixes = []) {
@@ -242,12 +244,17 @@ async function disconnectJsonConfig(filePath, format) {
 }
 
 async function listMcpClients() {
+  const lookups = new Map();
+  const lookup = (command) => {
+    if (!lookups.has(command)) lookups.set(command, commandCandidates(command));
+    return lookups.get(command);
+  };
   const clients = await Promise.all(CLIENT_DEFINITIONS.map(async (definition) => {
     const configPath = definitionPath(definition);
     const configExists = await exists(configPath);
     const [executablePath, commandRunner] = await Promise.all([
-      findKnownInstall(definition),
-      findCommandRunner(definition.commands)
+      findKnownInstall(definition, lookup),
+      findCommandRunner(definition.commands, lookup)
     ]);
     const extension = await findExtensionAsset(definition.extensionPrefixes);
     const installed = configExists || Boolean(executablePath || commandRunner.commandPath || extension.installPath);

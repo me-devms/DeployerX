@@ -286,22 +286,6 @@ service cloud.firestore {
         allow delete: if isActiveTeamMember(teamId) || isTeamOwner(teamId);
       }
 
-      match /uptimeMonitors/{monitorId} {
-        allow read, create, update, delete: if isActiveTeamMember(teamId);
-      }
-
-      match /uptimeCheckWindows/{windowId} {
-        allow read, create, update, delete: if isActiveTeamMember(teamId);
-      }
-
-      match /uptimeIncidents/{incidentId} {
-        allow read, create, update, delete: if isActiveTeamMember(teamId);
-      }
-
-      match /uptimeMaintenance/{maintenanceId} {
-        allow read, create, update, delete: if isActiveTeamMember(teamId);
-      }
-
       match /workspaceControlRecords/{recordId} {
         allow read, create, update, delete: if isActiveTeamMember(teamId);
       }

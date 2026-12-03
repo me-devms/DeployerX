@@ -16,84 +16,16 @@ async function availablePort() {
   return port;
 }
 
-test('MCP publishes deployments, live monitoring, and complete uptime management tools', async () => {
+test('MCP lists server tools and rejects retired tools before accessing a host', async () => {
   const server = new DeployerXMcpServer({ getProjects: async () => [] });
   const response = await server.handleRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
   const names = new Set(response.result.tools.map((tool) => tool.name));
   assert.equal(server.tools().length, response.result.tools.length);
 
-  for (const name of [
-    'deployerx_get_server_metrics',
-    'deployerx_list_deployments',
-    'deployerx_get_deployment',
-    'deployerx_create_deployment',
-    'deployerx_update_deployment',
-    'deployerx_delete_deployment',
-    'deployerx_run_deployment',
-    'deployerx_stop_deployment',
-    'deployerx_uptime_status',
-    'deployerx_uptime_list_monitors',
-    'deployerx_uptime_get_monitor',
-    'deployerx_uptime_create_monitor',
-    'deployerx_uptime_update_monitor',
-    'deployerx_uptime_delete_monitor',
-    'deployerx_uptime_test_monitor',
-    'deployerx_uptime_run_monitor_now',
-    'deployerx_uptime_list_checks',
-    'deployerx_uptime_list_incidents',
-    'deployerx_uptime_acknowledge_incident',
-    'deployerx_uptime_list_maintenance',
-    'deployerx_uptime_create_maintenance',
-    'deployerx_uptime_update_maintenance',
-    'deployerx_uptime_delete_maintenance',
-    'deployerx_uptime_worker_status',
-    'deployerx_uptime_get_settings',
-    'deployerx_uptime_update_settings',
-    'deployerx_uptime_get_report'
-  ]) {
-    assert.equal(names.has(name), true, `${name} should be published`);
-  }
-});
-
-test('MCP routes deployment calls through the application deployment module', async () => {
-  const calls = [];
-  const server = new DeployerXMcpServer({
-    getProjects: async () => { throw new Error('server lookup should not be used'); },
-    deploymentOperations: {
-      list: async (input) => { calls.push(['list', input]); return { deployments: [{ id: 'deployment-1' }] }; },
-      run: async (input) => { calls.push(['run', input]); return { runId: 'run-1', deployment: { id: input.id, status: 'running' } }; }
-    }
-  });
-  const listed = await server.callTool('deployerx_list_deployments', {});
-  const started = await server.callTool('deployerx_run_deployment', { id: 'deployment-1', temporaryPrompt: 'Deploy now.' });
-  assert.deepEqual(calls, [['list', {}], ['run', { id: 'deployment-1', temporaryPrompt: 'Deploy now.' }]]);
-  assert.equal(listed.deployments[0].id, 'deployment-1');
-  assert.equal(started.runId, 'run-1');
-});
-
-test('MCP routes uptime calls through the application uptime control plane', async () => {
-  let received;
-  const server = new DeployerXMcpServer({
-    getProjects: async () => { throw new Error('server lookup should not be used'); },
-    uptimeOperations: {
-      createMonitor: async (input) => {
-        received = input;
-        return { id: 'monitor-1', revision: 1, runtime: { status: 'up' } };
-      }
-    }
-  });
-  const input = { name: 'API', type: 'http', config: { url: 'https://example.com/' } };
-  const response = await server.handleRpc({
-    jsonrpc: '2.0',
-    id: 2,
-    method: 'tools/call',
-    params: { name: 'deployerx_uptime_create_monitor', arguments: input }
-  });
-
-  assert.deepEqual(received, input);
-  assert.equal(response.result.isError, undefined);
-  assert.equal(response.result.structuredContent.id, 'monitor-1');
-  assert.equal(response.result.structuredContent.runtime.status, 'up');
+  assert.ok(names.has('deployerx_get_server_metrics'));
+  assert.ok(names.has('deployerx_ssh_execute'));
+  assert.ok([...names].every(name => !/deployment|uptime|backup/.test(name)));
+  await assert.rejects(server.callTool('deployerx_run_deployment'), /Unknown MCP tool/);
 });
 
 test('MCP delegates SSH to DeployerX without exposing credentials and emits live output notifications', async () => {
@@ -303,7 +235,7 @@ test('desktop integration keeps MCP always on and exposes no stop control', () =
   const html = fs.readFileSync(path.join(__dirname, 'renderer', 'index.html'), 'utf8');
 
   assert.match(main, /function normalizeMcpIntegration[\s\S]*enabled: true/);
-  assert.match(main, /await initializeUptimeControlPlane\(\)\.catch\(\(\) => \{\}\);\s*await restoreMcpIntegration\(\)\.catch\(\(\) => \{\}\);\s*startMcpHealthWatchdog\(\);\s*startGithubDeploymentWatcher\(\);\s*createWindow\(/);
+  assert.match(main, /await restoreMcpIntegration\(\)\.catch\(\(\) => \{\}\);\s*desktopStartupReady = true;\s*if \(!isMcpAutostartMode\(\)\) createWindow\(/);
   assert.doesNotMatch(main, /mcp-integration:stop|function stopMcpIntegration/);
   assert.doesNotMatch(preload, /stopMcpIntegration|mcp-integration:stop/);
   assert.doesNotMatch(renderer, /mcpIntegrationStopButton|stopMcpIntegration/);
@@ -322,7 +254,7 @@ test('desktop restart preserves the MCP token and retries the listener handoff',
   const tokenLoader = main.match(/async function readOrCreatePersistedMcpToken\(config = \{\}\) \{[\s\S]*?\n\}/)?.[0] || '';
 
   assert.match(restore, /readOrCreatePersistedMcpToken\(current\)/);
-  assert.match(restore, /catch \(error\) \{[\s\S]*writeMcpIntegrationSettings\(failed\)[\s\S]*scheduleMcpRestoreRetry\(\)[\s\S]*return publicMcpIntegration\(failed\)/);
+  assert.match(restore, /catch \(error\) \{[\s\S]*writeMcpIntegrationSettings\(failed\)[\s\S]*scheduleMcpRestoreRetry\(\)[\s\S]*return;/);
   assert.doesNotMatch(restore, /catch[^}]*tokenEncrypted = ''/);
   assert.match(restore, /startMcpServerWithPortFallback\(config\.port, token\)/);
   assert.match(disconnect, /tokenEncrypted: current\.tokenEncrypted/);
@@ -330,15 +262,12 @@ test('desktop restart preserves the MCP token and retries the listener handoff',
   assert.doesNotMatch(tokenLoader, /catch \(error\)[\s\S]*createMcpToken/);
 });
 
-test('Windows keeps MCP and uptime worker startup entries independent', () => {
+test('Windows registers the dedicated MCP startup entry', () => {
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   const mcpAutostart = main.match(/async function setMcpAutostartEnabled\(enabled\) \{[\s\S]*?\n\}/)?.[0] || '';
-  const workerAutostart = main.match(/async function ensureWorkerAutostartEnabled\(\) \{[\s\S]*?\n\}/)?.[0] || '';
 
-  assert.match(mcpAutostart, /name: process\.platform === 'win32' \? MCP_LOGIN_ITEM_NAME/);
-  assert.match(workerAutostart, /name: process\.platform === 'win32' \? UPTIME_WORKER_LOGIN_ITEM_NAME/);
+  assert.match(mcpAutostart, /name: MCP_LOGIN_ITEM_NAME/);
   assert.match(mcpAutostart, /getLoginItemSettings\(\{ path: loginItem\.path, args: loginItem\.args \}\)/);
-  assert.match(workerAutostart, /getLoginItemSettings\(\{ path: loginItem\.path, args: loginItem\.args \}\)/);
 });
 
 test('MCP documentation uses a directional disclosure chevron', () => {

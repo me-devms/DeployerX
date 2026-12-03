@@ -1,8 +1,6 @@
-const crypto = require('crypto');
-const http = require('http');
 const net = require('net');
 const tls = require('tls');
-const { WebSocketServer } = require('ws');
+const { RemoteSessionManager, relayTransport } = require('./remote-session-manager');
 
 const RDCLEANPATH_VERSION = 3390;
 const TAG_SEQUENCE = 0x30;
@@ -41,7 +39,7 @@ function decodeLength(buffer, offset) {
   const count = first & 0x7f;
   if (!count || count > 4 || offset + count >= buffer.length) throw new Error('Invalid RDCleanPath length.');
   let length = 0;
-  for (let index = 0; index < count; index += 1) length = (length << 8) | buffer[offset + 1 + index];
+  for (let index = 0; index < count; index += 1) length = length * 256 + buffer[offset + 1 + index];
   return { length, bytesRead: count + 1 };
 }
 
@@ -164,58 +162,64 @@ function certificateChain(peerCertificate) {
   return certificates;
 }
 
-function connectRdpTransportAttempt(endpoint, x224Request, timeoutMs, tlsOptions = {}) {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const fail = (error) => {
-      if (settled) return;
-      settled = true;
-      reject(error);
-    };
-    const tcpSocket = net.createConnection({ host: endpoint.host, port: endpoint.port });
-    tcpSocket.setNoDelay(true);
-    tcpSocket.setTimeout(timeoutMs, () => {
-      tcpSocket.destroy();
-      fail(new Error('The RDP server connection timed out.'));
-    });
-    tcpSocket.once('error', (error) => fail(new Error(`Could not reach the RDP server: ${error.message}`)));
-    tcpSocket.once('connect', () => tcpSocket.write(x224Request));
-    tcpSocket.once('data', (x224Response) => {
-      tcpSocket.removeAllListeners('error');
-      tcpSocket.removeAllListeners('data');
-      tcpSocket.setTimeout(0);
-      const tlsSocket = tls.connect({
-        socket: tcpSocket,
-        servername: net.isIP(endpoint.host) ? undefined : endpoint.host,
-        rejectUnauthorized: false,
-        ...tlsOptions
-      });
-      tlsSocket.setNoDelay(true);
-      tlsSocket.once('secureConnect', () => {
-        if (settled) return;
-        settled = true;
-        resolve({
-          tlsSocket,
-          x224Response: Buffer.from(x224Response),
-          certificates: certificateChain(tlsSocket.getPeerCertificate(true))
-        });
-      });
-      tlsSocket.once('error', (error) => {
-        tlsSocket.destroy();
-        const wrappedError = new Error(`RDP TLS negotiation failed: ${error.message}`);
-        wrappedError.code = error.code;
-        fail(wrappedError);
+async function connectRdpTransportAttempt(endpoint, x224Request, timeoutMs, signal, tlsOptions = {}) {
+  const tcp = net.createConnection({ ...endpoint, signal });
+  tcp.setKeepAlive(true, 30000);
+  tcp.setNoDelay(true);
+  let socket = tcp;
+  const timer = setTimeout(() => socket.destroy(new Error('The RDP handshake timed out.')), timeoutMs);
+  try {
+    const x224Response = await new Promise((resolve, reject) => {
+      let reply = Buffer.alloc(0);
+      const closed = () => reject(new Error('The RDP server closed during X.224 negotiation.'));
+      tcp.once('error', reject);
+      tcp.once('close', closed);
+      tcp.once('connect', () => tcp.write(x224Request));
+      tcp.on('data', function read(chunk) {
+        reply = Buffer.concat([reply, chunk]);
+        if (reply.length < 4) return;
+        const length = reply.readUInt16BE(2);
+        if (reply[0] !== 3 || reply[1] !== 0 || length < 11) {
+          reject(new Error('Invalid RDP negotiation reply. Verify the RDP host and port.'));
+          return;
+        }
+        if (reply.length < length) return;
+        tcp.pause();
+        tcp.removeListener('data', read);
+        tcp.removeListener('close', closed);
+        if (reply.length > length) tcp.unshift(reply.subarray(length));
+        resolve(reply.subarray(0, length));
       });
     });
-  });
+    if (x224Response.length >= 19 && x224Response[11] === 3) {
+      throw new Error(`The RDP server rejected protocol negotiation (code ${x224Response.readUInt32LE(15)}).`);
+    }
+    socket = tls.connect({
+      socket: tcp, servername: net.isIP(endpoint.host) ? undefined : endpoint.host,
+      rejectUnauthorized: false, ...tlsOptions
+    });
+    await new Promise((resolve, reject) => {
+      socket.once('secureConnect', resolve);
+      socket.once('error', reject);
+      socket.once('close', () => reject(new Error('The RDP server closed during TLS negotiation.')));
+    });
+    const certificates = certificateChain(socket.getPeerCertificate(true));
+    if (!certificates.length) throw new Error('The RDP server did not provide a TLS certificate.');
+    return { tlsSocket: socket, x224Response, certificates };
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-async function connectRdpTransport(endpoint, x224Request, timeoutMs = 20000) {
+async function connectRdpTransport(endpoint, x224Request, timeoutMs, signal) {
   try {
-    return await connectRdpTransportAttempt(endpoint, x224Request, timeoutMs);
+    return await connectRdpTransportAttempt(endpoint, x224Request, timeoutMs, signal);
   } catch (error) {
-    if (error.code !== 'ERR_SSL_KEY_USAGE_BIT_INCORRECT') throw error;
-    return connectRdpTransportAttempt(endpoint, x224Request, timeoutMs, {
+    if (error.code !== 'ERR_SSL_KEY_USAGE_BIT_INCORRECT' || signal.aborted) throw error;
+    return connectRdpTransportAttempt(endpoint, x224Request, timeoutMs, signal, {
       minVersion: 'TLSv1.2',
       maxVersion: 'TLSv1.2',
       ciphers: 'AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA'
@@ -223,131 +227,43 @@ async function connectRdpTransport(endpoint, x224Request, timeoutMs = 20000) {
   }
 }
 
-function relayTransport(webSocket, tlsSocket, onClose) {
-  let closed = false;
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    if (!tlsSocket.destroyed) tlsSocket.destroy();
-    if (webSocket.readyState === webSocket.OPEN || webSocket.readyState === webSocket.CONNECTING) webSocket.close();
-    onClose?.();
-  };
-  tlsSocket.on('data', (data) => {
-    if (webSocket.readyState === webSocket.OPEN) webSocket.send(data);
-  });
-  webSocket.on('message', (data) => {
-    if (!tlsSocket.destroyed) tlsSocket.write(Buffer.isBuffer(data) ? data : Buffer.from(data));
-  });
-  tlsSocket.once('end', close);
-  tlsSocket.once('error', close);
-  webSocket.once('close', close);
-  webSocket.once('error', close);
-  return close;
-}
-
-async function handleProxyConnection(webSocket, endpoint, onTransport, onError) {
-  webSocket.once('message', async (data) => {
-    try {
-      const request = parseRdcCleanPathRequest(data);
-      const requestedEndpoint = parseDestination(request.destination);
-      if (requestedEndpoint.host !== endpoint.host || requestedEndpoint.port !== endpoint.port) {
-        throw new Error('The RDP proxy rejected an unexpected destination.');
-      }
-      const transport = await connectRdpTransport(endpoint, request.x224Request);
-      if (!transport.certificates.length) throw new Error('The RDP server did not provide a TLS certificate.');
-      webSocket.send(buildRdcCleanPathResponse(endpointAddress(endpoint), transport.x224Response, transport.certificates));
-      const close = relayTransport(webSocket, transport.tlsSocket, () => onTransport?.(null));
-      onTransport?.({ close, socket: transport.tlsSocket });
-    } catch (error) {
-      onError?.(error);
-      try { webSocket.send(buildRdcCleanPathError()); } catch {}
-      try { webSocket.close(); } catch {}
-    }
-  });
-}
-
-class RdpSessionManager {
-  constructor({ onEvent = () => {} } = {}) {
-    this.onEvent = onEvent;
-    this.session = null;
-  }
-
-  emit(session, event) {
-    this.onEvent({ sessionId: session.id, projectId: session.projectId, ...event });
+class RdpSessionManager extends RemoteSessionManager {
+  constructor({ onEvent = () => {}, connectTimeoutMs = 20000 } = {}) {
+    super('rdp', onEvent);
+    this.connectTimeoutMs = connectTimeoutMs;
   }
 
   async start({ projectId, rdp } = {}) {
-    if (this.session) await this.stop(this.session.id);
     const endpoint = normalizeEndpoint(rdp);
-    const id = `rdp-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-    const token = crypto.randomBytes(24).toString('hex');
-    const path = `/rdp/${token}`;
-    const server = http.createServer((_request, response) => {
-      response.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
-      response.end('Not found');
+    const destination = endpointAddress(endpoint);
+    return this.open(projectId, destination, (sessionSignal, onError) => (client) => {
+      const controller = new AbortController();
+      const signal = AbortSignal.any([sessionSignal, controller.signal]);
+      client.once('error', () => controller.abort());
+      client.once('close', () => controller.abort());
+      client.once('message', async (data) => {
+        let transport;
+        try {
+          const request = parseRdcCleanPathRequest(data);
+          const target = parseDestination(request.destination);
+          if (target.host !== endpoint.host || target.port !== endpoint.port) {
+            throw new Error('The RDP proxy rejected an unexpected destination.');
+          }
+          transport = await connectRdpTransport(endpoint, request.x224Request, this.connectTimeoutMs, signal);
+          signal.throwIfAborted();
+          client.send(buildRdcCleanPathResponse(destination, transport.x224Response, transport.certificates));
+          relayTransport(client, transport.tlsSocket, 'RDP', onError);
+        } catch (error) {
+          transport?.tlsSocket.destroy();
+          if (signal.aborted) return;
+          onError(error.message);
+          if (client.readyState === client.OPEN) {
+            client.send(buildRdcCleanPathError());
+            client.close();
+          }
+        }
+      });
     });
-    const webSocketServer = new WebSocketServer({
-      server,
-      path,
-      maxPayload: 16 * 1024 * 1024,
-      perMessageDeflate: false
-    });
-    const session = {
-      id,
-      projectId: String(projectId || ''),
-      endpoint,
-      server,
-      webSocketServer,
-      sockets: new Set(),
-      transport: null
-    };
-    this.session = session;
-
-    webSocketServer.on('connection', (webSocket) => {
-      session.sockets.add(webSocket);
-      webSocket.once('close', () => session.sockets.delete(webSocket));
-      handleProxyConnection(
-        webSocket,
-        endpoint,
-        (transport) => { session.transport = transport; },
-        (error) => this.emit(session, { type: 'proxy-error', message: error.message || 'RDP transport failed.' })
-      );
-    });
-    webSocketServer.on('error', (error) => this.emit(session, { type: 'proxy-error', message: error.message || 'RDP proxy failed.' }));
-
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', resolve);
-    });
-    const address = server.address();
-    const proxyUrl = `ws://127.0.0.1:${address.port}${path}`;
-    this.emit(session, { type: 'proxy-ready' });
-    return { sessionId: id, proxyUrl, destination: endpointAddress(endpoint) };
-  }
-
-  async stop(sessionId) {
-    const session = this.session;
-    if (!session || (sessionId && session.id !== sessionId)) return false;
-    if (this.session === session) this.session = null;
-    session.transport?.close?.();
-    for (const socket of session.sockets) {
-      try { socket.terminate(); } catch {}
-    }
-    await Promise.all([
-      new Promise((resolve) => {
-        try { session.webSocketServer.close(resolve); } catch { resolve(); }
-      }),
-      new Promise((resolve) => {
-        if (!session.server.listening) return resolve();
-        session.server.close(() => resolve());
-      })
-    ]);
-    this.emit(session, { type: 'proxy-stopped' });
-    return true;
-  }
-
-  async closeAll() {
-    await this.stop(this.session?.id);
   }
 }
 

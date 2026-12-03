@@ -4,21 +4,21 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#0b1118">
-    <meta name="description" content="DeployerX is a local-first desktop workspace for SSH, SFTP, deployments, uptime monitoring, backups, and remote server administration on Windows, macOS, and Linux.">
-    <meta name="keywords" content="DeployerX, server management, SSH, SFTP, deployment automation, uptime monitoring, backups, Windows, macOS, Linux">
+    <meta name="description" content="DeployerX is a local-first desktop workspace for SSH, SFTP, real-time monitoring, and remote server administration on Windows, macOS, and Linux.">
+    <meta name="keywords" content="DeployerX, server management, SSH, SFTP, real-time server monitoring, Windows, macOS, Linux">
     <meta property="og:title" content="DeployerX - Server operations from one workspace">
-    <meta property="og:description" content="Manage hosts, run deployments, monitor uptime, and protect backups from one local-first desktop workspace for Windows, macOS, and Linux.">
+    <meta property="og:description" content="Manage hosts, transfer files, and monitor server resources from one local-first desktop workspace for Windows, macOS, and Linux.">
     <meta property="og:type" content="website">
     <meta property="og:image" content="assets/deployerx-command-center.png">
     <meta name="twitter:card" content="summary_large_image">
-    <title>DeployerX - Server Operations, Deployment and Monitoring</title>
+    <title>DeployerX - Server Operations and Monitoring</title>
     <link rel="icon" type="image/png" href="assets/deployerx-logo.png">
-    <link rel="stylesheet" href="css/tokens.css?v=0.2.12">
-    <link rel="stylesheet" href="css/base.css?v=0.2.12">
-    <link rel="stylesheet" href="css/components.css?v=0.2.12">
-    <link rel="stylesheet" href="css/responsive.css?v=0.2.12">
+    <link rel="stylesheet" href="css/tokens.css?v=0.2.13">
+    <link rel="stylesheet" href="css/base.css?v=0.2.13">
+    <link rel="stylesheet" href="css/components.css?v=0.2.13">
+    <link rel="stylesheet" href="css/responsive.css?v=0.2.13">
     <script>document.documentElement.className = document.documentElement.className.replace('no-js', 'js');</script>
-    <script src="js/main.js?v=0.2.12" defer></script>
+    <script src="js/main.js?v=0.2.13" defer></script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -26,7 +26,7 @@
         "name": "DeployerX",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Windows 10, Windows 11, macOS, Linux",
-        "description": "A local-first workspace for SSH, SFTP, deployments, uptime monitoring, backups, and remote server administration.",
+        "description": "A local-first workspace for SSH, SFTP, real-time monitoring, and remote server administration.",
         "url": "https://github.com/me-devms/DeployerX",
         "downloadUrl": "https://github.com/me-devms/DeployerX/releases/latest"
       }
@@ -119,17 +119,17 @@
           <div class="hero-copy">
             <a class="release-pill" href="#release-notes-dialog" data-release-notes-trigger>
               <span class="live-dot"></span>
-              <span><span data-latest-version>v0.2.12</span> available</span>
+              <span><span data-latest-version>v0.2.13</span> available</span>
               <strong>See what's new</strong>
               <svg><use href="#icon-arrow"></use></svg>
             </a>
             <p class="hero-product">DeployerX</p>
             <h1>Server operations,<br><span>without busywork.</span></h1>
-            <p class="hero-lead">Manage hosts, open SSH sessions, browse with SFTP, run repeatable deployments, monitor uptime, and protect backups from one <strong>local-first desktop workspace.</strong></p>
+            <p class="hero-lead">Manage hosts, open SSH sessions, browse with SFTP, run saved commands, and monitor server resources from one <strong>local-first desktop workspace.</strong></p>
             <div class="hero-actions">
               <button class="button button-primary" type="button" data-download-trigger>
                 <svg><use href="#icon-download"></use></svg>
-                <span>Download <span data-latest-version>v0.2.12</span></span>
+                <span>Download <span data-latest-version>v0.2.13</span></span>
               </button>
               <a class="button button-secondary" href="https://github.com/me-devms/DeployerX" target="_blank" rel="noreferrer">
                 <svg><use href="#icon-github"></use></svg>
@@ -149,7 +149,7 @@
               <p>DeployerX / Command Center</p>
               <em>Fleet online</em>
             </div>
-            <img src="assets/deployerx-command-center.png" width="1424" height="835" alt="DeployerX Command Center showing server inventory, live SSH sessions, uptime alerts, backup protection, and fleet telemetry">
+            <img src="assets/deployerx-command-center.png" width="1424" height="835" alt="DeployerX Command Center showing server inventory, live SSH sessions, and fleet telemetry">
             <div class="shot-status status-top" aria-hidden="true"><span></span>3 fleet nodes</div>
             <div class="shot-status status-bottom" aria-hidden="true"><span></span>SSH live</div>
           </div>
@@ -180,12 +180,12 @@
             <article class="capability reveal" data-reveal>
               <div class="capability-icon"><svg><use href="#icon-activity"></use></svg></div>
               <h3>Observability</h3>
-              <ul><li>Live resource telemetry</li><li>Process and service views</li><li>HTTP, TCP and TLS checks</li><li>Incidents and maintenance</li></ul>
+              <ul><li>Live resource telemetry</li><li>Process and service views</li><li>CPU and memory usage</li><li>Disk and network activity</li></ul>
             </article>
             <article class="capability reveal" data-reveal>
               <div class="capability-icon"><svg><use href="#icon-shield"></use></svg></div>
-              <h3>Protection</h3>
-              <ul><li>Saved deployment commands</li><li>Repeatable host workflows</li><li>Backup jobs and repositories</li><li>Recovery and retention</li></ul>
+              <h3>Saved commands</h3>
+              <ul><li>Command templates</li><li>Per-host variables</li><li>Repeatable SSH workflows</li></ul>
             </article>
           </div>
         </div>
@@ -198,24 +198,24 @@
           <div class="section-heading reveal" data-reveal>
             <p class="section-kicker">02 <span></span> Workflow</p>
             <h2>From registered host to repeatable operation.</h2>
-            <p>Keep server context close to the work. Connections, commands, monitoring, and recovery stay attached to one operational workspace.</p>
+            <p>Keep server context close to the work. Connections, commands, and monitoring stay attached to one operational workspace.</p>
           </div>
           <div class="workflow-layout">
             <ol class="workflow-steps">
               <li class="reveal" data-reveal><span>01</span><div><h3>Register once</h3><p>Organize Linux and Windows hosts into searchable groups and favorites.</p></div></li>
               <li class="reveal" data-reveal><span>02</span><div><h3>Work from one place</h3><p>Connect through SSH or SFTP, save commands, and inspect live server health.</p></div></li>
-              <li class="reveal" data-reveal><span>03</span><div><h3>Operate with confidence</h3><p>Run deployments, watch uptime, verify backups, and interrupt active work when required.</p></div></li>
+              <li class="reveal" data-reveal><span>03</span><div><h3>Operate with confidence</h3><p>Run saved commands, review live metrics, and stop active sessions.</p></div></li>
             </ol>
             <div class="workflow-console reveal" data-reveal aria-label="DeployerX operation flow illustration">
               <div class="console-header"><span></span><span></span><span></span><p>operation.flow</p></div>
               <div class="flow-node host-node"><svg><use href="#icon-server"></use></svg><div><small>REGISTERED HOST</small><strong>api.production</strong></div><em>ONLINE</em></div>
               <div class="flow-line"><span></span><code>secure session</code><span></span></div>
               <div class="flow-actions">
-                <div><svg><use href="#icon-terminal"></use></svg><span>Deploy</span><small>completed</small></div>
+                <div><svg><use href="#icon-terminal"></use></svg><span>Script</span><small>completed</small></div>
                 <div><svg><use href="#icon-activity"></use></svg><span>Monitor</span><small>live</small></div>
-                <div><svg><use href="#icon-shield"></use></svg><span>Backup</span><small>verified</small></div>
+                <div><svg><use href="#icon-shield"></use></svg><span>SFTP</span><small>connected</small></div>
               </div>
-              <div class="console-log"><span>09:42:18</span><p><b>$</b> deploy production --verify</p><em>exit 0</em></div>
+              <div class="console-log"><span>09:42:18</span><p><b>$</b> df -h</p><em>exit 0</em></div>
             </div>
           </div>
         </div>
@@ -237,9 +237,7 @@
                 <tr><th scope="row">Hosts</th><td><span class="yes"><svg><use href="#icon-check"></use></svg><span class="sr-only">Yes</span></span></td><td><span class="yes"><svg><use href="#icon-check"></use></svg><span class="sr-only">Yes</span></span></td><td>Inventory</td><td>Profiles</td></tr>
                 <tr><th scope="row">SSH &amp; SFTP</th><td><span class="yes"><svg><use href="#icon-check"></use></svg><span class="sr-only">Yes</span></span></td><td>Terminal + files</td><td>Session state</td><td>Host keys</td></tr>
                 <tr><th scope="row">Real-Time Monitor</th><td>Via SSH</td><td>Processes</td><td>Live telemetry</td><td>Service checks</td></tr>
-                <tr><th scope="row">Uptime</th><td>HTTP / TCP</td><td>Maintenance</td><td>Incidents</td><td>Reports</td></tr>
-                <tr><th scope="row">Backup Manager</th><td>Repositories</td><td>Jobs</td><td>Run status</td><td>Recovery points</td></tr>
-                <tr class="featured-row"><th scope="row">Command Center</th><td>Fleet state</td><td>Quick actions</td><td>Unified health</td><td>Backup status</td></tr>
+                <tr class="featured-row"><th scope="row">Command Center</th><td>Fleet state</td><td>Quick actions</td><td>Unified health</td><td>Recent activity</td></tr>
               </tbody>
             </table>
           </div>
@@ -253,7 +251,7 @@
           <div class="section-heading reveal" data-reveal>
             <p class="section-kicker">04 <span></span> Comparison</p>
             <h2>Compare the whole workflow, not just the terminal.</h2>
-            <p>Most alternatives solve one part of server work. DeployerX connects remote access, repeatable operations, observability, uptime, and recovery in the same desktop workspace.</p>
+            <p>Most alternatives solve one part of server work. DeployerX connects remote access, repeatable operations, live server monitoring in the same desktop workspace.</p>
           </div>
           <div class="comparison-legend reveal" data-reveal aria-label="Comparison status legend">
             <span><i class="comparison-status included"><svg><use href="#icon-check"></use></svg></i>Included</span>
@@ -279,9 +277,7 @@
                 <tr><th scope="row">Saved commands and repeatable scripts</th><td class="deployerx-column"><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included</span></span></td><td><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Snippets included</span></span></td><td><span class="comparison-status partial">~<span class="sr-only">Macros and commands</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status partial">~<span class="sr-only">Container deployment workflows</span></span></td></tr>
                 <tr><th scope="row">Linux and Windows host workflows</th><td class="deployerx-column"><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included</span></span></td><td><span class="comparison-status partial">~<span class="sr-only">SSH targets</span></span></td><td><span class="comparison-status partial">~<span class="sr-only">Remote protocol sessions</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Linux administration only</span></span></td><td><span class="comparison-status partial">~<span class="sr-only">Container hosts only</span></span></td></tr>
                 <tr><th scope="row">Live host telemetry</th><td class="deployerx-column"><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status partial">~<span class="sr-only">Remote monitoring bar</span></span></td><td><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included</span></span></td><td><span class="comparison-status partial">~<span class="sr-only">Container and endpoint scope</span></span></td></tr>
-                <tr><th scope="row">HTTP, TCP and TLS uptime checks</th><td class="deployerx-column"><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a general uptime monitor</span></span></td></tr>
                 <tr><th scope="row">Incidents and maintenance windows</th><td class="deployerx-column"><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td></tr>
-                <tr><th scope="row">Backup jobs and recovery points</th><td class="deployerx-column"><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not an integrated backup manager</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a workload backup manager</span></span></td></tr>
                 <tr><th scope="row">VNC or remote desktop access</th><td class="deployerx-column"><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included for compatible Windows hosts</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included</span></span></td><td><span class="comparison-status partial">~<span class="sr-only">Virtual machine console scope</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td></tr>
                 <tr><th scope="row">Optional synchronized workspace</th><td class="deployerx-column"><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included</span></span></td><td><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Encrypted vault sync included</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status partial">~<span class="sr-only">Centralized server rather than optional desktop sync</span></span></td></tr>
                 <tr><th scope="row">Emergency stop for active operations</th><td class="deployerx-column"><span class="comparison-status included"><svg><use href="#icon-check"></use></svg><span class="sr-only">Included</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td><td><span class="comparison-status absent">-<span class="sr-only">Not a core feature</span></span></td></tr>
@@ -390,16 +386,16 @@ npm start</code></pre>
           <div class="section-heading reveal" data-reveal>
             <p class="section-kicker">08 <span></span> Releases</p>
             <h2>Shipping in public.</h2>
-            <p>GitHub-powered deployments with automatic branch updates.</p>
+            <p>Download desktop releases from GitHub.</p>
           </div>
           <article class="release-entry reveal" data-reveal>
-            <header><div><strong>v0.2.12</strong><span>Latest release</span></div><time datetime="2026-09-15">September 15, 2026</time></header>
+            <header><div><strong>v0.2.13</strong><span>Latest release</span></div><time datetime="2026-12-03">December 3, 2026</time></header>
             <div class="release-content">
-              <div><span class="change-label added">Added</span><ul><li>Workspace scope editors support search, all/none controls, seven modules, and large server catalogs.</li><li>Firestore authorization now has emulator-backed regression coverage.</li></ul></div>
-              <div><span class="change-label improved">Improved</span><ul><li>All nine Settings pages use consistent responsive headers, lists, dialogs, and reachable actions.</li><li>Server catalog reads paginate and fetch only assigned servers for scoped members.</li></ul></div>
-              <div><span class="change-label fixed">Fixed</span><ul><li>Permission edits preserve existing member profile fields and explicit empty scopes.</li><li>Unauthorized grants, owner changes, and suspended-member access remain blocked.</li></ul></div>
+              <div><span class="change-label added">Added</span><ul><li>Adds file copy and paste between the local computer and a connected RDP session.</li></ul></div>
+              <div><span class="change-label improved">Improved</span><ul><li>Pauses requests to a Firestore database when it reaches its quota and retries after a cooldown.</li></ul></div>
+              <div><span class="change-label">Removed</span><ul><li>Removes Backup Manager, Uptime Monitor, and AI Deployment. The Windows installer stops the legacy uptime worker during upgrades.</li></ul></div>
             </div>
-            <footer><a href="https://github.com/me-devms/DeployerX/releases/tag/v0.2.12" target="_blank" rel="noreferrer">Read the complete release <svg><use href="#icon-arrow"></use></svg></a><a href="https://github.com/me-devms/DeployerX/releases" target="_blank" rel="noreferrer">All releases</a></footer>
+            <footer><a href="https://github.com/me-devms/DeployerX/releases/tag/v0.2.13" target="_blank" rel="noreferrer">Read the complete release <svg><use href="#icon-arrow"></use></svg></a><a href="https://github.com/me-devms/DeployerX/releases" target="_blank" rel="noreferrer">All releases</a></footer>
           </article>
         </div>
       </section>
@@ -456,7 +452,7 @@ npm start</code></pre>
           </div>
           <div class="final-cta reveal" data-reveal>
             <div><p>READY WHEN YOU ARE</p><h2>Bring daily server operations into one workspace.</h2></div>
-            <div><button class="button button-primary" type="button" data-download-trigger><svg><use href="#icon-download"></use></svg>Download <span data-latest-version>v0.2.12</span></button><a class="button button-secondary" href="https://github.com/me-devms/DeployerX" target="_blank" rel="noreferrer"><svg><use href="#icon-github"></use></svg>View on GitHub</a></div>
+            <div><button class="button button-primary" type="button" data-download-trigger><svg><use href="#icon-download"></use></svg>Download <span data-latest-version>v0.2.13</span></button><a class="button button-secondary" href="https://github.com/me-devms/DeployerX" target="_blank" rel="noreferrer"><svg><use href="#icon-github"></use></svg>View on GitHub</a></div>
           </div>
         </div>
       </section>
@@ -483,7 +479,7 @@ npm start</code></pre>
           <svg class="dialog-star-arrow"><use href="#icon-external"></use></svg>
         </a>
         <div class="download-dialog-intro">
-          <p class="section-kicker">Latest release <span></span> <strong data-latest-version>v0.2.12</strong></p>
+          <p class="section-kicker">Latest release <span></span> <strong data-latest-version>v0.2.13</strong></p>
           <h2 id="download-dialog-title">Choose your download.</h2>
           <p>Select your operating system and package. Every option downloads directly from the latest GitHub release.</p>
         </div>
@@ -492,12 +488,12 @@ npm start</code></pre>
           <section class="download-platform" data-platform-group>
             <div class="download-platform-heading"><span>01</span><h3>Windows</h3></div>
             <div class="download-options">
-          <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-Portable-x64.exe" data-release-asset="windows-portable">
+          <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-Portable-x64.exe" data-release-asset="windows-portable">
             <span class="download-option-icon platform-windows"><svg><use href="#icon-windows"></use></svg></span>
             <span class="download-option-copy"><small>NO INSTALLATION</small><strong>Portable App</strong><em data-asset-meta="windows-portable">Windows x64</em></span>
             <svg class="download-option-arrow"><use href="#icon-download"></use></svg>
           </a>
-          <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-Setup-x64.exe" data-release-asset="windows-setup">
+          <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-Setup-x64.exe" data-release-asset="windows-setup">
             <span class="download-option-icon platform-windows"><svg><use href="#icon-windows"></use></svg></span>
             <span class="download-option-copy"><small>STANDARD INSTALLER</small><strong>Windows Setup</strong><em data-asset-meta="windows-setup">Windows x64</em></span>
             <svg class="download-option-arrow"><use href="#icon-download"></use></svg>
@@ -507,12 +503,12 @@ npm start</code></pre>
           <section class="download-platform" data-platform-group>
             <div class="download-platform-heading"><span>02</span><h3>macOS</h3></div>
             <div class="download-options">
-              <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-arm64.dmg" data-release-asset="mac-arm64">
+              <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-arm64.dmg" data-release-asset="mac-arm64">
                 <span class="download-option-icon platform-apple"><svg><use href="#icon-apple"></use></svg></span>
                 <span class="download-option-copy"><small>APPLE SILICON</small><strong>Mac DMG</strong><em data-asset-meta="mac-arm64">macOS Apple Silicon</em></span>
                 <svg class="download-option-arrow"><use href="#icon-download"></use></svg>
               </a>
-              <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-x64.dmg" data-release-asset="mac-x64">
+              <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x64.dmg" data-release-asset="mac-x64">
                 <span class="download-option-icon platform-apple"><svg><use href="#icon-apple"></use></svg></span>
                 <span class="download-option-copy"><small>INTEL PROCESSOR</small><strong>Mac DMG</strong><em data-asset-meta="mac-x64">macOS Intel</em></span>
                 <svg class="download-option-arrow"><use href="#icon-download"></use></svg>
@@ -522,17 +518,17 @@ npm start</code></pre>
           <section class="download-platform" data-platform-group>
             <div class="download-platform-heading"><span>03</span><h3>Linux</h3></div>
             <div class="download-options">
-              <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-x86_64.AppImage" data-release-asset="linux-appimage">
+              <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x86_64.AppImage" data-release-asset="linux-appimage">
                 <span class="download-option-icon platform-linux"><svg><use href="#icon-linux"></use></svg></span>
                 <span class="download-option-copy"><small>UNIVERSAL</small><strong>AppImage</strong><em data-asset-meta="linux-appimage">Linux x86_64</em></span>
                 <svg class="download-option-arrow"><use href="#icon-download"></use></svg>
               </a>
-              <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-amd64.deb" data-release-asset="linux-deb">
+              <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-amd64.deb" data-release-asset="linux-deb">
                 <span class="download-option-icon platform-linux"><svg><use href="#icon-linux"></use></svg></span>
                 <span class="download-option-copy"><small>DEBIAN / UBUNTU</small><strong>DEB Package</strong><em data-asset-meta="linux-deb">Debian / Ubuntu x64</em></span>
                 <svg class="download-option-arrow"><use href="#icon-download"></use></svg>
               </a>
-              <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.12/DeployerX-0.2.12-x86_64.rpm" data-release-asset="linux-rpm">
+              <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x86_64.rpm" data-release-asset="linux-rpm">
                 <span class="download-option-icon platform-linux"><svg><use href="#icon-linux"></use></svg></span>
                 <span class="download-option-copy"><small>FEDORA / RHEL</small><strong>RPM Package</strong><em data-asset-meta="linux-rpm">Fedora / RHEL x64</em></span>
                 <svg class="download-option-arrow"><use href="#icon-download"></use></svg>
@@ -552,7 +548,7 @@ npm start</code></pre>
       <div class="release-dialog-shell">
         <header class="release-dialog-header">
           <div>
-            <p class="section-kicker">Release notes <span></span> <strong data-release-notes-version>v0.2.12</strong></p>
+            <p class="section-kicker">Release notes <span></span> <strong data-release-notes-version>v0.2.13</strong></p>
             <h2 id="release-notes-dialog-title" data-release-notes-title>What's new in DeployerX</h2>
             <p class="release-dialog-meta" data-release-notes-meta>Loading the latest release notes...</p>
           </div>
@@ -573,7 +569,7 @@ npm start</code></pre>
 
     <footer class="site-footer">
       <div class="shell footer-grid">
-        <div class="footer-brand"><a class="brand" href="#top"><img src="assets/deployerx-logo.png" alt="" width="36" height="36"><span>Deployer<span>X</span></span></a><p>Operations, deployment, and observability for the servers you control.</p></div>
+        <div class="footer-brand"><a class="brand" href="#top"><img src="assets/deployerx-logo.png" alt="" width="36" height="36"><span>Deployer<span>X</span></span></a><p>Remote access and live monitoring for the servers you control.</p></div>
         <div><h2>Product</h2><a href="https://github.com/me-devms/DeployerX/releases">Releases</a><a href="https://github.com/me-devms/DeployerX#run-from-source">Run from source</a><a href="#capabilities">Capabilities</a></div>
         <div><h2>Project</h2><a href="https://github.com/me-devms/DeployerX">GitHub</a><a href="https://github.com/me-devms/DeployerX/issues">Issues</a><a href="https://github.com/me-devms/DeployerX#contributing">Contributing</a></div>
         <div><h2>Reference</h2><a href="https://github.com/me-devms/DeployerX#security-model">Security model</a><a href="https://github.com/me-devms/DeployerX/blob/main/THIRD_PARTY_NOTICES.md">Third-party notices</a><a href="https://github.com/me-devms/DeployerX#technology">Technology</a></div>

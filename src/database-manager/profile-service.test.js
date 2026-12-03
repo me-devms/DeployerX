@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { BackupControlDatabase } = require('../backup-manager/control-database');
+const { ControlDatabase } = require('./control-database');
 const { DatabaseProfileStore } = require('./profile-store');
 const { DatabaseProfileService } = require('./profile-service');
 
@@ -38,7 +38,7 @@ class FakeSecretStore {
 
 async function fixture(context, options = {}) {
   const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), 'deployerx-database-profile-service-'));
-  const controlDatabase = new BackupControlDatabase({ rootPath });
+  const controlDatabase = new ControlDatabase({ rootPath });
   await controlDatabase.initialize();
   const secretStore = new FakeSecretStore();
   const profileStore = new DatabaseProfileStore({ controlDatabase });

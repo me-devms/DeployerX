@@ -12,9 +12,9 @@ function stubSource() {
       listProjects: { projects: [], templates: [] }
     };
     const eventMethods = new Set([
-      'onAppUpdateEvent', 'onDeploymentEvent', 'onTerminalEvent', 'onMcpTerminalEvent',
+      'onAppUpdateEvent', 'onTerminalEvent', 'onMcpTerminalEvent',
       'onServerMonitoringEvent', 'onRdpEvent', 'onVncEvent', 'onVncFullscreenChanged',
-      'onServerMonitoringFullscreenChanged', 'onUptimeEvent', 'onUptimeNavigate',
+      'onServerMonitoringFullscreenChanged',
       'onDatabaseManagerEvent'
     ]);
     window.deployerx = new Proxy({}, {

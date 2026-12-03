@@ -197,7 +197,6 @@ test('keeps the Add Server command template menu inside the modal', async () => 
   assert.match(renderer, /function openModalTemplateMenu\(\)[\s\S]*dropdownVerticalSpace\(els\.modalTemplateButton\)[\s\S]*classList\.toggle\('opens-up', opensUp\)/);
   assert.match(renderer, /function openModalServerTypeMenu\(\)[\s\S]*dropdownVerticalSpace\(els\.modalServerTypeButton\)[\s\S]*classList\.toggle\('opens-up', opensUp\)/);
   assert.match(renderer, /function positionModalProjectGroupMenu\(\)[\s\S]*desiredMenuHeight[\s\S]*spaceBelow < desiredMenuHeight && spaceAbove > spaceBelow[\s\S]*classList\.toggle\('opens-up', opensUp\)/);
-  assert.match(renderer, /function openUptimeMonitorTypeMenu\(\)[\s\S]*dropdownVerticalSpace\(els\.uptimeMonitorTypeButton\)[\s\S]*classList\.toggle\('opens-up', opensUp\)/);
   assert.match(renderer, /--template-menu-space/);
   assert.match(styles, /\.modal-template-switcher \.workspace-switcher-menu\.opens-up\s*\{[\s\S]*bottom: calc\(100% \+ 6px\)/);
   assert.match(styles, /\.group-switcher \.workspace-switcher-menu\.opens-up\s*\{[\s\S]*bottom: calc\(100% \+ 6px\)/);
@@ -300,7 +299,7 @@ test('supports RDP and VNC for Windows server profiles and remote control', asyn
   assert.match(renderer, /import\(protocol === 'rdp' \? '\.\/rdp-client\.js' : '\.\/vnc-client\.js'\)/);
   assert.match(renderer, /window\.deployerx\.startVnc\(/);
   assert.match(renderer, /window\.deployerx\.startRdp\(/);
-  assert.match(renderer, /window\.deployerx\.loadRdpWasm\(/);
+  assert.match(renderer, /module\.prepareIronRdpClient\(\)/);
   assert.match(renderer, /window\.deployerx\.stopRdp\(/);
   assert.match(preload, /startRdp: \(payload\) => ipcRenderer\.invoke\('rdp:start', payload\)/);
   assert.match(preload, /startVnc: \(payload\) => ipcRenderer\.invoke\('vnc:start', payload\)/);

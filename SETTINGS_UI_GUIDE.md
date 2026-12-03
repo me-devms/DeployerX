@@ -87,7 +87,7 @@ Important distinction: **blank space below the rows is intentional; extra space 
 - Remove inherited card padding and grid gaps. Do not compensate with negative margins or arbitrary spacer elements.
 - Keep equal 12px top and bottom heading padding. Center the title and badge vertically.
 - Keep table rows at their normal content height. Never set the table itself to `height: 100%` to fill the card.
-- Reuse the existing `.uptime-table` visual treatment for column headings, dividers, and rows.
+- Reuse the existing `.workspace-users-table` visual treatment for column headings, dividers, and rows.
 - Allow horizontal scrolling inside the table wrapper when columns genuinely need it; do not cause the whole settings page to overflow.
 - The users table currently has a 1120px minimum width. Adapt column widths to the target page rather than copying six user columns blindly.
 - The users panel uses `min-height: calc(100vh - var(--app-header-height) - 76px)` and a flex column. Preserve the height chain when adapting it; do not assume every settings panel has identical offsets.
@@ -266,10 +266,8 @@ The nine additional settings pages now opt into shared styling through `.setting
 
 | Page | Applied pattern |
 | --- | --- |
-| Groups | Full-height list card with Server groups / Monitor groups tabs and contextual create actions |
+| Groups | Full-height list card with saved server groups and a create action |
 | Workspace | Page-level create action, aligned details grid, separate danger section |
-| Notifications | Full-height destination card; delivery history opens in a dialog |
-| Monitoring | Compact service heading, grouped controls/retention, separate save footer |
 | Backup & Restore | Grouped operation rows; account history opens in a dialog |
 | Templates | Compact list/editor headings, bounded scrolling, persistent editor footer |
 | Integrations | Consistent connection sections and expandable documentation |
@@ -278,14 +276,14 @@ The nine additional settings pages now opt into shared styling through `.setting
 
 `src/renderer/settings-ui.js` contains only presentation behavior for group tabs and history dialogs. Existing data operations stay in `renderer.js`. `scripts/check-settings-ui.cjs` renders current markup/styles with synthetic data in hidden, isolated Electron windows. It does not start the application backend or make network requests.
 
-Run `node scripts/check-settings-ui.cjs all` for the complete UI check, or replace `all` with a page key from the table (`backup` for Backup & Restore). Screenshots are written under the system temporary directory in `deployerx-settings-ui-preview`. The check covers three viewport widths, two themes, original control IDs, group tabs, history dialogs, relevant form layouts, notification channels, and theme selection. It is not an end-to-end test of live account actions.
+Run `node scripts/check-settings-ui.cjs all` for the complete UI check, or replace `all` with a page key from the table (`backup` for Backup & Restore). Screenshots are written under the system temporary directory in `deployerx-settings-ui-preview`. The check covers three viewport widths, two themes, original control IDs, server groups, account history, form layouts, and theme selection. It is not an end-to-end test of live account actions.
 
 ### Reusable implementation request
 
 > Apply SETTINGS_UI_GUIDE.md to Settings > [page name]. Match the Users & Permissions compact table heading, action placement, theme, aligned fields, and appropriate dialog/editor pattern. Preserve existing behavior and permissions. Do not copy user-specific IDs or add unnecessary components. Check all relevant states and identify what was actually verified. Do not run Python, development servers, or build commands.
 # Large workspace access pickers
 
-- Reuse `renderWorkspaceScopeInputs` in add-user and edit-user flows. Show the full module catalog without an inner scroll, including Uptime and Backup Manager.
+- Reuse `renderWorkspaceScopeInputs` in add-user and edit-user flows. Show the full module catalog without an inner scroll.
 - Server selection uses name/ID search, a selected/total count, Select results, Clear selection, and a bounded scrollable results list. Search hides rows without rebuilding selections.
 - All access includes future items (`['*']`). Explicit empty selection (`[]`) means no access. Keep module visibility separate from operation permissions.
 - Preserve assigned IDs missing from the current catalog and label them unavailable; never silently remove access while saving unrelated changes.

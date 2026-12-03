@@ -22,12 +22,9 @@ function fixture(actor = {}) {
     normalizeStoredProject: p => p,
     ensureActiveTeamUnlocked: async () => 'workspace',
     prepareCloudProjectForSave: p => p,
-    pruneRemovedMonitorArtifacts: async () => {},
-    emitUptimeEvent: () => {},
     deleteProjectFromCurrentStore: async id => effects.push(['delete',id]),
     startTerminal: async project => effects.push(['terminal', project.id]),
     connectFtp: async project => { effects.push(['ftp',project.id]); return {sessionId:'ftp-test'}; },
-    executeDeployment: async project => effects.push(['run',project.id]),
     deleteDoc: async segments => effects.push(['remove',segments.at(-1)]),
     removeUserTeamRef: async () => {},
     firestoreFetch: async (segments, options) => {
@@ -43,7 +40,7 @@ test('view-only user can view an assigned server but cannot edit, delete, connec
   assert.equal((await f.context.ensureActiveWorkspacePermission('server.view')).uid, 'actor');
   for (const [channel,payload] of [
     ['projects:save',{id:'server-a',name:'Changed'}], ['projects:delete','server-a'],
-    ['terminal:start',{project:{id:'server-a'}}], ['deployment:run',{project:{id:'server-a',commands:['uptime']}}]
+    ['terminal:start',{project:{id:'server-a'}}], ['workspace:commands:validate',{projectId:'server-a',commands:['uptime']}]
   ]) await assert.rejects(() => f.call(channel,payload), /permission/);
   const ftp = await f.call('ftp:connect',{project:{id:'server-a'}});
   assert.equal(ftp.ok,false);
@@ -64,13 +61,13 @@ test('each granted server operation works only on assigned servers', async () =>
   const f = fixture({permissions:ADMIN_DEFAULT_PERMISSIONS});
   for (const [channel,payload] of [
     ['projects:delete','server-a'], ['terminal:start',{project:{id:'server-a'}}],
-    ['deployment:run',{project:{id:'server-a',commands:['uptime']}}]
+    ['workspace:commands:validate',{projectId:'server-a',commands:['uptime']}]
   ]) await f.call(channel,payload);
   assert.equal((await f.call('ftp:connect',{project:{id:'server-a'}})).ok,true);
   const count = f.effects.length;
   for (const [channel,payload] of [
     ['projects:delete','server-b'], ['terminal:start',{project:{id:'server-b'}}],
-    ['deployment:run',{project:{id:'server-b',commands:['uptime']}}]
+    ['workspace:commands:validate',{projectId:'server-b',commands:['uptime']}]
   ]) await assert.rejects(() => f.call(channel,payload), /access to this server/);
   assert.equal((await f.call('ftp:connect',{project:{id:'server-b'}})).ok,false);
   assert.equal(f.effects.length,count);
@@ -80,7 +77,7 @@ test('empty server scope denies every operation even with all action permissions
   const f = fixture({permissions:ADMIN_DEFAULT_PERMISSIONS,serverIds:[]});
   for (const [channel,payload] of [
     ['projects:save',{id:'server-a'}], ['projects:delete','server-a'],
-    ['terminal:start',{project:{id:'server-a'}}], ['deployment:run',{project:{id:'server-a',commands:['uptime']}}]
+    ['terminal:start',{project:{id:'server-a'}}], ['workspace:commands:validate',{projectId:'server-a',commands:['uptime']}]
   ]) await assert.rejects(() => f.call(channel,payload), /access/);
   assert.equal(f.effects.length,0);
 });
@@ -102,7 +99,7 @@ test('fresh membership is checked after suspension, revocation, or permission re
 test('saved-command restrictions reject exact blocked commands and allow permitted commands', async () => {
   const f = fixture({permissions:['server.view','server.command.execute'],blockedCommands:['reboot']});
   await f.call('workspace:commands:validate',{projectId:'server-a',commands:['uptime']});
-  await assert.rejects(() => f.call('deployment:run',{project:{id:'server-a',commands:[' uptime ',' reboot ']}}), /command is blocked/);
+  await assert.rejects(() => f.call('workspace:commands:validate',{projectId:'server-a',commands:[' uptime ',' reboot ']}), /command is blocked/);
   assert.equal(f.effects.length,0);
 });
 
@@ -111,6 +108,7 @@ test('MCP command execution checks server scope before opening a connection', as
   const reachedConnection = new Error('Authorized connection boundary reached');
   Object.assign(f.context, {
     validateConnectionProject: () => '',
+    isMcpAutostartMode: () => false,
     managedMcpSshConnection: async () => { throw reachedConnection; }
   });
   vm.runInContext(mainFunction('executeManagedMcpSshCommand'),f.context);

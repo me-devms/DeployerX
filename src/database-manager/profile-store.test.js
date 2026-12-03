@@ -3,14 +3,13 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { BackupControlDatabase, CONTROL_DATABASE_VERSION } = require('../backup-manager/control-database');
-const { DatabaseBackupHandoffService } = require('./backup-handoff');
+const { ControlDatabase, CONTROL_DATABASE_VERSION } = require('./control-database');
 const { DatabaseProfileStore } = require('./profile-store');
 
 async function fixture(context) {
   const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), 'deployerx-database-profile-test-'));
   let currentMs = Date.parse('2026-08-05T10:00:00.000Z');
-  const controlDatabase = new BackupControlDatabase({ rootPath, clock: () => new Date(currentMs).toISOString() });
+  const controlDatabase = new ControlDatabase({ rootPath, clock: () => new Date(currentMs).toISOString() });
   await controlDatabase.initialize();
   context.after(async () => {
     await controlDatabase.close();
@@ -82,7 +81,7 @@ test('preserves an explicit shared profile ID when importing cloud metadata', as
   assert.ok(created.sharedConnectionId);
 });
 
-test('links existing Backup Manager connections without duplicating identity', async (context) => {
+test('links existing database connections without duplicating identity', async (context) => {
   const values = await fixture(context);
   const connection = await values.controlDatabase.repository('connection').create({
     workspaceId: 'workspace-a', actorId: 'tester', name: 'Existing MySQL', kind: 'database',
@@ -105,7 +104,7 @@ test('updates profiles with revisions and releases profile-only references on de
   assert.equal(updated.name, 'Orders read replica');
   assert.equal(updated.environment, 'staging');
   assert.equal(updated.revision, 2);
-  await assert.rejects(values.store.update('workspace-a', 'editor', created.id, { name: 'Stale' }, created.revision), (error) => error.code === 'BACKUP_CONTROL_REVISION_CONFLICT');
+  await assert.rejects(values.store.update('workspace-a', 'editor', created.id, { name: 'Stale' }, created.revision), (error) => error.code === 'DATABASE_CONTROL_REVISION_CONFLICT');
   const deleted = await values.store.delete('workspace-a', 'editor', created.id, updated.revision);
   assert.equal(deleted.revision, 3);
   assert.equal(await values.store.get('workspace-a', created.id), null);
@@ -114,26 +113,6 @@ test('updates profiles with revisions and releases profile-only references on de
   assert.ok(removedConnection.deletedAt);
 });
 
-test('keeps a prepared Backup Manager connection compatible after profile edits', async (context) => {
-  const values = await fixture(context);
-  const password = await secret(values.controlDatabase);
-  const created = await values.store.create('workspace-a', 'tester', profile({
-    settings: { username: 'backup_user' }, credentialBindings: { password: password.id }
-  }));
-  const handoff = new DatabaseBackupHandoffService({
-    controlDatabase: values.controlDatabase,
-    profileService: { get: (...args) => values.store.get(...args) },
-    localResourceResolver: async () => null,
-    deviceId: 'device-a'
-  });
-  await handoff.prepare('workspace-a', 'tester', created.id);
-  const updated = await values.store.update('workspace-a', 'editor', created.id, { name: 'Orders protected primary' }, created.revision);
-  const connection = await values.controlDatabase.repository('connection').get('workspace-a', updated.sharedConnectionId);
-  assert.equal(connection.name, 'Orders protected primary');
-  assert.equal(connection.adapterId, 'deployerx.database.postgresql.logical');
-  assert.equal(connection.endpoint.username, 'backup_user');
-  assert.deepEqual(connection.workerAffinity, ['device:device-a']);
-});
 
 test('rejects missing, cross-workspace, and undeclared credential references', async (context) => {
   const values = await fixture(context);

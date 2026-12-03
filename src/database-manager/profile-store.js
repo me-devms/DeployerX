@@ -1,5 +1,4 @@
 const { normalizeProfileInput } = require('./domain');
-const { BACKUP_ADAPTERS, backupConnectionProjection } = require('./backup-handoff');
 
 const DATABASE_CONNECTION_ADAPTER_PREFIX = 'deployerx.database-manager.';
 
@@ -42,16 +41,6 @@ function connectionProjection(profile, secretRefIds) {
   };
 }
 
-function preparedBackupProjection(profile, connection, credentialBindings) {
-  const adapter = BACKUP_ADAPTERS[profile.driverId];
-  if (!adapter || connection.adapterId !== adapter.adapterId) return null;
-  const workerId = (connection.workerAffinity || []).find((value) => String(value).startsWith('device:'));
-  if (!workerId) return null;
-  return backupConnectionProjection({ ...profile, credentialSecretRefs: credentialReferences(credentialBindings) }, {
-    deviceId: workerId.slice('device:'.length),
-    localPath: profile.driverId === 'sqlite' ? connection.endpoint?.databasePath : null
-  });
-}
 
 function credentialReferences(bindings) {
   return Object.entries(bindings).map(([slotId, secretRefId]) => Object.freeze({ slotId, secretRefId }));
@@ -128,7 +117,7 @@ class DatabaseProfileStore {
       const connection = transaction.get('connection', tenant, current.sharedConnectionId);
       if (!connection) throw Object.assign(new Error('Shared database connection was not found.'), { code: 'DATABASE_MANAGER_CONNECTION_NOT_FOUND' });
       const mergedSecretRefs = [...new Set([...(connection.secretRefIds || []), ...secretRefIds])].sort();
-      const sharedProjection = preparedBackupProjection(normalized, connection, credentialBindings) || connectionProjection(normalized, mergedSecretRefs);
+      const sharedProjection = connectionProjection(normalized, mergedSecretRefs);
       transaction.update('connection', tenant, connection.id, sharedProjection, { expectedRevision: connection.revision, actorId: actor });
       return transaction.update('databaseProfile', tenant, current.id, {
         ...normalized,

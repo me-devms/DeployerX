@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildCollectorCommand, cpuUsage, parseCollectorOutput } = require('./linux-collector');
+const { EventEmitter } = require('node:events');
+const { buildCollectorCommand, cpuUsage, executeCollectorCommand, parseCollectorOutput } = require('./linux-collector');
 
 const firstSample = [
   '__DEPLOYERX_CPU__',
@@ -60,4 +61,30 @@ test('parses a complete Linux sample and computes rates on the next sample', () 
   assert.equal(second.sample.cpu.usagePercent, 50);
   assert.equal(second.sample.network.receiveBytesPerSecond, 1000);
   assert.equal(second.sample.network.transmitBytesPerSecond, 1500);
+});
+
+test('stopping a monitor closes a channel that opens after cancellation', async () => {
+  const controller = new AbortController();
+  let opened;
+  const pending = executeCollectorCommand({ exec: (_, callback) => { opened = callback; } }, 'metrics', { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, /stopped/);
+  const channel = new EventEmitter();
+  let closed = false;
+  channel.close = () => { closed = true; };
+  opened(null, channel);
+  assert.equal(closed, true);
+});
+
+test('collector bounds stderr and times out waiting to open the channel', async () => {
+  const channel = new EventEmitter();
+  channel.stderr = new EventEmitter();
+  let closed = false;
+  channel.close = () => { closed = true; };
+  const pending = executeCollectorCommand({ exec: (_, callback) => callback(null, channel) }, 'metrics');
+  channel.stderr.emit('data', Buffer.alloc(1024 * 1024 + 1));
+  await assert.rejects(pending, /safety limit/);
+  assert.equal(closed, true);
+  const stalled = executeCollectorCommand({ exec() {} }, 'metrics', { timeoutMs: 5 });
+  await assert.rejects(stalled, /timed out/);
 });

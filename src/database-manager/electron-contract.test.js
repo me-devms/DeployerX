@@ -25,18 +25,9 @@ test('registers all profile CRUD channels behind versioned Database Manager enve
     assert.match(mainSource, new RegExp(`ipcMain\\.handle\\('database-manager:profiles:${operation}', wrapDatabaseManagerIpc`));
   }
   assert.match(mainSource, /const databaseProfileStore = new DatabaseProfileStore\(\{ controlDatabase \}\)[\s\S]*new DatabaseProfileService\(\{[\s\S]*profileStore: databaseProfileStore/);
-  assert.match(mainSource, /new DatabaseConnectionImportService\(\{[\s\S]*profileStore: databaseProfileStore[\s\S]*localResourceStore: databaseLocalResourceStore[\s\S]*deviceId: backupDeviceId/);
-  assert.match(mainSource, /databaseConnectionImportService\.reconcile\(context\.workspaceId, context\.actorId\)/);
   assert.match(mainSource, /async function databaseManagerContext\(\)[\s\S]*activeTeamId[\s\S]*local-user/);
 });
 
-test('loads the backup device identity before constructing device-scoped services', () => {
-  const deviceIdentityIndex = mainSource.indexOf('backupDeviceId = await loadOrCreateBackupDeviceId(getBackupManagerRootPath())');
-  const connectionImporterIndex = mainSource.indexOf('databaseConnectionImportService = new DatabaseConnectionImportService');
-  assert.notEqual(deviceIdentityIndex, -1);
-  assert.notEqual(connectionImporterIndex, -1);
-  assert.ok(deviceIdentityIndex < connectionImporterIndex);
-});
 
 test('preload exposes profile methods without exposing ipcRenderer', () => {
   assert.match(preloadSource, /const DATABASE_MANAGER_IPC_VERSION = 1/);
@@ -54,7 +45,6 @@ test('preload exposes profile methods without exposing ipcRenderer', () => {
   assert.match(mainSource, /ipcMain\.handle\('database-manager:connections:close', wrapDatabaseManagerIpc/);
   assert.match(mainSource, /ipcMain\.handle\('database-manager:connections:status', wrapDatabaseManagerIpc/);
   assert.match(mainSource, /ipcMain\.handle\('database-manager:connections:list-status', wrapDatabaseManagerIpc/);
-  assert.match(mainSource, /ipcMain\.handle\('database-manager:backup:prepare', wrapDatabaseManagerIpc/);
   assert.match(mainSource, /ipcMain\.handle\('database-manager:local-resources:bind', wrapDatabaseManagerIpc/);
   assert.match(mainSource, /ipcMain\.handle\('database-manager:queries:execute', wrapDatabaseManagerIpc/);
   assert.match(mainSource, /ipcMain\.handle\('database-manager:queries:cancel', wrapDatabaseManagerIpc/);
@@ -75,7 +65,6 @@ test('preload exposes profile methods without exposing ipcRenderer', () => {
   assert.match(preloadSource, /closeDatabaseConnection: .*invokeDatabaseManager\('database-manager:connections:close'/);
   assert.match(preloadSource, /getDatabaseConnectionStatus: .*invokeDatabaseManager\('database-manager:connections:status'/);
   assert.match(preloadSource, /listDatabaseConnectionStatuses: .*invokeDatabaseManager\('database-manager:connections:list-status'/);
-  assert.match(preloadSource, /prepareDatabaseProfileBackup: .*invokeDatabaseManager\('database-manager:backup:prepare'/);
   assert.match(preloadSource, /bindDatabaseProfileLocalResource: .*invokeDatabaseManager\('database-manager:local-resources:bind'/);
   assert.match(preloadSource, /executeDatabaseQuery: .*invokeDatabaseManager\('database-manager:queries:execute'/);
   assert.match(preloadSource, /cancelDatabaseQuery: .*invokeDatabaseManager\('database-manager:queries:cancel'/);
@@ -105,7 +94,7 @@ test('preload exposes profile methods without exposing ipcRenderer', () => {
     assert.match(mainSource, new RegExp(`ipcMain\\.handle\\('database-manager:tasks:${operation}', wrapDatabaseManagerIpc`));
   }
   assert.match(mainSource, /ipcMain\.handle\('database-manager:logs:list', wrapDatabaseManagerIpc/);
-  assert.match(mainSource, /new DatabaseOperationalEvidenceStore\(\{ rootPath: path\.join\(getBackupManagerRootPath\(\), 'database-manager'\) \}\)/);
+  assert.match(mainSource, /new DatabaseOperationalEvidenceStore\(\{ rootPath: path\.join\(getDatabaseStorageRoot\(\), 'database-manager'\) \}\)/);
   assert.match(mainSource, /operationalEvidenceStore: databaseOperationalEvidenceStore/);
   assert.match(mainSource, /recordDatabaseOperationalEvidence\(workspaceId, type, payload\)/);
   assert.match(mainSource, /databaseOperationalEvidenceStore\.append\(workspaceId,/);
@@ -214,11 +203,6 @@ test('renders and routes a complete Database Manager catalog and query shell', (
   assert.match(rendererSource, /data-database-profile-connection=/);
   assert.match(rendererSource, /data-database-profile-test=/);
   assert.match(rendererSource, /data-database-profile-bind=/);
-  assert.match(rendererSource, /data-database-profile-backup=/);
-  assert.match(rendererSource, /async function protectDatabaseProfileWithBackupManager\(/);
-  assert.match(rendererSource, /state\.backupManagerTab = 'sources'/);
-  assert.match(rendererSource, /openBackupMysqlModal\(connection, prepared\.driverId\)/);
-  assert.match(rendererSource, /openBackupSqliteModal\(connection\)/);
   assert.match(rendererSource, /function setDatabaseManagerTab\(/);
   assert.match(rendererSource, /async function executeDatabaseQuery\(/);
   assert.match(rendererSource, /async function cancelDatabaseQuery\(/);

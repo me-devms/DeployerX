@@ -17,9 +17,10 @@ function securityFailureMessage(event) {
 }
 
 class VncClient {
-  constructor({ target, readClipboard, writeClipboard, onConnected, onEnded, onEscape, onDisplaysChanged, isActive = () => true }) {
+  constructor({ target, readClipboard, writeClipboard, onConnected, onEnded, onEscape, onDisplaysChanged, verifyServer, isActive = () => true }) {
     this.target = target;
     this.isActive = isActive;
+    this.verifyServer = verifyServer;
     this.readClipboard = readClipboard;
     this.writeClipboard = writeClipboard;
     this.onConnected = onConnected;
@@ -61,8 +62,29 @@ class VncClient {
     rfb.viewOnly = false;
     rfb.focusOnClick = true;
     rfb.background = '#101214';
-    rfb.addEventListener('credentialsrequired', () => rfb.sendCredentials({ username, password }));
+    rfb.addEventListener('credentialsrequired', event => {
+      if (this.rfb !== rfb) return;
+      if (event.detail.types.some(type => !['username', 'password'].includes(type))) {
+        this.fail('This VNC authentication method requires credentials this profile cannot supply.');
+      } else rfb.sendCredentials({ username, password });
+    });
+    rfb.addEventListener('serververification', async event => {
+      if (this.rfb !== rfb) return;
+      this.clearConnectionTimer();
+      try {
+        const digest = await crypto.subtle.digest('SHA-256', event.detail.publickey);
+        const fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(':');
+        const trusted = await this.verifyServer?.(fingerprint);
+        if (this.rfb !== rfb) return;
+        if (!trusted) return this.fail('VNC server identity verification was cancelled.');
+        this.startHandshakeTimer();
+        rfb.approveServer();
+      } catch {
+        if (this.rfb === rfb) this.fail('Could not verify the VNC server identity.');
+      }
+    });
     rfb.addEventListener('clipboard', (event) => {
+      if (this.rfb !== rfb) return;
       try {
         const text = event.detail?.text || '';
         this.lastClipboardText = text;
@@ -71,7 +93,7 @@ class VncClient {
       } catch {}
     });
     rfb.addEventListener('securityfailure', (event) => {
-      this.failureMessage = securityFailureMessage(event);
+      if (this.rfb === rfb) this.failureMessage = securityFailureMessage(event);
     });
     rfb.addEventListener('screenlayout', (event) => {
       if (this.rfb !== rfb) return;
@@ -112,7 +134,8 @@ class VncClient {
     window.addEventListener('blur', this.syncKeyboardFocus);
     document.addEventListener('focusin', this.syncKeyboardFocus);
     document.addEventListener('focusout', this.syncKeyboardFocus);
-    this.keyboardTimer = setInterval(this.syncKeyboardFocus, 250);
+    this.visibilityObserver = new ResizeObserver(this.syncKeyboardFocus);
+    this.visibilityObserver.observe(this.target);
     this.removeNativeKeyListener = window.deployerx?.onVncKey?.((key) => {
       if (!this.rfb || (key.down && (!this.keyboardFocused || !this.isActive()))) return;
       if (key.down) this.nativeKeys.set(key.code, key.keysym);
@@ -121,10 +144,14 @@ class VncClient {
     });
     this.target.addEventListener('paste', this.handlePaste);
     this.target.addEventListener('mousedown', this.handleMouseDown, true);
+    this.startHandshakeTimer();
+    requestAnimationFrame(() => { if (this.rfb === rfb) rfb.focus({ preventScroll: true }); });
+  }
+
+  startHandshakeTimer() {
     this.connectionTimer = setTimeout(() => {
-      this.fail('The VNC handshake timed out. Verify this port is running TightVNC Server and that its authentication mode is enabled.');
+      this.fail('The TCP connection opened but the VNC handshake timed out. Check the VNC listener and authentication settings.');
     }, VNC_HANDSHAKE_TIMEOUT_MS);
-    requestAnimationFrame(() => rfb.focus({ preventScroll: true }));
   }
 
   handleKeyDown(event) {
@@ -164,8 +191,10 @@ class VncClient {
       for (const [code, keysym] of this.nativeKeys) this.rfb?.sendKey(keysym, code, false);
       this.nativeKeys.clear();
     }
-    this.keyboardFocused = focused;
-    window.deployerx?.setVncKeyboardFocus?.(focused);
+    if (focused !== this.keyboardFocused) {
+      this.keyboardFocused = focused;
+      window.deployerx?.setVncKeyboardFocus?.(focused);
+    }
   }
 
   syncLocalClipboard() {
@@ -247,7 +276,8 @@ class VncClient {
     this.connected = false;
     this.filePanel?.dispose();
     this.filePanel = null;
-    clearInterval(this.keyboardTimer);
+    this.visibilityObserver?.disconnect();
+    this.visibilityObserver = null;
     window.removeEventListener('focus', this.syncKeyboardFocus);
     window.removeEventListener('blur', this.syncKeyboardFocus);
     document.removeEventListener('focusin', this.syncKeyboardFocus);
@@ -268,7 +298,7 @@ class VncClient {
   }
 
   fail(message) {
-    this.failureMessage = eventMessage({ detail: { message } }, 'VNC connection failed.');
+    this.failureMessage ||= eventMessage({ detail: { message } }, 'VNC connection failed.');
     if (this.rfb) this.rfb.disconnect();
   }
 

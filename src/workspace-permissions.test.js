@@ -45,7 +45,7 @@ test('module and server scopes support all access or selected access', () => {
 
   const manager = { role: 'admin', permissions: ADMIN_DEFAULT_PERMISSIONS, visibleModules: ['hosts'], serverIds: ['server-1'] };
   assert.equal(canAssignWorkspaceAccess(manager, 'member', ['server.view'], ['hosts'], ['server-1']), true);
-  assert.equal(canAssignWorkspaceAccess(manager, 'member', ['server.view'], ['backups'], ['server-1']), false);
+  assert.equal(canAssignWorkspaceAccess(manager, 'member', ['server.view'], ['monitoring'], ['server-1']), false);
   assert.equal(canAssignWorkspaceAccess(manager, 'member', ['server.view'], ['hosts'], ['*']), false);
 });
 

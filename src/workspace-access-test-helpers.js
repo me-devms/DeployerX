@@ -29,7 +29,7 @@ function accessHarness(overrides = {}) {
     vm.runInContext(mainFunction(name), context);
   }
   for (const name of ['auth:changePassword', 'teams:updateMember', 'teams:removeMember', 'projects:save', 'projects:delete',
-    'terminal:start', 'ftp:connect', 'deployment:run', 'workspace:commands:validate']) {
+    'terminal:start', 'ftp:connect', 'workspace:commands:validate']) {
     const start = source.indexOf(`ipcMain.handle('${name}'`);
     const end = source.indexOf('\n});', start) + 4;
     if (start < 0 || end < 4) throw new Error(`Missing handler: ${name}`);

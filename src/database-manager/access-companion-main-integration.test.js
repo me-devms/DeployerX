@@ -28,7 +28,7 @@ test('requires a ready supported profile and resolves a separate runtime connect
   assert.match(mainSource, /getDatabaseConnectionService\(\)\.status\(context\.workspaceId, context\.actorId, id\)/);
   assert.match(mainSource, /status\.state !== 'ready'/);
   assert.match(mainSource, /prepareConnection: async \(\{ workspaceId, actorId, profileId \}\) => \{[\s\S]*const context = Object\.freeze\(\{ workspaceId, actorId \}\)/);
-  assert.match(mainSource, /resolveRuntimeConnection\(\{[\s\S]*workspaceId: context\.workspaceId,[\s\S]*profile,[\s\S]*secretStore: getBackupSecretStore\(\),[\s\S]*localResourceResolver:[\s\S]*tunnelProvider: databaseTunnelService/);
+  assert.match(mainSource, /resolveRuntimeConnection\(\{[\s\S]*workspaceId: context\.workspaceId,[\s\S]*profile,[\s\S]*secretStore: getCredentialStore\(\),[\s\S]*localResourceResolver:[\s\S]*tunnelProvider: databaseTunnelService/);
   assert.match(mainSource, /cleanupConnection: async \(prepared\) => releaseRuntimeConnection\(prepared\.connection\)/);
 });
 

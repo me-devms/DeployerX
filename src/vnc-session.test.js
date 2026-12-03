@@ -76,3 +76,33 @@ test('reports a server-side disconnect instead of an anonymous WebSocket close',
   await manager.stop(session.sessionId);
   await new Promise((resolve) => vncServer.close(resolve));
 });
+
+test('cancels an overlapping VNC start and keeps the replacement alive after a stale stop', async t => {
+  const server = net.createServer(socket => socket.on('data', data => socket.write(data)));
+  server.listen(0, '127.0.0.1');
+  const { once } = require('node:events');
+  await once(server, 'listening');
+  const manager = new VncSessionManager();
+  t.after(async () => { await manager.closeAll(); await new Promise(resolve => server.close(resolve)); });
+  const payload = { vnc: { host: '127.0.0.1', port: server.address().port } };
+  const first = manager.start(payload);
+  const oldId = manager.session.id;
+  const replacement = manager.start(payload);
+  await assert.rejects(first, /abort/i);
+  const session = await replacement;
+  assert.equal(await manager.stop(oldId), false);
+  const socket = new WebSocket(session.proxyUrl);
+  await once(socket, 'open');
+  const reply = once(socket, 'message');
+  socket.send('still connected');
+  assert.equal((await reply)[0].toString(), 'still connected');
+  socket.close();
+  await once(socket, 'close');
+});
+
+test('closeAll during VNC startup cannot leave a late proxy listening', async () => {
+  const manager = new VncSessionManager();
+  const started = manager.start({ vnc: { host: '127.0.0.1', port: 5900 } });
+  await Promise.all([assert.rejects(started, /abort/i), manager.closeAll()]);
+  assert.equal(manager.session, null);
+});

@@ -13,10 +13,9 @@ test('renders accessible SSH terminal tabs with a fixed new-tab control', async 
 
   assert.equal(html.includes('id="terminalTabs" class="terminal-tabs" role="tablist"'), true, 'terminal tab list');
   assert.equal(html.includes('id="terminalNewTabButton"'), true, 'new terminal control');
-  assert.equal(styles.includes('grid-template-rows: 32px minmax(0, 1fr);'), true, 'tab strip keeps a compact stable height');
-  assert.match(styles, /\.terminal-tab-bar \{[\s\S]*?border-bottom-left-radius: 6px;/, 'tab strip border follows the terminal corner radius');
-  assert.match(styles, /html\[data-theme\] \.terminal-main \{\s+gap: 0;\s+padding: 0 12px 12px;/, 'terminal tabs touch the top edge');
-  assert.match(styles, /\.terminal-tab:first-child \{\s+overflow: hidden;\s+border-bottom-left-radius: 6px;/, 'first tab follows the terminal corner radius');
+  assert.equal(styles.includes('grid-template-rows: 28px minmax(0, 1fr);'), true, 'tab strip keeps a compact stable height');
+  assert.match(styles, /\.terminal-main \{[^}]*gap: 0;[^}]*padding: 0;/, 'terminal and tabs fill the pane without gutters');
+  assert.match(styles, /\.terminal-frame \{[^}]*border-radius: 0;/, 'terminal corners meet the pane edges');
   assert.equal(styles.includes('.terminal-tab.active'), true, 'active terminal indicator');
   assert.equal(styles.includes('.terminal-tab.connected .terminal-tab-status'), true, 'per-tab connection indicator');
 });

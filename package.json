@@ -1,7 +1,7 @@
 {
   "name": "deployerx",
-  "version": "0.2.12",
-  "description": "Cross-platform desktop deployment helper for SSH based servers.",
+  "version": "0.2.13",
+  "description": "Cross-platform desktop workspace for SSH, file transfers, and real-time server monitoring.",
   "author": {
     "name": "Manish K",
     "email": "lxsuthar1@gmail.com"
@@ -116,7 +116,7 @@
     "linux": {
       "icon": "assets/deployerx-logo.png",
       "category": "Development",
-      "synopsis": "Deployment and server operations workspace",
+      "synopsis": "Remote server operations workspace",
       "target": [
         "AppImage",
         "deb",
@@ -125,22 +125,15 @@
     }
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1101.0",
-    "@azure/storage-blob": "12.32.0",
-    "@google-cloud/storage": "7.21.0",
+    "@devolutions/iron-remote-desktop-rdp": "0.8.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "basic-ftp": "5.2.1",
-    "cron-parser": "^5.4.0",
     "dompurify": "3.4.13",
     "electron-updater": "^6.8.9",
-    "ironrdp-wasm": "^1.1.0",
-    "jsonpath-plus": "^10.3.0",
-    "luxon": "^3.7.2",
     "marked": "14.0.0",
     "monaco-editor": "0.56.0",
     "mysql2": "^3.23.2",
-    "nodemailer": "^9.0.3",
     "pg": "^8.22.0",
     "sql-formatter": "15.8.2",
     "sql.js": "1.14.1",

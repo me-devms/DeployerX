@@ -10,10 +10,9 @@ const styles = fs.readFileSync(path.join(root, 'renderer', 'styles.css'), 'utf8'
 const preload = fs.readFileSync(path.join(root, 'preload.js'), 'utf8');
 const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
 
-test('places real-time monitoring immediately before Uptime and renders the fleet board', () => {
+test('includes real-time monitoring in navigation and renders the fleet board', () => {
   const monitoringButton = html.indexOf('id="serverMonitoringButton"');
-  const uptimeButton = html.indexOf('id="uptimeButton"');
-  assert.ok(monitoringButton > 0 && monitoringButton < uptimeButton);
+  assert.ok(monitoringButton > 0);
   for (const id of ['serverMonitoringView', 'serverMonitoringStatus', 'serverMonitoringConnectAllButton', 'serverMonitoringEmpty', 'serverMonitoringBoard']) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
@@ -55,12 +54,12 @@ test('renders only SSH servers and routes monitoring events by project', () => {
   assert.doesNotMatch(renderer, /Add SSH credentials to monitor this server/);
   assert.match(renderer, /function resolveServerMonitoringProject\(\)[\s\S]*groupProjects\(\)\.flatMap\(\(group\) => group\.items\)[\s\S]*state\.serverMonitoring\.selectedProjectId[\s\S]*state\.activeProject\?\.id[\s\S]*getConnectedTerminalSession\(project\.id\)[\s\S]*!isVncServerType\(project\.serverType\)/);
   assert.match(renderer, /function syncServerMonitoringProjectSelection\(\)[\s\S]*state\.serverMonitoring\.selectedProjectId = project \? String\(project\.id\) : ''/);
-  assert.match(renderer, /function handleServerMonitoringEvent\(event = \{\}\)[\s\S]*event\.sessionId === entry\.sessionId/);
+  assert.match(renderer, /function handleServerMonitoringEvent\(event = \{\}\)[\s\S]*state\.serverMonitoring\.entries\[event\.projectId\][\s\S]*monitoring\.sessionId !== event\.sessionId/);
   assert.match(renderer, /async function refreshProjectsAndTemplates\(\)[\s\S]*const monitoringProject = syncServerMonitoringProjectSelection\(\);[\s\S]*state\.currentView === 'server-monitoring'[\s\S]*await selectServerForMonitoring\(monitoringProject\.id\)/);
 });
 
-test('opens the SSH workspace when a server is selected from the sidebar', () => {
-  assert.match(renderer, /async function openSidebarProject\(projectId\) \{\s*await openProject\(projectId\);\s*if \(!isVncServerType\(state\.activeProject\?\.serverType\)\) setProjectTab\('ssh'\);\s*\}/);
+test('opens SSH for sidebar servers with an SSH host and FTP for file-only servers', () => {
+  assert.match(renderer, /async function openSidebarProject\(projectId\) \{\s*await openProject\(projectId\);\s*if \(!isVncServerType\(state\.activeProject\?\.serverType\)\) setProjectTab\(state\.activeProject\?\.ssh\?\.host \? 'ssh' : 'ftp'\);\s*\}/);
   assert.match(renderer, /const isActiveProject = state\.currentView === 'project' && state\.activeProject\?\.id === project\.id/);
 });
 

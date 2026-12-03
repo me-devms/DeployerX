@@ -36,7 +36,7 @@ function staticSearchInputs(source) {
 
 test('uses the shared search component for every renderer search input', () => {
   const inputs = staticSearchInputs(html);
-  assert.equal(inputs.length, 14);
+  assert.equal(inputs.length, 11);
   assert.deepEqual(inputs.filter((input) => !input.hasSharedWrapper), []);
   assert.match(renderer, /class="database-plugin-search app-search"[^>]*>[\s\S]*?<input type="search"/);
 });

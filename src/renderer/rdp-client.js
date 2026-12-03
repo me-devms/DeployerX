@@ -1,13 +1,21 @@
-import initIronRdp, {
-  ClipboardData,
-  DesktopSize,
-  DeviceEvent,
-  Extension,
-  InputTransaction,
-  RotationUnit,
-  SessionBuilder,
-  setup
-} from '../../node_modules/ironrdp-wasm/pkg/rdp_client.js';
+import { RdpFileClipboard } from './rdp-file-clipboard.mjs';
+import {
+  Backend, init, enableCredssp, displayControl, RdpFileTransferProvider,
+  fileContentsRequestCallback, fileContentsResponseCallback, filesAvailableCallback,
+  lockCallback, unlockCallback, locksExpiredCallback,
+  initiateFileCopy, requestFileContents, submitFileContents
+} from '../../node_modules/@devolutions/iron-remote-desktop-rdp/iron-remote-desktop-rdp.js';
+
+const { ClipboardData, DesktopSize, DeviceEvent, InputTransaction, SessionBuilder } = Backend;
+const WHEEL_LINE = 1;
+const fileCallbacks = {
+  file_contents_request_callback: fileContentsRequestCallback, file_contents_response_callback: fileContentsResponseCallback,
+  files_available_callback: filesAvailableCallback, lock_callback: lockCallback, unlock_callback: unlockCallback,
+  locks_expired_callback: locksExpiredCallback
+};
+const fileRequests = {
+  initiate_file_copy: initiateFileCopy, request_file_contents: requestFileContents, submit_file_contents: submitFileContents
+};
 
 // Keyboard mapping follows the MIT-licensed IronRDP WASM browser example.
 const SCANCODES = {
@@ -34,18 +42,11 @@ const SCANCODES = {
 
 let initializePromise;
 
-async function initializeIronRdp(loadWasm) {
-  if (!initializePromise) {
-    initializePromise = (async () => {
-      const wasm = await loadWasm();
-      const bytes = wasm instanceof Uint8Array ? wasm : new Uint8Array(wasm);
-      await initIronRdp({ module_or_path: bytes });
-      setup('warn');
-    })().catch((error) => {
-      initializePromise = null;
-      throw error;
-    });
-  }
+function initializeIronRdp() {
+  if (!initializePromise) initializePromise = init('warn').catch(error => {
+    initializePromise = null;
+    throw error;
+  });
   return initializePromise;
 }
 
@@ -102,20 +103,17 @@ function canvasSize(canvas) {
 }
 
 function textFromClipboardData(clipboardData) {
-  if (!clipboardData || clipboardData.isEmpty()) return '';
+  if (!clipboardData || clipboardData.isEmpty()) return null;
   const items = clipboardData.items();
-  const item = items.find((entry) => /text\/(plain|unicode)|utf-?8|text/i.test(entry.mimeType())) || items[0];
-  if (!item) return '';
-  const value = item.value();
-  if (typeof value === 'string') return value;
-  if (value instanceof Uint8Array) return new TextDecoder().decode(value).replace(/\0+$/g, '');
-  return String(value ?? '');
+  try {
+    const item = items.find(entry => /^text\/plain(?:;|$)/i.test(entry.mimeType()));
+    return item?.value() ?? null;
+  } finally { items.forEach(item => item.free()); }
 }
 
 class IronRdpCanvasClient {
-  constructor({ canvas, loadWasm, readClipboard, writeClipboard, onSessionReady, onConnected, onEnded, onEscape }) {
+  constructor({ canvas, readClipboard, writeClipboard, fileIO, onClipboardError, onClipboardStatus, onSessionReady, onConnected, onEnded, onEscape }) {
     this.canvas = canvas;
-    this.loadWasm = loadWasm;
     this.readClipboard = readClipboard;
     this.writeClipboard = writeClipboard;
     this.onSessionReady = onSessionReady;
@@ -126,8 +124,18 @@ class IronRdpCanvasClient {
     this.inputCleanup = null;
     this.renderCleanup = null;
     this.firstFrameTimer = 0;
-    this.frameSettleTimer = 0;
-    this.frameTiles = new Set();
+    this.onClipboardError = onClipboardError;
+    this.clipboardReady = false;
+    this.clipboardEvents = new RdpFileTransferProvider();
+    this.clipboardEvents.on('format-list-response', accepted => {
+      this.clipAck?.(accepted ? null : new Error('Windows rejected clipboard redirection for this content.'));
+    });
+    this.files = new RdpFileClipboard(fileIO, (name, value) => {
+      const send = () => this.session.invokeExtension(fileRequests[name](value));
+      return name === 'initiate_file_copy' ? this.advertiseClipboard(send) : send();
+    }, error => onClipboardError?.(error), onClipboardStatus);
+    this.lastText = null;
+    this.modifiers = new Set();
     this.connectedNotified = false;
     this.ended = false;
     this.lastRequestedSize = '';
@@ -137,18 +145,10 @@ class IronRdpCanvasClient {
     if (this.ended || this.connectedNotified) return;
     this.connectedNotified = true;
     clearTimeout(this.firstFrameTimer);
-    clearTimeout(this.frameSettleTimer);
     this.firstFrameTimer = 0;
-    this.frameSettleTimer = 0;
     requestAnimationFrame(() => {
       if (!this.ended) this.onConnected?.();
     });
-  }
-
-  resetFrameCoverage() {
-    clearTimeout(this.frameSettleTimer);
-    this.frameSettleTimer = 0;
-    this.frameTiles.clear();
   }
 
   setCanvasSize(width, height) {
@@ -156,56 +156,8 @@ class IronRdpCanvasClient {
     const nextHeight = Math.round(Number(height));
     if (!(nextWidth > 0) || !(nextHeight > 0)) return;
     if (this.canvas.width === nextWidth && this.canvas.height === nextHeight) return;
-    this.resetFrameCoverage();
     if (this.canvas.width !== nextWidth) this.canvas.width = nextWidth;
     if (this.canvas.height !== nextHeight) this.canvas.height = nextHeight;
-  }
-
-  recordFrameUpdate(args) {
-    if (this.connectedNotified) return;
-    const imageData = args[0];
-    let x = Number(args[1]) || 0;
-    let y = Number(args[2]) || 0;
-    let width = Number(imageData?.width) || 0;
-    let height = Number(imageData?.height) || 0;
-    if (args.length >= 7) {
-      x += Number(args[3]) || 0;
-      y += Number(args[4]) || 0;
-      width = Number(args[5]) || 0;
-      height = Number(args[6]) || 0;
-    }
-    if (width < 0) { x += width; width = Math.abs(width); }
-    if (height < 0) { y += height; height = Math.abs(height); }
-
-    const canvasWidth = this.canvas.width;
-    const canvasHeight = this.canvas.height;
-    const left = Math.max(0, x);
-    const top = Math.max(0, y);
-    const right = Math.min(canvasWidth, x + width);
-    const bottom = Math.min(canvasHeight, y + height);
-    if (!(right > left) || !(bottom > top)) return;
-
-    const columns = 12;
-    const rows = 8;
-    const firstColumn = Math.floor(left * columns / canvasWidth);
-    const lastColumn = Math.min(columns - 1, Math.ceil(right * columns / canvasWidth) - 1);
-    const firstRow = Math.floor(top * rows / canvasHeight);
-    const lastRow = Math.min(rows - 1, Math.ceil(bottom * rows / canvasHeight) - 1);
-    for (let row = firstRow; row <= lastRow; row += 1) {
-      for (let column = firstColumn; column <= lastColumn; column += 1) {
-        this.frameTiles.add(row * columns + column);
-      }
-    }
-
-    const coverage = this.frameTiles.size / (columns * rows);
-    if (coverage >= 0.85) {
-      this.notifyConnected();
-      return;
-    }
-    if (coverage >= 0.55) {
-      clearTimeout(this.frameSettleTimer);
-      this.frameSettleTimer = setTimeout(() => this.notifyConnected(), 250);
-    }
   }
 
   observeFirstFrame(context) {
@@ -214,7 +166,7 @@ class IronRdpCanvasClient {
     const client = this;
     const observedPutImageData = function (...args) {
       const result = originalPutImageData.apply(this, args);
-      client.recordFrameUpdate(args);
+      client.notifyConnected();
       return result;
     };
     try {
@@ -233,27 +185,63 @@ class IronRdpCanvasClient {
     this.session.applyInputs(transaction);
   }
 
-  sendPasteShortcut() {
+  sendClipboardShortcut(code) {
     if (!this.session) return;
     const transaction = new InputTransaction();
-    transaction.addEvent(DeviceEvent.keyPressed(SCANCODES.ControlLeft));
-    transaction.addEvent(DeviceEvent.keyPressed(SCANCODES.KeyV));
-    transaction.addEvent(DeviceEvent.keyReleased(SCANCODES.KeyV));
-    transaction.addEvent(DeviceEvent.keyReleased(SCANCODES.ControlLeft));
+    const controlHeld = this.modifiers.has('ControlLeft') || this.modifiers.has('ControlRight');
+    const meta = [...this.modifiers].filter(code => code.startsWith('Meta'));
+    for (const code of meta) transaction.addEvent(DeviceEvent.keyReleased(SCANCODES[code]));
+    if (!controlHeld) transaction.addEvent(DeviceEvent.keyPressed(SCANCODES.ControlLeft));
+    transaction.addEvent(DeviceEvent.keyPressed(SCANCODES[code]));
+    transaction.addEvent(DeviceEvent.keyReleased(SCANCODES[code]));
+    if (!controlHeld) transaction.addEvent(DeviceEvent.keyReleased(SCANCODES.ControlLeft));
+    for (const code of meta) transaction.addEvent(DeviceEvent.keyPressed(SCANCODES[code]));
     this.session.applyInputs(transaction);
   }
 
-  async syncLocalClipboard() {
-    if (!this.session) return false;
+  async advertiseClipboard(send) {
+    if (this.clipAck) throw new Error('Waiting for Windows to acknowledge the previous clipboard update.');
+    const ack = Promise.withResolvers();
+    const finish = error => {
+      if (this.clipAck === finish) this.clipAck = null;
+      if (error) ack.reject(error);
+      else ack.resolve();
+    };
+    this.clipAck = finish;
+    // Replies carry no request ID. A late reply must retire this advertisement
+    // before another paste can use the channel.
+    const timer = setTimeout(() => ack.reject(new Error('Windows did not acknowledge the clipboard update.')), 10000);
     try {
+      await Promise.all([ack.promise, Promise.resolve().then(send).catch(finish)]);
+    } finally { clearTimeout(timer); }
+  }
+
+  async syncLocalClipboard(force = false) {
+    if (!this.session || !this.clipboardReady) return false;
+    if (this.syncPending) return this.syncPending;
+    const session = this.session;
+    const revision = this.files.revision;
+    this.syncPending = (async () => {
+      if (await this.files.offer()) {
+        this.lastText = null;
+        return true;
+      }
+      if (this.session !== session || revision !== this.files.revision) return false;
       const text = this.readClipboard();
+      if (!force && text === this.lastText) return true;
       const clipboard = new ClipboardData();
-      if (text) clipboard.addText('text/plain', text);
-      await this.session.onClipboardPaste(clipboard);
-      return true;
-    } catch {
+      try {
+        if (text) clipboard.addText('text/plain', text);
+        await this.advertiseClipboard(() => session.onClipboardPaste(clipboard));
+        if (revision !== this.files.revision || session !== this.session) return false;
+        this.lastText = text;
+        return true;
+      } finally { clipboard.free(); }
+    })().catch(error => {
+      if (!this.ended) this.onClipboardError?.(error);
       return false;
-    }
+    }).finally(() => { this.syncPending = null; });
+    return this.syncPending;
   }
 
   attachInput() {
@@ -263,6 +251,7 @@ class IronRdpCanvasClient {
     let pendingMousePosition = null;
     let lastMousePosition = '';
     let interceptedEscape = false;
+    const clipboardKeys = new Set();
     const flushMouseMove = () => {
       mouseFrame = 0;
       if (!this.session || !pendingMousePosition) return;
@@ -286,16 +275,36 @@ class IronRdpCanvasClient {
       }
       event.preventDefault();
       event.stopPropagation();
-      if ((event.ctrlKey || event.metaKey) && event.code === 'KeyV') {
-        // RDP reads clipboard data asynchronously; queue the paste key until the
-        // server has received it, otherwise Windows can paste stale clipboard data.
-        this.syncLocalClipboard().then(() => this.sendPasteShortcut());
+      const command = event.metaKey && /Mac/.test(navigator.platform);
+      if (command && !event.altKey && !event.shiftKey && ['KeyC', 'KeyX'].includes(event.code)) {
+        clipboardKeys.add(event.code);
+        if (!event.repeat) this.sendClipboardShortcut(event.code);
         return;
       }
+      if ((event.ctrlKey || command) && !event.altKey && !event.shiftKey && event.code === 'KeyV') {
+        clipboardKeys.add(event.code);
+        if (!event.repeat && !this.pastePending) {
+          this.pastePending = (async () => {
+            if (this.clipboardReady) {
+              if (this.syncPending) await this.syncPending;
+              if (!await this.syncLocalClipboard()) return;
+            }
+            if (document.hasFocus() && document.activeElement === canvas) this.sendClipboardShortcut('KeyV');
+          })().finally(() => { this.pastePending = null; });
+        }
+        return;
+      }
+      if (/^(Meta|Control)(Left|Right)$/.test(event.code)) this.modifiers.add(event.code);
       const scancode = SCANCODES[event.code];
       if (scancode !== undefined) this.sendInput(DeviceEvent.keyPressed(scancode));
     });
     listen('keyup', (event) => {
+      this.modifiers.delete(event.code);
+      if (clipboardKeys.delete(event.code)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (event.code === 'Escape' && interceptedEscape) {
         interceptedEscape = false;
         event.preventDefault();
@@ -328,11 +337,19 @@ class IronRdpCanvasClient {
     });
     listen('wheel', (event) => {
       event.preventDefault();
-      if (event.deltaY) this.sendInput(DeviceEvent.wheelRotations(true, event.deltaY > 0 ? -1 : 1, RotationUnit.Line));
-      if (event.deltaX) this.sendInput(DeviceEvent.wheelRotations(false, event.deltaX > 0 ? -1 : 1, RotationUnit.Line));
+      if (event.deltaY) this.sendInput(DeviceEvent.wheelRotations(true, event.deltaY > 0 ? -1 : 1, WHEEL_LINE));
+      if (event.deltaX) this.sendInput(DeviceEvent.wheelRotations(false, event.deltaX > 0 ? -1 : 1, WHEEL_LINE));
     }, { passive: false });
     listen('contextmenu', (event) => event.preventDefault());
+    const syncFocusedClipboard = () => {
+      if (document.activeElement === canvas) this.syncLocalClipboard();
+    };
+    window.addEventListener('focus', syncFocusedClipboard);
+    listeners.push(() => window.removeEventListener('focus', syncFocusedClipboard));
+    listen('focus', syncFocusedClipboard);
     listen('blur', () => {
+      this.modifiers.clear();
+      clipboardKeys.clear();
       try { this.session?.releaseAllInputs(); } catch {}
     });
     this.inputCleanup = () => {
@@ -342,7 +359,8 @@ class IronRdpCanvasClient {
   }
 
   async connect({ destination, username, password, domain, proxyUrl }) {
-    await initializeIronRdp(this.loadWasm);
+    await initializeIronRdp();
+    if (this.ended) return;
     const initialSize = canvasSize(this.canvas);
     const builder = new SessionBuilder();
     builder.username(username);
@@ -354,22 +372,40 @@ class IronRdpCanvasClient {
     const context = this.canvas.getContext('2d', { alpha: false, desynchronized: true });
     this.observeFirstFrame(context);
     builder.renderCanvas(this.canvas);
-    builder.extension(new Extension('enable_credssp', true));
-    builder.extension(new Extension('display_control', true));
+    builder.extension(enableCredssp(true));
+    builder.extension(displayControl(true));
     if (domain) builder.serverDomain(domain);
     builder.setCursorStyleCallbackContext(this.canvas);
     builder.setCursorStyleCallback((style) => { this.canvas.style.cursor = style || 'default'; });
     builder.canvasResizedCallback((width, height) => {
       this.setCanvasSize(width, height);
     });
+    // The provider delivers the server's format-list acknowledgement through its event API.
+    // Use the native clipboard handlers for the file streams and locks.
+    for (const extension of this.clipboardEvents.getBuilderExtensions()) builder.extension(extension);
+    this.files.register((name, callback) => builder.extension(fileCallbacks[name](callback)));
     builder.remoteClipboardChangedCallback((clipboardData) => {
+      if (this.ended) return;
       const text = textFromClipboardData(clipboardData);
-      if (text) this.writeClipboard(text);
+      if (typeof text === 'string') {
+        this.files.invalidate();
+        this.writeClipboard(text);
+        this.lastText = text;
+      }
     });
-    builder.forceClipboardUpdateCallback(() => this.syncLocalClipboard());
+    builder.forceClipboardUpdateCallback(() => {
+      this.clipboardReady = true;
+      return this.syncLocalClipboard(true);
+    });
 
     try {
-      this.session = await builder.connect();
+      this.connectTimer = setTimeout(() => {
+        this.end('The RDP server did not finish authentication and session setup within 60 seconds.');
+      }, 60000);
+      const session = await builder.connect();
+      clearTimeout(this.connectTimer);
+      if (this.ended) { session.shutdown(); return; }
+      this.session = session;
       const desktop = this.session.desktopSize();
       this.setCanvasSize(desktop.width, desktop.height);
       this.lastRequestedSize = `${desktop.width}:${desktop.height}`;
@@ -379,11 +415,13 @@ class IronRdpCanvasClient {
       this.session.run()
         .then((info) => this.end(errorMessage(info?.reason?.() || 'Remote Desktop session ended.')))
         .catch((error) => this.end(errorMessage(error)));
-      if (!this.connectedNotified) this.firstFrameTimer = setTimeout(() => this.notifyConnected(), 3500);
+      if (!this.connectedNotified) this.firstFrameTimer = setTimeout(() => {
+        this.onSessionReady?.('Windows authenticated the session. Still waiting for the first desktop image.');
+      }, 30000);
       return { width: desktop.width, height: desktop.height };
     } catch (error) {
       this.end(errorMessage(error));
-      throw new Error(errorMessage(error));
+      throw new Error(this.endReason);
     }
   }
 
@@ -405,10 +443,13 @@ class IronRdpCanvasClient {
   end(message) {
     if (this.ended) return;
     this.ended = true;
+    this.endReason = message;
+    clearTimeout(this.connectTimer);
     clearTimeout(this.firstFrameTimer);
-    clearTimeout(this.frameSettleTimer);
+    this.clipAck?.(new Error('RDP session ended.'));
+    this.clipboardEvents.dispose();
+    this.files.close();
     this.firstFrameTimer = 0;
-    this.frameSettleTimer = 0;
     this.inputCleanup?.();
     this.inputCleanup = null;
     this.renderCleanup?.();
@@ -422,8 +463,8 @@ export function createIronRdpClient(options) {
   return new IronRdpCanvasClient(options);
 }
 
-export function prepareIronRdpClient(loadWasm) {
-  return initializeIronRdp(loadWasm);
+export function prepareIronRdpClient() {
+  return initializeIronRdp();
 }
 
 export { errorMessage };

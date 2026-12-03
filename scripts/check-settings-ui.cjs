@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
-const pages = ['groups', 'workspace', 'notifications', 'monitoring', 'backup', 'templates', 'integrations', 'theme', 'about'];
+const pages = ['groups', 'workspace', 'backup', 'templates', 'integrations', 'theme', 'about'];
 const selected = process.argv[2] || 'all';
 assert.ok(selected === 'all' || pages.includes(selected), 'Unknown settings page');
 
@@ -65,7 +65,7 @@ app.whenReady().then(async () => {
       const sprite = parsed.querySelector('.icon-sprite');
       document.body.prepend(sprite);
       document.getElementById('fixture').append(parsed.querySelector('.settings-layout'));
-      for (const id of ['settingsBackupHistoryDialog','settingsDeliveryHistoryDialog','serverGroupModal','uptimeGroupModal','createTeamModal','backupNotificationRouteModal']) document.body.append(parsed.getElementById(id));
+      for (const id of ['settingsBackupHistoryDialog','serverGroupModal','createTeamModal']) document.body.append(parsed.getElementById(id));
       return { invalid, duplicateDetected, panels: document.querySelectorAll('.settings-guide').length };
     })()`);
     assert.deepEqual(setup.invalid, [], 'Existing settings IDs must remain unique and present');
@@ -80,28 +80,21 @@ app.whenReady().then(async () => {
     }
     await win.webContents.executeJavaScript(`
       const els = Object.fromEntries([...document.querySelectorAll('[id]')].map(el => [el.id, el]));
-      const state = { projects: [], backupNotificationRoutes: [], backupNotificationDeliveries: [] };
+      const state = { projects: [] };
       let testGroups = [];
       const savedProjectGroups = () => testGroups;
       const normalizeServerGroupName = name => String(name || '').trim();
       const icon = name => '<svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-' + name + '"></use></svg>';
       const formatDateTime = () => '15 Sep 2026, 14:30';
-      const BACKUP_NOTIFICATION_TYPE_LABELS = { desktop: 'Desktop', email: 'Email' };
-      const BACKUP_NOTIFICATION_EVENT_LABELS = { 'backup.failed': 'Backup failed' };
       els.themeOptions=[...document.querySelectorAll('[data-theme-option]')];
       const THEMES=Object.fromEntries(els.themeOptions.map(button=>[button.dataset.themeOption,{label:button.querySelector('strong').textContent,terminal:{}}]));
       const DEFAULT_THEME_ID='deployerx-light';
       let activeThemeId=DEFAULT_THEME_ID;
       const terminal={options:{}};
-      ${['escapeHtml', 'renderServerGroupsSettings', 'backupNotificationRouteDetail', 'renderBackupNotificationRoutes', 'renderBackupNotificationDeliveries', 'syncBackupNotificationRouteFields', 'applyTheme'].map(definition).join('\n')}
+      ${['escapeHtml', 'renderServerGroupsSettings', 'applyTheme'].map(definition).join('\n')}
       window.fillSettingsFixture = count => {
         testGroups = Array.from({length:count}, (_,i) => i === 0 ? 'Production infrastructure and application services' : 'Server group ' + (i+1));
         renderServerGroupsSettings();
-        els.uptimeMonitorGroupsEmpty.classList.toggle('hidden', count > 0);
-        els.uptimeMonitorGroupList.innerHTML = testGroups.map(name => '<div class="monitor-group-settings-row"><span class="monitor-group-settings-copy"><strong>' + name + '</strong><small>Linked server monitors</small></span><span class="monitor-group-settings-actions"><button class="icon-button" aria-label="Edit group">' + icon('edit') + '</button></span></div>').join('');
-        state.backupNotificationRoutes = testGroups.map((name,i) => ({id:'route-'+i,name,type:'desktop',enabled:true,events:['backup.failed']}));
-        state.backupNotificationDeliveries = testGroups.map((name,i) => ({title:name,routeName:'Operations',routeType:'desktop',status:i%2?'failed':'succeeded'}));
-        renderBackupNotificationRoutes(); renderBackupNotificationDeliveries();
       };
       document.getElementById('teamSelect').innerHTML = '<option>Example workspace (owner)</option>';
       document.getElementById('settingsWorkspaceName').value = 'Example workspace';
@@ -140,52 +133,33 @@ app.whenReady().then(async () => {
         await fs.writeFile(path.join(screenshots, `${page}${width === 1600 ? '' : '-'+width}.png`), await screenshot());
       }
 
-      if (['groups','workspace','notifications'].includes(page)) {
+      if (['groups','workspace'].includes(page)) {
         await resize(1200,650);
-        const modalIds=page==='groups'?['serverGroupModal','uptimeGroupModal']:page==='workspace'?['createTeamModal']:['backupNotificationRouteModal'];
+        const modalIds = page === 'groups' ? ['serverGroupModal'] : ['createTeamModal'];
         for (const id of modalIds) {
           await win.webContents.executeJavaScript(`document.getElementById('${id}').classList.remove('hidden');new Promise(resolve=>requestAnimationFrame(resolve))`);
-          for (const channel of page==='notifications'?['desktop','email','webhook','slack','teams']:['']) {
             const modal=await win.webContents.executeJavaScript(`(() => {
-              if ('${channel}') {els.backupNotificationRouteType.value='${channel}';syncBackupNotificationRouteFields();}
               const dialog=document.getElementById('${id}');
               const footer=dialog.querySelector('.modal-footer').getBoundingClientRect();
               const body=dialog.querySelector('.modal-body');
               const fields=[...dialog.querySelectorAll('.field')].filter(el=>el.getClientRects().length);
               return {bottom:footer.bottom,top:footer.top,overflow:body.scrollWidth>body.clientWidth+1,aligned:fields.every(el=>getComputedStyle(el).alignContent==='start')};
             })()`);
-            assert.ok(modal.bottom<=650 && modal.top>=0,`${id}/${channel}: footer must fit short window`);
-            assert.equal(modal.overflow,false,`${id}/${channel}: form overflow`);
-            assert.ok(modal.aligned,`${id}/${channel}: form alignment`);
-          }
+            assert.ok(modal.bottom<=650 && modal.top>=0,`${id}: footer must fit short window`);
+            assert.equal(modal.overflow,false,`${id}: form overflow`);
+            assert.ok(modal.aligned,`${id}: form alignment`);
           await fs.writeFile(path.join(screenshots, `${id}.png`),await screenshot());
           await win.webContents.executeJavaScript(`document.getElementById('${id}').classList.add('hidden')`);
         }
       }
 
       if (page === 'groups') {
-        const tabs = await win.webContents.executeJavaScript(`(() => {
-          const first=document.getElementById('settingsServerGroupsTab'), last=document.getElementById('settingsMonitorGroupsTab');
-          first.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));
-          const selected=last.getAttribute('aria-selected')==='true' && document.activeElement===last && !document.getElementById('uptimeMonitorGroupCreateButton').classList.contains('hidden');
-          last.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));
-          return selected && first.getAttribute('aria-selected')==='true' && document.getElementById('uptimeMonitorGroupCreateButton').classList.contains('hidden');
-        })()`);
-        assert.ok(tabs, 'Group tabs and contextual actions must switch with keyboard');
-        const permissionPreserved=await win.webContents.executeJavaScript(`(() => {
-          const action=document.getElementById('uptimeMonitorGroupCreateButton');action.disabled=true;
-          document.getElementById('settingsMonitorGroupsTab').click();
-          const protectedAction=action.disabled;action.disabled=false;document.getElementById('settingsServerGroupsTab').click();return protectedAction;
-        })()`);
-        assert.ok(permissionPreserved,'Switching tabs must not enable a permission-disabled action');
-      }
-      if (page === 'groups' || page === 'notifications') {
         for (const count of [0,1,40]) {
           const list = await win.webContents.executeJavaScript(`(() => {
             window.fillSettingsFixture(${count});
             const card=document.querySelector('[data-settings-panel="${page}"] .settings-list-card');
             const scroll=card.querySelector('.settings-list-scroll:not(.hidden)');
-            return {height:card.clientHeight,scrollHeight:scroll.clientHeight,content:scroll.scrollHeight,empty:document.getElementById('${page === 'groups' ? 'serverGroupsEmpty' : 'backupNotificationRoutesEmpty'}').classList.contains('hidden')};
+            return {height:card.clientHeight,scrollHeight:scroll.clientHeight,content:scroll.scrollHeight,empty:document.getElementById('serverGroupsEmpty').classList.contains('hidden')};
           })()`);
           assert.ok(list.height >= 418 && list.height < 900, `${page}: bounded full-height list`);
           assert.equal(list.empty, count > 0);
@@ -193,8 +167,8 @@ app.whenReady().then(async () => {
         }
         await win.webContents.executeJavaScript('window.fillSettingsFixture(3)');
       }
-      if (page === 'backup' || page === 'notifications') {
-        const id = page === 'backup' ? 'settingsBackupHistoryDialog' : 'settingsDeliveryHistoryDialog';
+      if (page === 'backup') {
+        const id = 'settingsBackupHistoryDialog';
         await win.webContents.executeJavaScript(`document.querySelector('[data-settings-dialog="${id}"]').click()`);
         const dialog = await win.webContents.executeJavaScript(`(() => { const d=document.getElementById('${id}');const r=d.querySelector('footer').getBoundingClientRect();return {open:d.open,focus:d.contains(document.activeElement),bottom:r.bottom};})()`);
         assert.ok(dialog.open && dialog.focus && dialog.bottom <= 800, 'Dialog opens with focus and reachable footer');

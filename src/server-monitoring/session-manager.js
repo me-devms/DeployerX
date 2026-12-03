@@ -30,7 +30,7 @@ class ServerMonitoringSessionManager {
       startedAt: Date.now(),
       reconnectTimer: null,
       reconnectAttempt: 0,
-      polling: false,
+      pollController: null,
       paused: false,
       stopped: false,
       staticLoaded: false,
@@ -51,7 +51,10 @@ class ServerMonitoringSessionManager {
   setPaused(sessionId, paused) {
     const state = this.sessions.get(sessionId);
     if (!state) return false;
+    if (state.paused === Boolean(paused)) return true;
     state.paused = Boolean(paused);
+    clearTimeout(state.reconnectTimer);
+    if (state.paused) state.pollController?.abort();
     clearInterval(state.timer);
     clearTimeout(state.startupRetryTimer);
     state.timer = null;
@@ -67,6 +70,7 @@ class ServerMonitoringSessionManager {
     const state = this.sessions.get(sessionId);
     if (!state) return false;
     state.stopped = true;
+    state.pollController?.abort();
     clearInterval(state.timer);
     clearTimeout(state.startupRetryTimer);
     clearTimeout(state.reconnectTimer);
@@ -94,7 +98,7 @@ class ServerMonitoringSessionManager {
   }
 
   async #connect(state) {
-    if (state.stopped || !this.sessions.has(state.sessionId)) return;
+    if (state.stopped || state.paused || !this.sessions.has(state.sessionId)) return;
     clearTimeout(state.reconnectTimer);
     this.#emit(state, 'status', { status: state.reconnectAttempt ? 'reconnecting' : 'connecting', attempt: state.reconnectAttempt });
     const connection = this.clientFactory();
@@ -110,6 +114,7 @@ class ServerMonitoringSessionManager {
     });
     connection.on('close', () => {
       if (state.stopped || state.connection !== connection) return;
+      state.pollController?.abort();
       state.connection = null;
       const connectionResource = state.connectionResource;
       state.connectionResource = null;
@@ -150,16 +155,17 @@ class ServerMonitoringSessionManager {
   }
 
   async #poll(state) {
-    if (state.stopped || state.paused || state.polling || !state.connection) return;
-    state.polling = true;
+    if (state.stopped || state.paused || (state.pollController && !state.pollController.signal.aborted) || !state.connection) return;
+    const controller = new AbortController();
+    state.pollController = controller;
     let retryStartup = false;
     const now = Date.now();
     const includeStatic = !state.staticLoaded;
     const includeStorage = !state.lastStorageAt || now - state.lastStorageAt >= this.storageIntervalMs;
     const includeProcesses = !state.lastProcessesAt || now - state.lastProcessesAt >= this.processIntervalMs;
     try {
-      const output = await executeCollectorCommand(state.connection, buildCollectorCommand({ includeStatic, includeStorage, includeProcesses }));
-      if (state.stopped || !this.sessions.has(state.sessionId)) return;
+      const output = await executeCollectorCommand(state.connection, buildCollectorCommand({ includeStatic, includeStorage, includeProcesses }), { signal: controller.signal });
+      if (controller.signal.aborted || state.stopped || !this.sessions.has(state.sessionId)) return;
       const parsed = parseCollectorOutput(output, { previousCounters: state.previousCounters, previousSample: state.lastSample, sampledAt: Date.now() });
       state.previousCounters = parsed.counters;
       state.lastSample = parsed.sample;
@@ -170,7 +176,7 @@ class ServerMonitoringSessionManager {
       if (includeProcesses) state.lastProcessesAt = now;
       this.#emit(state, 'sample', { sample: parsed.sample });
     } catch (error) {
-      if (!state.stopped) {
+      if (!controller.signal.aborted && !state.stopped) {
         state.consecutivePollFailures += 1;
         const inStartupGrace = !state.lastSample && Date.now() - state.startedAt < this.startupGraceMs;
         retryStartup = inStartupGrace;
@@ -184,7 +190,7 @@ class ServerMonitoringSessionManager {
         }
       }
     } finally {
-      state.polling = false;
+      if (state.pollController === controller) state.pollController = null;
       if (retryStartup && !state.stopped && !state.paused && this.sessions.has(state.sessionId)) {
         clearTimeout(state.startupRetryTimer);
         state.startupRetryTimer = setTimeout(() => this.#poll(state), this.startupRetryMs);
