@@ -222,5 +222,9 @@ jobs:
             gh release edit "$tag" --title "DeployerX $tag" --repo "$GITHUB_REPOSITORY"
             gh release upload "$tag" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "DeployerX $tag" --generate-notes --repo "$GITHUB_REPOSITORY"
+            notes=(--generate-notes)
+            if [[ -s "docs/releases/$tag.md" ]]; then
+              notes=(--notes-file "docs/releases/$tag.md")
+            fi
+            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "DeployerX $tag" "${notes[@]}" --repo "$GITHUB_REPOSITORY"
           fi

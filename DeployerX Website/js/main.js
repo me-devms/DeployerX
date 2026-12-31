@@ -31,39 +31,39 @@
   ];
 
   const releaseFallback = {
-    tag: 'v0.2.13',
-    releaseName: 'DeployerX 0.2.13',
-    releaseDate: '2026-12-03',
-    page: 'https://github.com/me-devms/DeployerX/releases/tag/v0.2.13',
-    body: `## What's new in v0.2.13\n\n- Adds file copy and paste between the local computer and a connected RDP session.\n- Pauses requests to a Firestore database when it reaches its quota and retries after a cooldown.\n- Removes Backup Manager, Uptime Monitor, and AI Deployment. The Windows installer stops the legacy uptime worker during upgrades.`,
+    tag: 'v0.2.14',
+    releaseName: 'DeployerX 0.2.14',
+    releaseDate: '2026-12-31',
+    page: 'https://github.com/me-devms/DeployerX/releases/tag/v0.2.14',
+    body: "## What's new in v0.2.14\n\n- Find favorites and groups in the redesigned Hosts sidebar, switch between connected servers, and use consistent confirmation dialogs throughout the app.\n- Work locally or share workspaces with teammates using invitations and access controls.\n- Use the updated SSH terminal, file transfer panel, and RDP and VNC controls.\n- On Windows Setup, new releases appear beside Search and in Notifications. Choose **Update Now** to download, follow the percentage, then choose **Install Now** or **Later**. The reminder stays available until you install.\n\n## Upgrading\n\nWindows Setup users on v0.2.13 can open **Settings**, find **App updates**, and select **Check now**. That version downloads updates automatically and can install on exit. Finish active terminal sessions and file transfers before restarting.\n\nStarting with v0.2.14, Windows Setup checks for updates shortly after launch and every minute while open. Windows Portable, macOS, and Linux users can download the matching package below.",
     assets: {
       'windows-portable': {
-        name: 'DeployerX-0.2.13-Portable-x64.exe',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-Portable-x64.exe'
+        name: 'DeployerX-0.2.14-Portable-x64.exe',
+        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-Portable-x64.exe'
       },
       'windows-setup': {
-        name: 'DeployerX-0.2.13-Setup-x64.exe',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-Setup-x64.exe'
+        name: 'DeployerX-0.2.14-Setup-x64.exe',
+        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-Setup-x64.exe'
       },
       'mac-arm64': {
-        name: 'DeployerX-0.2.13-arm64.dmg',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-arm64.dmg'
+        name: 'DeployerX-0.2.14-arm64.dmg',
+        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-arm64.dmg'
       },
       'mac-x64': {
-        name: 'DeployerX-0.2.13-x64.dmg',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x64.dmg'
+        name: 'DeployerX-0.2.14-x64.dmg',
+        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-x64.dmg'
       },
       'linux-appimage': {
-        name: 'DeployerX-0.2.13-x86_64.AppImage',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x86_64.AppImage'
+        name: 'DeployerX-0.2.14-x86_64.AppImage',
+        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-x86_64.AppImage'
       },
       'linux-deb': {
-        name: 'DeployerX-0.2.13-amd64.deb',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-amd64.deb'
+        name: 'DeployerX-0.2.14-amd64.deb',
+        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-amd64.deb'
       },
       'linux-rpm': {
-        name: 'DeployerX-0.2.13-x86_64.rpm',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x86_64.rpm'
+        name: 'DeployerX-0.2.14-x86_64.rpm',
+        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-x86_64.rpm'
       }
     }
   };
