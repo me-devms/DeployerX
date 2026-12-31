@@ -1,10 +1,10 @@
 const WORKSPACE_PERMISSION_CATALOG = Object.freeze([
-  { key: 'server.view', group: 'Servers', label: 'View server details' },
-  { key: 'server.create', group: 'Servers', label: 'Create servers' },
-  { key: 'server.update', group: 'Servers', label: 'Change server details' },
-  { key: 'server.delete', group: 'Servers', label: 'Delete servers' },
+  { key: 'server.view', group: 'Hosts', label: 'View host details' },
+  { key: 'server.create', group: 'Hosts', label: 'Create hosts' },
+  { key: 'server.update', group: 'Hosts', label: 'Change host details' },
+  { key: 'server.delete', group: 'Hosts', label: 'Delete hosts' },
   { key: 'server.command.execute', group: 'Commands', label: 'Run saved commands' },
-  { key: 'server.terminal.open', group: 'Commands', label: 'Open SSH, FTP, and remote desktop sessions' },
+  { key: 'server.terminal.open', group: 'Commands', label: 'Open SSH, SFTP, FTP, and remote desktop sessions' },
   { key: 'workspace.settings.update', group: 'Workspace', label: 'Change workspace settings' },
   { key: 'members.view', group: 'Users', label: 'View users and invitations' },
   { key: 'members.invite', group: 'Users', label: 'Invite users' },
@@ -18,21 +18,28 @@ const WORKSPACE_MODULE_CATALOG = Object.freeze([
   { key: 'overview', label: 'Overview' },
   { key: 'hosts', label: 'Hosts' },
   { key: 'ssh', label: 'SSH' },
-  { key: 'monitoring', label: 'Real-time Monitor' },
+  { key: 'monitoring', label: 'Live metrics' },
 ]);
 
 const PERMISSION_KEYS = Object.freeze(WORKSPACE_PERMISSION_CATALOG.map(({ key }) => key));
-const PERMISSION_KEY_SET = new Set(PERMISSION_KEYS);
+// Cloud documents keep their existing defaults until the provider supports
+// these additional capabilities. The local adapter opts in explicitly.
+const LOCAL_PERMISSION_CATALOG = Object.freeze([
+  ...WORKSPACE_PERMISSION_CATALOG.map(item => item.key === 'server.terminal.open'
+    ? { ...item, label: 'Interactive SSH (unrestricted shell)' }
+    : item.key === 'server.update' ? { ...item, label: 'Edit names, groups and favorites' } : item),
+  { key: 'server.manage', group: 'Hosts', label: 'View and change credentials, connections and saved commands' },
+  { key: 'server.monitor', group: 'Hosts', label: 'Read live metrics' },
+  { key: 'server.desktop', group: 'Hosts', label: 'Open remote desktop (includes desktop password)' },
+  { key: 'server.files.read', group: 'Files', label: 'Browse and read remote files' },
+  { key: 'server.files.write', group: 'Files', label: 'Create, change and rename remote files' },
+  { key: 'server.files.delete', group: 'Files', label: 'Delete remote files and folders' }
+]);
+const PERMISSION_KEY_SET = new Set(LOCAL_PERMISSION_CATALOG.map(item => item.key));
 const MODULE_KEY_SET = new Set(WORKSPACE_MODULE_CATALOG.map(({ key }) => key));
 const MEMBER_DEFAULT_PERMISSIONS = Object.freeze(['server.view']);
 const ADMIN_DEFAULT_PERMISSIONS = PERMISSION_KEYS;
-const SERVER_DEPENDENT_PERMISSIONS = new Set([
-  'server.create',
-  'server.update',
-  'server.delete',
-  'server.command.execute',
-  'server.terminal.open'
-]);
+const SERVER_DEPENDENT_PERMISSIONS = new Set([...PERMISSION_KEY_SET].filter(key => key.startsWith('server.') && key !== 'server.view'));
 const MEMBER_DEPENDENT_PERMISSIONS = new Set([
   'members.invite',
   'members.create',
@@ -164,6 +171,7 @@ function canAssignWorkspaceAccess(actor, role, permissions, visibleModules = ['*
 }
 
 module.exports = {
+  LOCAL_PERMISSION_CATALOG,
   WORKSPACE_PERMISSION_CATALOG,
   WORKSPACE_MODULE_CATALOG,
   MEMBER_DEFAULT_PERMISSIONS,

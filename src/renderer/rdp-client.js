@@ -1,6 +1,8 @@
+import { readDrop } from './desktop-drop.mjs';
+import { attachRdpControls, chordEvents, desktopPreferences, pasteChord } from './desktop-controls.mjs';
 import { RdpFileClipboard } from './rdp-file-clipboard.mjs';
 import {
-  Backend, init, enableCredssp, displayControl, RdpFileTransferProvider,
+  Backend, init, enableCredssp, displayControl, monitorLayout, monitorLayoutCallback, RdpFileTransferProvider,
   fileContentsRequestCallback, fileContentsResponseCallback, filesAvailableCallback,
   lockCallback, unlockCallback, locksExpiredCallback,
   initiateFileCopy, requestFileContents, submitFileContents
@@ -19,6 +21,9 @@ const fileRequests = {
 
 // Keyboard mapping follows the MIT-licensed IronRDP WASM browser example.
 const SCANCODES = {
+  IntlBackslash: 0x56, IntlRo: 0x73, IntlYen: 0x7d, Convert: 0x79, NonConvert: 0x7b, KanaMode: 0x70,
+  F13: 0x64, F14: 0x65, F15: 0x66, F16: 0x67, F17: 0x68, F18: 0x69,
+  F19: 0x6a, F20: 0x6b, F21: 0x6c, F22: 0x6d, F23: 0x6e, F24: 0x76,
   Escape: 0x01, Digit1: 0x02, Digit2: 0x03, Digit3: 0x04, Digit4: 0x05, Digit5: 0x06,
   Digit6: 0x07, Digit7: 0x08, Digit8: 0x09, Digit9: 0x0a, Digit0: 0x0b, Minus: 0x0c,
   Equal: 0x0d, Backspace: 0x0e, Tab: 0x0f, KeyQ: 0x10, KeyW: 0x11, KeyE: 0x12,
@@ -102,18 +107,38 @@ function canvasSize(canvas) {
   };
 }
 
-function textFromClipboardData(clipboardData) {
-  if (!clipboardData || clipboardData.isEmpty()) return null;
-  const items = clipboardData.items();
+function clipboardContent(data) {
+  if (!data || data.isEmpty()) return {};
+  const items = data.items();
   try {
-    const item = items.find(entry => /^text\/plain(?:;|$)/i.test(entry.mimeType()));
-    return item?.value() ?? null;
+    const read = mime => items.find(item => item.mimeType().split(';')[0].toLowerCase() === mime)?.value();
+    return { text: read('text/plain'), html: read('text/html'), png: read('image/png') };
   } finally { items.forEach(item => item.free()); }
 }
 
+export function remotePoint(canvas, event) {
+  const rect = canvas.getBoundingClientRect();
+  const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+  if (!scale) return null;
+  const axis = (pixel, extent, size) => Math.max(0, Math.min(size - 1, Math.floor((pixel - (extent - size * scale) / 2) / scale)));
+  return { x: axis(event.clientX - rect.left, rect.width, canvas.width), y: axis(event.clientY - rect.top, rect.height, canvas.height) };
+}
+
 class IronRdpCanvasClient {
-  constructor({ canvas, readClipboard, writeClipboard, fileIO, onClipboardError, onClipboardStatus, onSessionReady, onConnected, onEnded, onEscape }) {
+  constructor({ canvas, allowFiles = true, preferencesKey, isActive = () => true, reconnect, onDisplaysChanged, readClipboard, writeClipboard, fileIO, onClipboardError, onClipboardStatus, onSessionReady, onConnected, onEnded, onEscape }) {
     this.canvas = canvas;
+    this.allowFiles = allowFiles;
+    if (!allowFiles) fileIO = { local: async () => ({ files: [] }) };
+    this.preferences = desktopPreferences(preferencesKey);
+    this.isActive = isActive;
+    this.reconnect = reconnect;
+    this.onDisplaysChanged = onDisplaysChanged;
+    this.displays = [];
+    this.selectedDisplayId = 'all';
+    this.io = fileIO;
+    this.notify = onClipboardStatus;
+    this.focusGeneration = 0;
+    this.syncKeyboardFocus = this.syncKeyboardFocus.bind(this);
     this.readClipboard = readClipboard;
     this.writeClipboard = writeClipboard;
     this.onSessionReady = onSessionReady;
@@ -124,7 +149,11 @@ class IronRdpCanvasClient {
     this.inputCleanup = null;
     this.renderCleanup = null;
     this.firstFrameTimer = 0;
-    this.onClipboardError = onClipboardError;
+    this.onClipboardError = error => {
+      if (error?.code === 'CLIPBOARD_TIMEOUT' && this.reconnect && this.focused()) {
+        Promise.resolve(this.reconnect(error.message)).catch(failure => onClipboardError?.(failure));
+      } else onClipboardError?.(error);
+    };
     this.clipboardReady = false;
     this.clipboardEvents = new RdpFileTransferProvider();
     this.clipboardEvents.on('format-list-response', accepted => {
@@ -133,7 +162,10 @@ class IronRdpCanvasClient {
     this.files = new RdpFileClipboard(fileIO, (name, value) => {
       const send = () => this.session.invokeExtension(fileRequests[name](value));
       return name === 'initiate_file_copy' ? this.advertiseClipboard(send) : send();
-    }, error => onClipboardError?.(error), onClipboardStatus);
+    }, this.onClipboardError, onClipboardStatus,
+    started => this.allowFiles && this.preferences.receive && (this.focused() ||
+      (started && this.isActive() && document.hasFocus() && this.controls?.containsFocus())),
+    (action, name, done, total) => this.controls?.status(action + ' ' + name + ' · ' + Math.round(done / (total || 1) * 100) + '%'));
     this.lastText = null;
     this.modifiers = new Set();
     this.connectedNotified = false;
@@ -185,21 +217,86 @@ class IronRdpCanvasClient {
     this.session.applyInputs(transaction);
   }
 
-  sendClipboardShortcut(code) {
-    if (!this.session) return;
+  focus() {
+    this.canvas.focus({ preventScroll: true });
+    this.syncKeyboardFocus();
+  }
+
+  focused() {
+    return !this.ended && this.isActive() && document.hasFocus() && document.activeElement === this.canvas;
+  }
+
+  syncKeyboardFocus() {
+    this.controls?.setVisible(this.isActive());
+    const focused = this.focused();
+    if (focused && !this.wasFocused && !this.dropping && !this.pastePending && !this.clipTimedOut && !this.files.receiving) this.syncLocalClipboard();
+    const capture = focused && this.preferences.capture;
+    if (!focused && this.wasFocused) {
+      this.focusGeneration++;
+      this.release();
+    }
+    this.wasFocused = focused;
+    if (this.capture !== capture) {
+      this.capture = capture;
+      window.deployerx?.setRdpKeyboardFocus?.(capture);
+    }
+  }
+
+  release() {
+    this.modifiers.clear();
+    this.lockState = null;
+    try { this.session?.releaseAllInputs(); } catch {}
+  }
+
+  settingsChanged() {
+    this.lastText = null;
+    this.focusGeneration++;
+    if (!this.preferences.send || !this.preferences.receive) this.files.cancel();
+    this.syncKeyboardFocus();
+  }
+
+  cancelTransfer() {
+    this.focusGeneration++;
+    this.files.cancel();
+    this.controls?.status('Transfer cancelled.');
+  }
+
+  sendChord(codes) {
+    if (!this.session || !this.focused()) return;
     const transaction = new InputTransaction();
-    const controlHeld = this.modifiers.has('ControlLeft') || this.modifiers.has('ControlRight');
-    const meta = [...this.modifiers].filter(code => code.startsWith('Meta'));
-    for (const code of meta) transaction.addEvent(DeviceEvent.keyReleased(SCANCODES[code]));
-    if (!controlHeld) transaction.addEvent(DeviceEvent.keyPressed(SCANCODES.ControlLeft));
-    transaction.addEvent(DeviceEvent.keyPressed(SCANCODES[code]));
-    transaction.addEvent(DeviceEvent.keyReleased(SCANCODES[code]));
-    if (!controlHeld) transaction.addEvent(DeviceEvent.keyReleased(SCANCODES.ControlLeft));
-    for (const code of meta) transaction.addEvent(DeviceEvent.keyPressed(SCANCODES[code]));
+    for (const [key, down] of chordEvents(codes, this.modifiers)) {
+      transaction.addEvent(down ? DeviceEvent.keyPressed(SCANCODES[key]) : DeviceEvent.keyReleased(SCANCODES[key]));
+    }
     this.session.applyInputs(transaction);
   }
 
+  async paste(codes, dropped) {
+    const generation = this.focusGeneration;
+    const valid = () => this.focused() && generation === this.focusGeneration;
+    if (this.preferences.send) {
+      if (!this.clipboardReady) throw new Error('Clipboard redirection is unavailable. Check the Windows host policy or reconnect.');
+      if (this.syncPending && !await this.syncPending) return;
+      if (!valid()) return;
+      if (dropped) {
+        const files = await dropped;
+        if (!valid() || !files.length) return;
+        if (files.length > 1000) throw new Error('Drop up to 1,000 items at a time.');
+        this.lastText = null;
+        await this.files.offer(files);
+      } else if (!await this.syncLocalClipboard()) return;
+    } else if (dropped) throw new Error('Enable sending in Files & keys before dropping files.');
+    if (valid()) this.sendChord(codes);
+  }
+
+  startPaste(codes, dropped) {
+    if (this.pastePending) return;
+    this.pastePending = this.paste(codes, dropped).catch(error => {
+      if (!this.ended) this.onClipboardError?.(error);
+    }).finally(() => { this.pastePending = null; });
+  }
+
   async advertiseClipboard(send) {
+    if (this.clipTimedOut) throw new Error('Clipboard replies stalled. Use Files & keys → Reconnect to reset the channel.');
     if (this.clipAck) throw new Error('Waiting for Windows to acknowledge the previous clipboard update.');
     const ack = Promise.withResolvers();
     const finish = error => {
@@ -210,35 +307,52 @@ class IronRdpCanvasClient {
     this.clipAck = finish;
     // Replies carry no request ID. A late reply must retire this advertisement
     // before another paste can use the channel.
-    const timer = setTimeout(() => ack.reject(new Error('Windows did not acknowledge the clipboard update.')), 10000);
+    const timer = setTimeout(() => {
+      this.clipTimedOut = true;
+      this.clipAck = () => {
+        this.clipAck = null;
+        this.clipTimedOut = false;
+        this.lastText = null;
+        if (!this.ended) this.controls?.status('Clipboard available. Paste again.');
+      };
+      const message = 'No Windows clipboard reply. Reconnect from Files & keys if this persists.';
+      this.controls?.status(message);
+      ack.reject(Object.assign(new Error(message), { code: 'CLIPBOARD_TIMEOUT' }));
+    }, 10000);
     try {
       await Promise.all([ack.promise, Promise.resolve().then(send).catch(finish)]);
     } finally { clearTimeout(timer); }
   }
 
   async syncLocalClipboard(force = false) {
-    if (!this.session || !this.clipboardReady) return false;
+    if (!this.session || !this.clipboardReady || !this.preferences.send || !this.focused()) return false;
     if (this.syncPending) return this.syncPending;
     const session = this.session;
     const revision = this.files.revision;
+    const generation = this.focusGeneration;
+    const valid = () => this.focused() && this.preferences.send && this.focusGeneration === generation;
     this.syncPending = (async () => {
-      if (await this.files.offer()) {
+      if (await this.files.offer(undefined, valid)) {
         this.lastText = null;
         return true;
       }
       if (this.session !== session || revision !== this.files.revision) return false;
-      const text = this.readClipboard();
-      if (!force && text === this.lastText) return true;
+      const { text, html, png } = this.io.content ? await this.io.content() : { text: this.readClipboard() };
+      if (!valid() || revision !== this.files.revision) return false;
+      if (!text && !html && !png) return true;
+      if (!force && !png && !html && text === this.lastText) return true;
       const clipboard = new ClipboardData();
       try {
         if (text) clipboard.addText('text/plain', text);
+        if (html) clipboard.addText('text/html', html);
+        if (png) clipboard.addBinary('image/png', new Uint8Array(png));
         await this.advertiseClipboard(() => session.onClipboardPaste(clipboard));
         if (revision !== this.files.revision || session !== this.session) return false;
-        this.lastText = text;
+        this.lastText = html || png ? null : text;
         return true;
       } finally { clipboard.free(); }
     })().catch(error => {
-      if (!this.ended) this.onClipboardError?.(error);
+      if (valid()) this.onClipboardError?.(error);
       return false;
     }).finally(() => { this.syncPending = null; });
     return this.syncPending;
@@ -250,7 +364,9 @@ class IronRdpCanvasClient {
     let mouseFrame = 0;
     let pendingMousePosition = null;
     let lastMousePosition = '';
-    let interceptedEscape = false;
+    this.controls = attachRdpControls(this);
+    this.files.onReady = label => this.controls?.ready(label);
+    this.syncKeyboardFocus();
     const clipboardKeys = new Set();
     const flushMouseMove = () => {
       mouseFrame = 0;
@@ -267,73 +383,91 @@ class IronRdpCanvasClient {
       listeners.push(() => canvas.removeEventListener(type, handler, options));
     };
     listen('keydown', (event) => {
-      if (event.code === 'Escape' && (interceptedEscape || this.onEscape?.())) {
-        interceptedEscape = true;
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
       event.preventDefault();
       event.stopPropagation();
-      const command = event.metaKey && /Mac/.test(navigator.platform);
-      if (command && !event.altKey && !event.shiftKey && ['KeyC', 'KeyX'].includes(event.code)) {
-        clipboardKeys.add(event.code);
-        if (!event.repeat) this.sendClipboardShortcut(event.code);
-        return;
-      }
-      if ((event.ctrlKey || command) && !event.altKey && !event.shiftKey && event.code === 'KeyV') {
-        clipboardKeys.add(event.code);
-        if (!event.repeat && !this.pastePending) {
-          this.pastePending = (async () => {
-            if (this.clipboardReady) {
-              if (this.syncPending) await this.syncPending;
-              if (!await this.syncLocalClipboard()) return;
-            }
-            if (document.hasFocus() && document.activeElement === canvas) this.sendClipboardShortcut('KeyV');
-          })().finally(() => { this.pastePending = null; });
+      if (!this.focused()) return;
+      const code = event.code;
+      if (event.ctrlKey && event.altKey && ((event.shiftKey && code === 'F12') || code === 'End')) {
+        clipboardKeys.add(code);
+        if (!event.repeat) {
+          if (code === 'End') this.sendChord(['ControlLeft', 'AltLeft', 'Delete']);
+          else { this.release(); this.onEscape?.(); }
         }
         return;
       }
-      if (/^(Meta|Control)(Left|Right)$/.test(event.code)) this.modifiers.add(event.code);
-      const scancode = SCANCODES[event.code];
-      if (scancode !== undefined) this.sendInput(DeviceEvent.keyPressed(scancode));
+      const paste = pasteChord(event);
+      if (paste) {
+        clipboardKeys.add(code);
+        if (!event.repeat) this.startPaste(paste);
+        return;
+      }
+      if (event.metaKey && /Mac/.test(navigator.platform) && !event.altKey && !event.shiftKey && ['KeyC', 'KeyX', 'KeyA', 'KeyZ', 'KeyS', 'KeyF'].includes(code)) {
+        clipboardKeys.add(code);
+        if (!event.repeat) this.sendChord(['ControlLeft', code]);
+        return;
+      }
+      if (!this.lockState && event.getModifierState && !['CapsLock', 'NumLock', 'ScrollLock'].includes(code)) {
+        this.session?.synchronizeLockKeys?.(...['ScrollLock', 'NumLock', 'CapsLock', 'KanaMode'].map(k => event.getModifierState(k)));
+        this.lockState = true;
+      }
+      if (/^(Meta|Control|Shift|Alt)(Left|Right)$/.test(code)) this.modifiers.add(code);
+      if (SCANCODES[code] !== undefined) this.sendInput(DeviceEvent.keyPressed(SCANCODES[code]));
+      else if (event.key && [...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        this.sendInput(DeviceEvent.unicodePressed(event.key));
+        this.sendInput(DeviceEvent.unicodeReleased(event.key));
+      }
     });
-    listen('keyup', (event) => {
-      this.modifiers.delete(event.code);
-      if (clipboardKeys.delete(event.code)) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-      if (event.code === 'Escape' && interceptedEscape) {
-        interceptedEscape = false;
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
+    listen('keyup', event => {
       event.preventDefault();
       event.stopPropagation();
+      this.modifiers.delete(event.code);
+      if (clipboardKeys.delete(event.code)) return;
       const scancode = SCANCODES[event.code];
       if (scancode !== undefined) this.sendInput(DeviceEvent.keyReleased(scancode));
     });
-    listen('mousemove', (event) => {
-      if (!this.session) return;
-      const rect = canvas.getBoundingClientRect();
-      const x = Math.max(0, Math.min(canvas.width - 1, Math.round((event.clientX - rect.left) * canvas.width / rect.width)));
-      const y = Math.max(0, Math.min(canvas.height - 1, Math.round((event.clientY - rect.top) * canvas.height / rect.height)));
-      pendingMousePosition = { x, y };
+    listen('dragover', event => {
+      if (![...event.dataTransfer.types].includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = this.allowFiles && this.preferences.send && !this.pastePending ? 'copy' : 'none';
+    });
+    listen('drop', event => {
+      event.preventDefault();
+      if (!this.allowFiles || !this.isActive() || this.pastePending || !this.preferences.send || !this.clipboardReady) {
+        this.notify?.('Check clipboard redirection and wait for any pending paste.');
+        return;
+      }
+      // The drop itself supplies the clipboard. Do not advertise the old local selection on focus.
+      this.dropping = true;
+      try { this.focus(); } finally { this.dropping = false; }
+      const files = readDrop(event.dataTransfer);
+      files.catch(() => {}); // Traversal can fail while another clipboard update is finishing.
+      this.startPaste(['ControlLeft', 'KeyV'], files);
+    });
+    const buttons = new Set();
+    listen('pointermove', event => {
+      pendingMousePosition = remotePoint(canvas, event);
       if (!mouseFrame) mouseFrame = requestAnimationFrame(flushMouseMove);
     });
-    listen('mousedown', (event) => {
+    listen('pointerdown', event => {
       event.preventDefault();
-      canvas.focus();
+      this.focus();
       if (event.button === 2) this.syncLocalClipboard();
+      canvas.setPointerCapture?.(event.pointerId);
+      pendingMousePosition = remotePoint(canvas, event);
       flushMouseMove();
+      buttons.add(event.button);
       this.sendInput(DeviceEvent.mouseButtonPressed(event.button));
     });
-    listen('mouseup', (event) => {
+    listen('pointerup', event => {
       event.preventDefault();
+      pendingMousePosition = remotePoint(canvas, event);
+      flushMouseMove();
+      buttons.delete(event.button);
       this.sendInput(DeviceEvent.mouseButtonReleased(event.button));
+    });
+    listen('lostpointercapture', () => {
+      for (const button of buttons) this.sendInput(DeviceEvent.mouseButtonReleased(button));
+      buttons.clear();
     });
     listen('wheel', (event) => {
       event.preventDefault();
@@ -341,20 +475,38 @@ class IronRdpCanvasClient {
       if (event.deltaX) this.sendInput(DeviceEvent.wheelRotations(false, event.deltaX > 0 ? -1 : 1, WHEEL_LINE));
     }, { passive: false });
     listen('contextmenu', (event) => event.preventDefault());
-    const syncFocusedClipboard = () => {
-      if (document.activeElement === canvas) this.syncLocalClipboard();
-    };
-    window.addEventListener('focus', syncFocusedClipboard);
-    listeners.push(() => window.removeEventListener('focus', syncFocusedClipboard));
-    listen('focus', syncFocusedClipboard);
-    listen('blur', () => {
-      this.modifiers.clear();
+    const onFocus = this.syncKeyboardFocus;
+    const onBlur = () => {
+      this.focusGeneration++;
+      this.release();
       clipboardKeys.clear();
-      try { this.session?.releaseAllInputs(); } catch {}
+      buttons.clear();
+      this.wasFocused = false;
+      this.capture = false;
+      window.deployerx?.setRdpKeyboardFocus?.(false);
+    };
+    listen('focus', onFocus);
+    listen('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    const removeKey = window.deployerx?.onVncKey?.(({ code, down }) => {
+      if (!this.capture || !this.focused() || !SCANCODES[code]) return;
+      if (code.startsWith('Meta')) {
+        if (down) this.modifiers.add(code);
+        else this.modifiers.delete(code);
+      }
+      this.sendInput(down ? DeviceEvent.keyPressed(SCANCODES[code]) : DeviceEvent.keyReleased(SCANCODES[code]));
     });
+    const removeError = window.deployerx?.onVncKeyboardError?.(message => this.notify?.(message));
     this.inputCleanup = () => {
+      onBlur();
+      this.controls?.dispose();
+      removeKey?.();
+      removeError?.();
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
       if (mouseFrame) cancelAnimationFrame(mouseFrame);
-      listeners.splice(0).forEach((remove) => remove());
+      listeners.splice(0).forEach(remove => remove());
     };
   }
 
@@ -374,6 +526,20 @@ class IronRdpCanvasClient {
     builder.renderCanvas(this.canvas);
     builder.extension(enableCredssp(true));
     builder.extension(displayControl(true));
+    builder.extension(monitorLayoutCallback(monitors => {
+      if (this.ended) return;
+      this.displays = monitors.map((monitor, index) => ({ ...monitor, id: String(index + 1) }));
+      this.selectedDisplayId = 'all';
+      this.onDisplaysChanged?.(this.displays, 'all');
+      this.fitDisplay();
+    }));
+    if (this.preferences.monitors === 'dual') {
+      const width = Math.min(4096, initialSize.width) & ~1;
+      const height = Math.min(2160, initialSize.height);
+      builder.extension(monitorLayout([0, 1].map(i => ({
+        left: i * width, top: 0, right: (i + 1) * width - 1, bottom: height - 1, primary: i === 0
+      }))));
+    }
     if (domain) builder.serverDomain(domain);
     builder.setCursorStyleCallbackContext(this.canvas);
     builder.setCursorStyleCallback((style) => { this.canvas.style.cursor = style || 'default'; });
@@ -385,13 +551,13 @@ class IronRdpCanvasClient {
     for (const extension of this.clipboardEvents.getBuilderExtensions()) builder.extension(extension);
     this.files.register((name, callback) => builder.extension(fileCallbacks[name](callback)));
     builder.remoteClipboardChangedCallback((clipboardData) => {
-      if (this.ended) return;
-      const text = textFromClipboardData(clipboardData);
-      if (typeof text === 'string') {
-        this.files.invalidate();
-        this.writeClipboard(text);
-        this.lastText = text;
-      }
+      if (!this.focused() || !this.preferences.receive) return;
+      const content = clipboardContent(clipboardData);
+      if (content.text == null && !content.png && !content.html) return;
+      this.files.invalidate();
+      this.lastText = content.png || content.html ? null : content.text;
+      if (this.io['write-content']) this.io['write-content'](content).catch(error => this.onClipboardError?.(error));
+      else if (typeof content.text === 'string') this.writeClipboard(content.text);
     });
     builder.forceClipboardUpdateCallback(() => {
       this.clipboardReady = true;
@@ -425,8 +591,42 @@ class IronRdpCanvasClient {
     }
   }
 
+  selectDisplay(id) {
+    if (id !== 'all' && !this.displays.some(display => display.id === id)) return false;
+    this.selectedDisplayId = id;
+    this.fitDisplay();
+    this.onDisplaysChanged?.(this.displays, id);
+    this.focus();
+    return true;
+  }
+
+  fitDisplay() {
+    const canvas = this.canvas;
+    const selected = this.displays.find(display => display.id === this.selectedDisplayId);
+    if (!selected) {
+      canvas.style.transform = '';
+      canvas.style.clipPath = '';
+      return;
+    }
+    const viewport = canvas.parentElement.getBoundingClientRect();
+    const width = selected.right - selected.left + 1;
+    const height = selected.bottom - selected.top + 1;
+    const x = selected.left - Math.min(...this.displays.map(display => display.left));
+    const y = selected.top - Math.min(...this.displays.map(display => display.top));
+    const fit = Math.min(viewport.width / canvas.width, viewport.height / canvas.height);
+    if (!fit) return;
+    const scale = Math.min(viewport.width / width, viewport.height / height);
+    const dx = (canvas.width / 2 - x - width / 2) * scale;
+    const dy = (canvas.height / 2 - y - height / 2) * scale;
+    canvas.style.transform = 'translate(' + dx + 'px,' + dy + 'px) scale(' + scale / fit + ')';
+    const left = (viewport.width - canvas.width * fit) / 2 + x * fit;
+    const top = (viewport.height - canvas.height * fit) / 2 + y * fit;
+    canvas.style.clipPath = 'inset(' + [top, viewport.width - left - width * fit, viewport.height - top - height * fit, left].map(n => n + 'px').join(' ') + ')';
+  }
+
   resize() {
     if (!this.session) return;
+    if (this.displays.length > 1) return this.fitDisplay();
     const size = canvasSize(this.canvas);
     const requestedSize = `${size.width}:${size.height}`;
     if (requestedSize === this.lastRequestedSize) return;
@@ -452,6 +652,8 @@ class IronRdpCanvasClient {
     this.firstFrameTimer = 0;
     this.inputCleanup?.();
     this.inputCleanup = null;
+    this.selectedDisplayId = 'all';
+    this.fitDisplay();
     this.renderCleanup?.();
     this.renderCleanup = null;
     this.session = null;

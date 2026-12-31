@@ -20,8 +20,7 @@ test('wires About navigation, version metadata, and allowlisted external destina
   assert.match(html, /data-settings-tab="about"/);
   assert.match(html, /data-settings-panel="about"/);
   assert.match(html, /id="aboutAppVersion"/);
-  assert.doesNotMatch(html, /data-settings-tab="database"/);
-  const backupPanel = html.match(/id="settingsBackupPanel"[\s\S]*?(?=<section id="settingsDatabasePanel")/)?.[0] || '';
+  const backupPanel = html.match(/id="settingsBackupPanel"[\s\S]*?(?=<section id="settingsIntegrationsPanel")/)?.[0] || '';
   const aboutPanel = html.match(/id="settingsAboutPanel"[\s\S]*?(?=<\/div>\s*<\/section>\s*<\/div>\s*<\/div>\s*<button id="logoutButton")/)?.[0] || '';
   assert.ok(backupPanel.indexOf('backup-history-card') < backupPanel.indexOf('backup-account-card'));
   assert.match(styles, /\.backup-settings-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) minmax\(360px, 440px\)/s);
@@ -29,7 +28,7 @@ test('wires About navigation, version metadata, and allowlisted external destina
   assert.match(aboutPanel, /class="settings-card app-update-card about-update-card"/);
   assert.match(aboutPanel, /id="appUpdateOpenReleasesButton"/);
   assert.match(aboutPanel, /id="appUpdateCheckButton"/);
-  assert.match(renderer, /'theme', 'about'/);
+  assert.match(renderer, /'notifications', 'about'/);
   assert.match(renderer, /openExternalUrl\(button\.dataset\.aboutExternal\)/);
   assert.match(preload, /app:open-external-url/);
   assert.match(main, /https:\/\/everythingx\.in\//);
@@ -64,7 +63,7 @@ test('renders responsive product and company information in Settings', async (co
   }
 });
 
-test('keeps Theme and About panels inside the live Settings content region', async (context) => {
+test('keeps Notifications and About panels inside the live Settings content region', async (context) => {
   const outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'deployerx-settings-runtime-'));
   context.after(async () => { await fs.rm(outputDirectory, { recursive: true, force: true }); });
   const fixturePath = path.join(__dirname, 'settings-runtime-fixture.js');
@@ -72,8 +71,8 @@ test('keeps Theme and About panels inside the live Settings content region', asy
   const { result, consoleMessages } = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
 
   assert.deepEqual(consoleMessages, []);
-  assert.deepEqual(result.contentChildren.slice(-2), ['settingsThemePanel', 'settingsAboutPanel']);
-  for (const panel of [result.theme, result.about]) {
+  assert.deepEqual(result.contentChildren.slice(-2), ['settingsNotificationsPanel', 'settingsAboutPanel']);
+  for (const panel of [result.notifications, result.about]) {
     assert.equal(panel.teamHidden, false);
     assert.equal(panel.activeNav, 1);
     assert.equal(panel.activePanels, 1);

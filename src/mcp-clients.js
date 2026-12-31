@@ -66,14 +66,6 @@ async function findCommand(commands = [], lookup = commandCandidates) {
   for (const command of commands) {
     try {
       const candidates = await lookup(command);
-      if (process.platform === 'win32' && command === 'codex') {
-        const packagedCli = candidates.find((item) => /\\app\\resources\\codex\.exe$/i.test(item));
-        const packageRoot = packagedCli ? path.dirname(path.dirname(path.dirname(packagedCli))) : '';
-        const packagedLogo = packageRoot ? path.join(packageRoot, 'assets', 'Square44x44Logo.png') : '';
-        if (packagedLogo && await exists(packagedLogo)) return packagedLogo;
-        const packagedApp = packagedCli ? path.join(path.dirname(path.dirname(packagedCli)), 'Codex.exe') : '';
-        if (packagedApp && await exists(packagedApp)) return packagedApp;
-      }
       const candidate = candidates[0];
       if (candidate) return candidate;
     } catch { /* Continue through supported command names. */ }
@@ -125,21 +117,15 @@ async function findKnownInstall(definition, lookup) {
   return findCommand(definition.commands, lookup);
 }
 
-async function findExtensionAsset(prefixes = []) {
+async function hasClientExtension(prefixes = []) {
+  if (!prefixes.length) return false;
   const roots = ['.vscode', '.cursor', '.windsurf'].map((folder) => path.join(os.homedir(), folder, 'extensions'));
   for (const root of roots) {
     let entries = [];
     try { entries = await fs.readdir(root, { withFileTypes: true }); } catch { continue; }
-    const match = entries.find((entry) => entry.isDirectory() && prefixes.some((prefix) => entry.name.toLowerCase().startsWith(prefix)));
-    if (!match) continue;
-    const extensionPath = path.join(root, match.name);
-    try {
-      const manifest = JSON.parse(await fs.readFile(path.join(extensionPath, 'package.json'), 'utf8'));
-      const iconPath = manifest.icon ? path.join(extensionPath, manifest.icon) : '';
-      return { installPath: extensionPath, iconPath: iconPath && await exists(iconPath) ? iconPath : '' };
-    } catch { return { installPath: extensionPath, iconPath: '' }; }
+    if (entries.some(entry => entry.isDirectory() && prefixes.some(prefix => entry.name.toLowerCase().startsWith(prefix)))) return true;
   }
-  return { installPath: '', iconPath: '' };
+  return false;
 }
 
 async function configConnected(definition, configPath) {
@@ -256,8 +242,8 @@ async function listMcpClients() {
       findKnownInstall(definition, lookup),
       findCommandRunner(definition.commands, lookup)
     ]);
-    const extension = await findExtensionAsset(definition.extensionPrefixes);
-    const installed = configExists || Boolean(executablePath || commandRunner.commandPath || extension.installPath);
+    const installed = configExists || Boolean(executablePath || commandRunner.commandPath)
+      || await hasClientExtension(definition.extensionPrefixes);
     return {
       id: definition.id,
       name: definition.name,
@@ -266,8 +252,7 @@ async function listMcpClients() {
       format: definition.format,
       installed,
       connected: installed && await configConnected(definition, configPath),
-      ...commandRunner,
-      iconPath: extension.iconPath || executablePath || ''
+      ...commandRunner
     };
   }));
   return clients.filter((client) => client.installed);

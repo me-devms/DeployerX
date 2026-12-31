@@ -137,7 +137,7 @@
   .tech-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tech-grid > div { min-height: 104px; grid-template-columns: 36px minmax(0, 1fr); gap: 2px 10px; padding: 14px; }
   .tech-grid .tech-logo { width: 36px; height: 36px; }
-  .tech-grid .tech-logo img { width: 25px; height: 25px; }
+  .tech-grid .tech-logo :is(img, svg) { width: 25px; height: 25px; }
   .tech-grid strong { font-size: 13px; }
   .tech-grid small { font-size: 9px; }
   .technical-note { align-items: flex-start; }

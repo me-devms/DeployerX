@@ -1,7 +1,10 @@
 name: Build all platforms
-run-name: Build all platforms ${{ inputs.version }}
+run-name: Build all platforms ${{ inputs.version || github.ref_name }}
 
 on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
     inputs:
       version:
@@ -21,8 +24,18 @@ jobs:
   auth-preflight:
     name: Verify packaged authentication
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve release version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-${GITHUB_REF_NAME#v}}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a version such as 1.2.3' >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -53,14 +66,16 @@ jobs:
           node -e "require('fs').writeFileSync('firebase.config.json', Buffer.from(process.env.FIREBASE_CONFIG_JSON_BASE64, 'base64'))"
           node scripts/validate-firebase-config.js firebase.config.json --require-google
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Set package version
         shell: pwsh
         env:
-          BUILD_VERSION: ${{ inputs.version }}
+          BUILD_VERSION: ${{ needs.auth-preflight.outputs.version }}
         run: node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json')); p.version=process.env.BUILD_VERSION; fs.writeFileSync('package.json', JSON.stringify(p,null,2)+'\n')"
       - name: Build Windows setup and portable packages
         run: npm run package:win:app
+      - name: Verify Windows update manifest and installer
+        run: node scripts/check-windows-update.cjs
       - name: Verify packaged authentication configuration
         shell: pwsh
         run: node scripts/validate-firebase-config.js dist/win-unpacked/resources/firebase.config.json --require-google
@@ -92,10 +107,10 @@ jobs:
           node -e "require('fs').writeFileSync('firebase.config.json', Buffer.from(process.env.FIREBASE_CONFIG_JSON_BASE64, 'base64'))"
           node scripts/validate-firebase-config.js firebase.config.json --require-google
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Set package version
         env:
-          BUILD_VERSION: ${{ inputs.version }}
+          BUILD_VERSION: ${{ needs.auth-preflight.outputs.version }}
         run: node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json')); p.version=process.env.BUILD_VERSION; fs.writeFileSync('package.json', JSON.stringify(p,null,2)+'\n')"
       - name: Build Linux packages
         run: npm run package:linux
@@ -139,10 +154,10 @@ jobs:
       - name: Install dependencies
         env:
           npm_config_arch: ${{ matrix.arch }}
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Set package version
         env:
-          BUILD_VERSION: ${{ inputs.version }}
+          BUILD_VERSION: ${{ needs.auth-preflight.outputs.version }}
         run: node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json')); p.version=process.env.BUILD_VERSION; fs.writeFileSync('package.json', JSON.stringify(p,null,2)+'\n')"
       - name: Build macOS packages
         env:
@@ -187,8 +202,8 @@ jobs:
 
   release:
     name: Publish GitHub release
-    if: ${{ inputs.publish_release }}
-    needs: [windows, linux, mac]
+    if: ${{ (github.event_name == 'push' && !github.event.deleted) || inputs.publish_release }}
+    needs: [auth-preflight, windows, linux, mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -198,7 +213,7 @@ jobs:
       - name: Create or update release
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_VERSION: ${{ inputs.version }}
+          BUILD_VERSION: ${{ needs.auth-preflight.outputs.version }}
         shell: bash
         run: |
           tag="v${BUILD_VERSION}"
@@ -207,5 +222,5 @@ jobs:
             gh release edit "$tag" --title "DeployerX $tag" --repo "$GITHUB_REPOSITORY"
             gh release upload "$tag" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" "${files[@]}" --title "DeployerX $tag" --generate-notes --repo "$GITHUB_REPOSITORY"
+            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "DeployerX $tag" --generate-notes --repo "$GITHUB_REPOSITORY"
           fi

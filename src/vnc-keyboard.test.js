@@ -58,3 +58,27 @@ test('packaged-script invocation starts and shuts down its Windows hook without 
     await exited;
   } finally { keyboard.close(); }
 });
+
+test('renews focused system shortcuts across lease boundaries and stops on blur', { skip: process.platform !== 'win32' }, async t => {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill() {}
+  });
+  const writes = [];
+  child.stdin.on('data', data => writes.push(data.toString().trim()));
+  const keyboard = createVncKeyboard({
+    getNativeWindowHandle: () => Buffer.alloc(8), isFocused: () => true,
+    webContents: { setIgnoreMenuShortcuts() {} }
+  }, { spawnProcess: () => child });
+  t.after(() => keyboard.close());
+  keyboard.setEnabled(true);
+  child.stdout.write('ready\n');
+  const initial = writes.length;
+  await new Promise(resolve => setTimeout(resolve, 1300));
+  assert.ok(writes.length >= initial + 3);
+  assert.ok(writes.every(line => line === 'on'));
+  keyboard.setEnabled(false);
+  const count = writes.length;
+  await new Promise(resolve => setTimeout(resolve, 320));
+  assert.equal(writes.at(-1), 'off');
+  assert.equal(writes.length, count);
+});

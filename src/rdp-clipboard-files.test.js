@@ -116,3 +116,30 @@ test('rejects ambiguous, reserved and out-of-directory clipboard names before op
   }
   assert.throws(() => checkDescriptors([{ name: 'A', size: 1 }, { name: 'a', size: 1 }]), /duplicate/);
 });
+
+test('transfers folders and empty directories, publishes only roots, rejects traversal', async t => {
+  const { io, published, change } = await clipboardFixture(t);
+  const descriptors = [
+    { name: 'root', size: 0, isDirectory: true },
+    { name: 'empty', path: 'root', size: 0, isDirectory: true },
+    { name: 'nested', path: 'root', size: 0, isDirectory: true },
+    { name: 'content', path: 'root\\nested', size: 2 }
+  ];
+  for (const bad of ['..', 'root\\..', 'C:', '/absolute', 'missing']) {
+    assert.throws(() => checkDescriptors([...descriptors, { name: 'bad', path: bad, size: 1 }]));
+  }
+  const batch = await io.begin(descriptors, await io.version());
+  await io.append(batch, 3, 0, Buffer.from('ok'));
+  await io.publish(batch);
+  const root = published[0];
+  try {
+    assert.equal(published.length, 1);
+    assert.equal(await fs.readFile(path.join(root, 'nested', 'content'), 'utf8'), 'ok');
+    assert.deepEqual(await fs.readdir(path.join(root, 'empty')), []);
+    change([path.join(root, 'nested')]);
+    const { files } = await io.local();
+    assert.equal(files[0].isDirectory, true);
+    assert.equal(files[1].path, 'nested');
+    await io.release([files[1].id]);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});

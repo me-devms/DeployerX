@@ -5,6 +5,7 @@ const { createInterface } = require('readline');
 
 const KEYS = {
   91: [0xffeb, 'MetaLeft'], 92: [0xffec, 'MetaRight'],
+  68: [0x64, 'KeyD'], 69: [0x65, 'KeyE'], 82: [0x72, 'KeyR'],
   44: [0xff61, 'PrintScreen'], 9: [0xff09, 'Tab'],
   115: [0xffc1, 'F4'], 27: [0xff1b, 'Escape'], 32: [0x20, 'Space']
 };
@@ -15,6 +16,7 @@ function createVncKeyboard(window, { onKey, onError, spawnProcess = spawn } = {}
   let ready = false;
   let failed = false;
   let startupTimer;
+  let renewal;
   const pressed = new Map();
   const release = () => {
     for (const value of pressed.values()) onKey({ keysym: value[0], code: value[1], down: false });
@@ -24,6 +26,7 @@ function createVncKeyboard(window, { onKey, onError, spawnProcess = spawn } = {}
     if (child?.stdin.writable) child.stdin.write(enabled && window.isFocused() ? 'on\n' : 'off\n');
   };
   const stopCapture = () => {
+    clearInterval(renewal);
     enabled = false;
     ready = false;
     clearTimeout(startupTimer);
@@ -37,7 +40,13 @@ function createVncKeyboard(window, { onKey, onError, spawnProcess = spawn } = {}
     setEnabled(value) {
       enabled = Boolean(value);
       window.webContents.setIgnoreMenuShortcuts(enabled);
+      clearInterval(renewal);
       if (!enabled) release();
+      // Windows expires capture after a second if the UI stops responding.
+      if (enabled && !failed && process.platform === 'win32') {
+        renewal = setInterval(() => { if (ready) write(); }, 250);
+        renewal.unref();
+      }
       if (enabled && !child && !failed && process.platform === 'win32') {
         const handle = window.getNativeWindowHandle();
         const hwnd = handle.length === 8 ? handle.readBigUInt64LE().toString() : String(handle.readUInt32LE());
@@ -49,6 +58,7 @@ function createVncKeyboard(window, { onKey, onError, spawnProcess = spawn } = {}
         const report = () => {
           if (failed || child !== startedChild) return;
           failed = true;
+          clearInterval(renewal);
           clearTimeout(startupTimer);
           child?.kill();
           release();

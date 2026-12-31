@@ -17,14 +17,10 @@ test('uses one shared confirmation dialog across renderer actions', async () => 
   assert.doesNotMatch(source, /\b(?:window\.)?confirm\s*\(/, 'native browser confirmations are not used');
 });
 
-test('keeps the shared confirmation dialog compact and keyboard accessible', async () => {
-  const [styles, source] = await Promise.all([
-    fs.readFile(path.join(rendererDirectory, 'styles.css'), 'utf8'),
-    fs.readFile(path.join(rendererDirectory, 'renderer.js'), 'utf8')
-  ]);
-
-  assert.match(styles, /\.confirm-card \{\s+width: min\(408px, calc\(100vw - 32px\)\);/, 'compact dialog width');
-  assert.match(styles, /\.confirm-card \.modal-footer \{[\s\S]*?border-top: 0;[\s\S]*?background: transparent;/, 'integrated action area');
-  assert.match(source, /confirmModalFocusOrigin/, 'focus is restored to the invoking control');
-  assert.match(source, /els\.confirmModal\.addEventListener\('keydown'/, 'dialog owns its keyboard behavior');
+test('keeps the shared prompt layout, cancellation and focus behavior in both themes', async () => {
+  const { execFile } = require('node:child_process');
+  const { promisify } = require('node:util');
+  await promisify(execFile)(require('electron'), [path.join(rendererDirectory, 'action-prompt-ui-fixture.js')], {
+    windowsHide: true, timeout: 60000
+  });
 });

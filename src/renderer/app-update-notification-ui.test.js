@@ -8,26 +8,14 @@ const { promisify } = require('node:util');
 
 const execFileAsync = promisify(execFile);
 
-test('connects automatic updates to the header action and notification bell', async () => {
-  const [html, renderer, styles, workflow] = await Promise.all([
-    fs.readFile(path.join(__dirname, 'index.html'), 'utf8'),
-    fs.readFile(path.join(__dirname, 'renderer.js'), 'utf8'),
-    fs.readFile(path.join(__dirname, 'styles.css'), 'utf8'),
-    fs.readFile(path.join(__dirname, '..', '..', '.github', 'workflows', 'build-all.yml'), 'utf8')
-  ]);
-
-  assert.match(html, /id="topUpdateButton"[\s\S]*?id="emergencyStopButton"/);
-  assert.match(renderer, /renderTopUpdateAction\(\);[\s\S]*?renderTopNotificationsMenu\(\);/);
-  assert.match(renderer, /\['available', 'downloading', 'downloaded', 'manual-update'\]\.includes\(update\.status\)/);
-  assert.match(renderer, /topUpdateButtonLabel\.textContent = 'Update now'/);
-  assert.match(renderer, /action: update\.status === 'downloaded' \? 'install-update' : 'updates'/);
-  assert.match(renderer, /action === 'install-update'\) installAppUpdate\(\)/);
-  assert.match(renderer, /action === 'updates'\) setSettingsTab\('about'\)/);
-  assert.match(styles, /\.top-update-action\[data-status="downloading"\][\s\S]*?animation: button-spin/);
+test('publishes the Windows update files with versioned releases', async () => {
+  const workflow = await fs.readFile(path.join(__dirname, '..', '..', '.github', 'workflows', 'build-all.yml'), 'utf8');
+  const { on, jobs } = require('js-yaml').load(workflow);
+  assert.ok(on.push.tags.length && on.workflow_dispatch);
+  assert.ok(jobs.windows.steps.some(step => step.run === 'node scripts/check-windows-update.cjs'));
   assert.match(workflow, /-name 'latest\.yml'/);
   assert.match(workflow, /-name '\*\.exe\.blockmap'/);
 });
-
 test('keeps the update action usable without crowding topbar controls', async (context) => {
   const outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'deployerx-update-header-'));
   context.after(async () => { await fs.rm(outputDirectory, { recursive: true, force: true }); });
@@ -41,6 +29,9 @@ test('keeps the update action usable without crowding topbar controls', async (c
   assert.deepEqual(results.map((result) => result.viewport.width), [1440, 1100, 880]);
   for (const result of results) {
     assert.equal(result.updateVisible, true, `${result.name} update action hidden`);
+    assert.equal(result.besideSearch, true, `${result.name} button outside search and bell`);
+    assert.equal(result.label, { desktop: 'Update Now', laptop: 'Updating 64%', wrapped: 'Install Now' }[result.name]);
+    assert.equal(result.inbox, result.label);
     assert.equal(result.controlsInsideViewport, true, `${result.name} topbar control clipped`);
     assert.equal(result.controlsOverlap, false, `${result.name} topbar controls overlap`);
     assert.equal(result.documentOverflowX, false, `${result.name} horizontal overflow`);

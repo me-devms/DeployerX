@@ -1,14 +1,29 @@
 node_modules/
 dist/
 
+# Local tools, drafts and verification logs
+/.idea/
+/.unlazy/
+/.wrangler/
+/GATES.md
+/design/
+/DeployerX Website/PLAN.md
+/scripts/sync-preview-controls.cjs
+*.log
+.DS_Store
+Thumbs.db
+
+# Private configuration and local workspace data
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 firebase.config.json
 *-firebase-adminsdk-*.json
 
-# Local release and database development files
-/package-lock.json
-/DeployerX DB Manager/
+# Local release files
 /documentation/
-/native/deployerx-db-host/
 /LANDING_PAGE_BRIEF.md
 /build-exe.bat
-/.gitmodules

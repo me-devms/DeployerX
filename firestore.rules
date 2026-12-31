@@ -21,7 +21,10 @@ service cloud.firestore {
     function isTeamMember(teamId) {
       return signedIn()
         && teamExists(teamId)
-        && exists(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid));
+        && exists(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid))
+        && (member(teamId).data.get('accessMethod', 'manual') != 'google'
+          || (request.auth.token.firebase.sign_in_provider == 'google.com'
+            && isInviteInboxOwner(member(teamId).data.emailLower)));
     }
 
     function isActiveTeamMember(teamId) {
@@ -38,7 +41,10 @@ service cloud.firestore {
     }
 
     function memberPermissions(teamId) {
-      let data = member(teamId).data;
+      return permissionsFor(member(teamId).data);
+    }
+
+    function permissionsFor(data) {
       return data.get('permissions', data.role == 'admin' ? [
         'server.view', 'server.create', 'server.update', 'server.delete',
         'server.command.execute', 'server.terminal.open', 'workspace.settings.update',
@@ -96,30 +102,72 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/teams/$(teamId)).data.ownerUid == request.auth.uid;
     }
 
-    function inviteMatchesUser(teamId, inviteId) {
-      return signedIn()
-        && request.auth.token.email != null
-        && exists(/databases/$(database)/documents/teams/$(teamId)/invites/$(inviteId))
-        && get(/databases/$(database)/documents/teams/$(teamId)/invites/$(inviteId)).data.emailLower == request.auth.token.email;
+    function issuerCanStillGrant(teamId, invite) {
+      let issuer = get(/databases/$(database)/documents/teams/$(teamId)/members/$(invite.invitedBy)).data;
+      let permissions = permissionsFor(issuer);
+      let servers = issuer.get('serverIds', ['*']);
+      let modules = issuer.get('visibleModules', ['*']);
+      return issuer.get('suspended', false) == false
+        && issuer.get('mustChangePassword', false) == false
+        && permissions.hasAny(['members.invite'])
+        && (invite.role != 'admin' || permissions.hasAny(['members.promote']))
+        && invite.permissions.hasOnly(permissions)
+        && invite.blockedCommands.hasAll(issuer.get('blockedCommands', []))
+        && (servers.hasAny(['*']) || invite.serverIds.hasOnly(servers))
+        && (modules.hasAny(['*']) || invite.visibleModules.hasOnly(modules));
     }
 
-    function inviteResourceMatchesUser() {
-      return signedIn()
-        && request.auth.token.email != null
-        && resource.data.emailLower == request.auth.token.email;
+    function inviteMatchesUser(teamId, inviteId) {
+      let path = /databases/$(database)/documents/teams/$(teamId)/invites/$(inviteId);
+      let invite = get(path).data;
+      let consumed = getAfter(path).data;
+      return teamExists(teamId)
+        && invite.status == 'pending'
+        && invite.teamId == teamId
+        && invite.id == inviteId
+        && isInviteInboxOwner(invite.emailLower)
+        && request.resource.data.get('accessMethod', 'manual') == invite.get('accessMethod', 'manual')
+        && (invite.get('accessMethod', 'manual') == 'manual' || (
+          invite.accessMethod == 'google'
+          && request.auth.token.firebase.sign_in_provider == 'google.com'
+          && inviteId == 'google_' + teamId + '_' + invite.emailLower
+          && (get(/databases/$(database)/documents/teams/$(teamId)).data.ownerUid == invite.invitedBy
+            || issuerCanStillGrant(teamId, invite))
+        ))
+        && consumed.status == 'accepted'
+        && consumed.acceptedBy == request.auth.uid;
     }
 
     function isInviteInboxOwner(emailLower) {
       return signedIn()
-        && request.auth.token.email != null
-        && request.auth.token.email == emailLower;
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == emailLower;
     }
 
-    function canWriteInviteInbox(emailLower) {
+    function canIssueInvite(teamId, inviteId) {
+      let data = request.resource.data;
+      return hasTeamPermission(teamId, 'members.invite')
+        && data.status == 'pending'
+        && data.emailLower is string
+        && data.emailLower == data.emailLower.lower()
+        && data.teamId == teamId && data.id == inviteId
+        && (data.emailLower.matches('^[^@/]+@(gmail|googlemail)[.]com$')
+          ? (data.get('accessMethod', '') == 'google' && data.invitedBy == request.auth.uid
+            && inviteId == 'google_' + teamId + '_' + data.emailLower)
+          : data.get('accessMethod', 'manual') == 'manual')
+        && canAssignAccess(teamId);
+    }
+
+    function canWriteInviteInbox(emailLower, inviteId) {
+      let teamId = request.resource.data.teamId;
+      let invite = getAfter(/databases/$(database)/documents/teams/$(teamId)/invites/$(inviteId)).data;
       return signedIn()
         && request.resource.data.emailLower == emailLower
-        && request.resource.data.teamId is string
-        && hasTeamPermission(request.resource.data.teamId, 'members.invite');
+        && request.resource.data.id == inviteId
+        && invite.emailLower == emailLower && invite.status == 'pending'
+        && request.resource.data.get('accessMethod', 'manual') == invite.get('accessMethod', 'manual')
+        && hasTeamPermission(teamId, 'members.invite');
     }
 
     function isTeamOwnerDocument(teamId, uid) {
@@ -131,6 +179,11 @@ service cloud.firestore {
     function acceptingOwnInvite(teamId, uid) {
       return isSelf(uid)
         && request.resource.data.acceptedInviteId is string
+        && request.resource.data.role in ['member', 'admin']
+        && isInviteInboxOwner(request.resource.data.emailLower)
+        && request.resource.data.email.lower() == request.resource.data.emailLower
+        && request.resource.data.get('suspended', false) == false
+        && request.resource.data.get('mustChangePassword', false) == false
         && inviteMatchesUser(teamId, request.resource.data.acceptedInviteId);
     }
 
@@ -248,29 +301,21 @@ service cloud.firestore {
       }
 
       match /invites/{inviteId} {
-        allow read: if hasTeamPermission(teamId, 'members.invite') || inviteResourceMatchesUser();
-        allow create: if hasTeamPermission(teamId, 'members.invite')
-          && request.resource.data.status == 'pending'
-          && request.resource.data.emailLower is string
-          && canAssignAccess(teamId);
+        allow read: if hasTeamPermission(teamId, 'members.invite') || isInviteInboxOwner(resource.data.emailLower);
+        allow create: if canIssueInvite(teamId, inviteId);
         allow delete: if hasTeamPermission(teamId, 'members.invite');
-        allow update: if inviteResourceMatchesUser()
+        allow update: if (isInviteInboxOwner(resource.data.emailLower)
             && resource.data.status == 'pending'
-            && request.resource.data.emailLower == resource.data.emailLower
-            && request.resource.data.role == resource.data.role
-            && request.resource.data.permissions == resource.data.permissions
-            && request.resource.data.blockedCommands == resource.data.blockedCommands
-            && (
-              (resource.data.visibleModules is list && request.resource.data.visibleModules == resource.data.visibleModules)
-              || (!resource.data.keys().hasAny(['visibleModules']) && request.resource.data.visibleModules == ['*'])
-            )
-            && (
-              (resource.data.serverIds is list && request.resource.data.serverIds == resource.data.serverIds)
-              || (!resource.data.keys().hasAny(['serverIds']) && request.resource.data.serverIds == ['*'])
-            )
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedAt', 'acceptedBy', 'updatedAt'])
             && request.resource.data.status == 'accepted'
             && request.resource.data.acceptedBy == request.auth.uid
-          ;
+            && !exists(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid)).data.acceptedInviteId == inviteId)
+          || (resource.data.status == 'accepted'
+            && resource.data.get('accessMethod', '') == 'google'
+            && request.resource.data.emailLower == resource.data.emailLower
+            && !exists(/databases/$(database)/documents/teams/$(teamId)/members/$(resource.data.acceptedBy))
+            && canIssueInvite(teamId, inviteId));
       }
 
       match /projects/{projectId} {
@@ -281,13 +326,13 @@ service cloud.firestore {
         allow delete: if hasTeamPermission(teamId, 'server.delete') && hasServerAccess(teamId, projectId);
       }
 
-      match /templates/{templateId} {
-        allow read, create, update: if isActiveTeamMember(teamId);
-        allow delete: if isActiveTeamMember(teamId) || isTeamOwner(teamId);
+      // Legacy data is only needed to clean up a deleted workspace.
+      match /templates/{recordId} {
+        allow list, delete: if isTeamOwner(teamId);
       }
 
       match /workspaceControlRecords/{recordId} {
-        allow read, create, update, delete: if isActiveTeamMember(teamId);
+        allow list, delete: if isTeamOwner(teamId);
       }
 
       match /auditLogs/{auditId} {
@@ -300,14 +345,12 @@ service cloud.firestore {
     }
 
     match /{path=**}/invites/{inviteId} {
-      allow read: if signedIn()
-        && request.auth.token.email != null
-        && resource.data.emailLower == request.auth.token.email;
+      allow read: if isInviteInboxOwner(resource.data.emailLower);
     }
 
     match /inviteInboxes/{emailLower}/items/{inviteId} {
       allow read: if isInviteInboxOwner(emailLower);
-      allow create, update: if canWriteInviteInbox(emailLower);
+      allow create, update: if canWriteInviteInbox(emailLower, inviteId);
       allow delete: if isInviteInboxOwner(emailLower)
         || (resource.data.teamId is string && hasTeamPermission(resource.data.teamId, 'members.invite'));
     }

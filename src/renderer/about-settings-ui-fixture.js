@@ -10,7 +10,9 @@ const VIEWPORTS = [
 
 async function prepareHtml(outputDirectory) {
   let html = await fs.readFile(path.join(__dirname, 'index.html'), 'utf8');
-  html = html.replace('./styles.css', pathToFileURL(path.join(__dirname, 'styles.css')).href);
+  for (const stylesheet of ['styles.css', 'workspace.css']) {
+    html = html.replace('./' + stylesheet, pathToFileURL(path.join(__dirname, stylesheet)).href);
+  }
   html = html.replaceAll('../../assets/deployerx-logo.png', pathToFileURL(path.join(__dirname, '..', '..', 'assets', 'deployerx-logo.png')).href);
   html = html.replaceAll('assets/everythingx-logo-transparent.png', pathToFileURL(path.join(__dirname, 'assets', 'everythingx-logo-transparent.png')).href);
   html = html.replace(/\s*<script[^>]+src="[^"]+"[^>]*><\/script>/g, '');
@@ -21,9 +23,10 @@ async function prepareHtml(outputDirectory) {
 
 function showAboutScript() {
   return `(() => {
-    document.documentElement.dataset.theme = 'light';
+    document.documentElement.dataset.theme = 'deployerx-light';
     document.getElementById('startupLoader')?.remove();
     document.querySelector('.app-shell')?.classList.remove('hidden');
+    document.querySelector('.app-shell')?.classList.add('full-page-view');
     document.querySelectorAll('.view').forEach((view) => view.classList.add('hidden'));
     document.getElementById('teamView').classList.remove('hidden');
     document.querySelectorAll('[data-settings-tab]').forEach((item) => item.classList.toggle('active', item.dataset.settingsTab === 'about'));
@@ -81,7 +84,13 @@ async function main() {
       await window.webContents.executeJavaScript(showAboutScript());
       await new Promise((resolve) => setTimeout(resolve, 80));
       const measurement = await window.webContents.executeJavaScript(measurementScript(viewport.name));
-      const image = await window.webContents.capturePage();
+      const image = await window.webContents.capturePage().catch(async (error) => {
+        // A hidden window can lose its first compositor frame immediately after a resize.
+        if (!error.message.includes('UnknownVizError')) throw error;
+        window.webContents.invalidate();
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return window.webContents.capturePage();
+      });
       const outputPath = path.join(outputDirectory, `about-settings-${viewport.name}.png`);
       await fs.writeFile(outputPath, image.toPNG());
       results.push({ ...measurement, outputPath });

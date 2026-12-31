@@ -1,22 +1,32 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell, Notification, safeStorage, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain: nativeIpc, shell, Notification, safeStorage, clipboard, nativeTheme } = require('electron');
+const { THEMES, isThemeId, themePreferenceId, resolveThemeId } = require('./renderer/themes');
+const { LocalCollaboration } = require('./local-collaboration');
+const { signInProvider, isGmail, verifiedGoogleEmail, googleGrantId, cloudInvitations, firestoreWrites } = require('./google-workspace-access');
+const { WorkspaceSessions } = require('./workspace-sessions');
+const { LocalIpc } = require('./local-ipc');
+const { WorkspaceHost } = require('./workspace-sharing');
+const { SharedDesktop } = require('./shared-workspace-client');
+const { LanHost, LanWindow, sessionActions } = require('./lan-workspace');
+const { connectionFor, requireAccess } = require('./local-access');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs/promises');
 const fsSync = require('fs');
 const crypto = require('crypto');
 const http = require('http');
-const https = require('https');
 const os = require('os');
 const net = require('net');
 const tls = require('tls');
-const { execFile, spawn } = require('child_process');
+const { execFile } = require('child_process');
 const { promisify } = require('util');
 const execFileAsync = promisify(execFile);
 const { autoUpdater } = require('electron-updater');
+const { createAppUpdates } = require('./app-updates');
 
 const { Client } = require('ssh2');
 const { Client: FtpClient } = require('basic-ftp');
 const { assertFirebaseConfig, sanitizeFirebaseConfigForRuntime, validateFirebaseConfig } = require('./firebase-config');
+const { workspaceIdentity, emailAddress } = require('./local-workspaces');
 const { createFirestoreQuotaGuard } = require('./firestore-quota');
 const firestoreQuotaGuard = createFirestoreQuotaGuard();
 const { ServerMonitoringSessionManager } = require('./server-monitoring/session-manager');
@@ -37,59 +47,12 @@ const {
   canAssignWorkspaceAccess
 } = require('./workspace-permissions');
 
-const CODEX_ICON_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACwAAAAsCAYAAAAehFoBAAAACXBIWXMAAAsTAAALEwEAmpwYAAAFSUlEQVR4nM2Ze4hVVRTG7x3TsqzUzIIym4wkdSytQDBnpmjSAqs/svorigR7KNlLykykZEroZSUjWT4qIiJEo6AosCgoreglvaR0pJE0x9IsJpvpFyvXdtasu8+558y9NH0wDOy91jrfOXvttb69b6FQAYDDgQuAm4D7gLnA1cCIwv8JwGjgGeB34vgb+Ai4Bij2JdF+wHzgANmxCajtC7KHAS8ZIl3AWuBaYBxwAjASuAR4EthnbH8GFgNvAtt1rk1X4RGgoeorAaxwX21sGfthwIYcK7ERaKwW2StN4NeAI8rYHwcsAzodqW/Vf43+/97Nd+nmLVaaCls04NfAoDK2c4B2R2IVMDHBZyywUu0CHq+E8BUm0OUpdk3AZvfF3gUmZHxOg3vRmb0l/KwGaIstFTAKWOeIbgNm9OJZZ5tS+YukVh7nqVoVOjTA6sjyN5t5wX5gATAwIeaxWkWGpDz3ZhNvSRaitcDblOJ+Z3eXaxTPAyel1O8bgd1qvweYLS8dse0P/GBWKnkDAudrzbREAm53ti3GpqFMbn5GHF9Ia4/4PGhsxhVSduuvxnA9MCUD4b0J8aSJvOwItmtL3+XGxe4U4ytpE3BZLPgA4CtjNF/HT8xLGDgSWAT8YXz/Ap4AhqrNYOBR1+Jlsy2U/AfGm/FZMcLzjMFSM56LMHAV0Oq+3nZgTIqIet3Zb1W9EnBDIbLbfzRJPjAvYeAs4B2S8V5S49BY09wKW1zsjS80k7e5uSyEu1wL3q3dTv5CVQh2TwPHJ5CW6nCrVhCLyd5Q8i3g1F4QDvhTldehGgsM0TGZwzQEEfr9U3SItHKbUidbAxEi0d2eg/ArwOkxAgKZUxsLSYGphQToSwV8CNSECdG0gh0Rp9xVIg0czHeP9Ukvaz6m4LowuFwHJA8HpBCeV0XCW7SNB3Ros+ihBIGjgZ1qI92vKIP3GsceohwYbuZEu06pEuEWaePazm03/fzQ0nf7PGTmz5WB88xAc+Qhn5p5Cf6ibIJKCRe6xyYB35hnjHQ+dWbuHhkoGrHxU2RZjgEedjt9vxH1FREWALeY2KcVSq8SgrhfHgavNw5rrINxPCPSlapFeFYSYZ3foXNrw0CNHgID5qY89FK3hL0pay05Cf9Wosk1L6VIB6xOUvzale5w6i5r48hFWE80AQs9kcn0xB5tl0ldabge/7sytOZOY5eHsHyYgMbYsSgG6UrTYqTV7xzgfZKxQQVSrhxWqRnUX2vJCUWknHFc7FIE3XSjE0iPidhvlTsNY5OX8NIkYRYM5NwVUGfEuL30O6Die7D6DFVxLiLdlj1pSD0uXPIQdg3ty2hayr2DMWoy4yP0BG270i497rTnOIzuzUC4SfWF3UdnxuIV3NFkUWReznifEIeUxUnRwIV/fRvNC6cRth9lZ1rM0PVazUaridhIzZ5pREmb3mBGj+Mc1AzPOSJ3Opu7Ix/gDd+mk0gvKZF0cbujgHrJ84R52eELIqqs2e92oxg7VKtcVJaoK/YhL+Uety6zc3eM6UafBLyVlIvGdkXeZ4UAsuQBsvT1Gf0m6AWgxWa7gRNafcD0XhHWQI+5LrUy5bg+MXJlKqs0J3YdZfwGmdOyXOX2q4RwUWuhJYEuX7iUlkbynZvv1Mvs1JtHqdHAq1mucvMSl1L2AdkhbXhYmZjjgY+Nz7KqkHUPqVchv1EvXvZpK5by84C7RJS5pzQ/a/VsWKe6e51btRcqSoUKXqjWaepy6NArspJa/1+SLuqPiZtco8BAxLjU3VF9RjQGPRDMUD0tvwxJ+5W06nGVkBf/APLOOieCuT2TAAAAAElFTkSuQmCC';
+const mcpClientLogos = require('./renderer/assets/agent-logos/manifest.json');
 const { registerRdpClipboard } = require('./rdp-clipboard-files');
 const { RdpSessionManager } = require('./rdp-session');
 const { VncSessionManager } = require('./vnc-session');
 const { createVncKeyboard } = require('./vnc-keyboard');
 const { registerVncFileIpc } = require('./vnc-local-files');
-const { StructuredLogStore } = require('./database-manager/log-store');
-const { ControlDatabase } = require('./database-manager/control-database');
-const { CredentialStore } = require('./database-manager/credential-store');
-const {
-  DatabaseAccessCompanionService,
-  SUPPORTED_ACCESS_DRIVERS,
-  resolveDatabaseAccessCompanionExecutablePath
-} = require('./database-manager/access-companion-service');
-const { releaseRuntimeConnection, resolveRuntimeConnection } = require('./database-manager/connection-context');
-const { DatabaseConnectionService } = require('./database-manager/connection-service');
-const { DirectDatabaseDriverRuntime } = require('./database-manager/direct-driver-runtime');
-const { DatabaseDriverRuntimeRegistry, SidecarDriverRuntime, createInstalledPluginRuntime, resolveDatabaseDriverHostPath } = require('./database-manager/driver-runtime');
-const { DatabaseDefinitionExecutor } = require('./database-manager/definition-executor');
-const { DatabaseExplainService } = require('./database-manager/explain-service');
-const { DatabaseTransferService } = require('./database-manager/transfer-service');
-const { createDatabaseManagerEvent } = require('./database-manager/event-contract');
-const { wrapDatabaseManagerIpc } = require('./database-manager/ipc-contract');
-const { DatabaseLocalResourceStore } = require('./database-manager/local-resource-store');
-const { DatabaseOperationalLogService } = require('./database-manager/operational-log');
-const { DatabaseOperationalEvidenceStore } = require('./database-manager/operational-evidence-store');
-const { DatabaseProfileService } = require('./database-manager/profile-service');
-const { DatabaseProfileStore } = require('./database-manager/profile-store');
-const { DatabasePrincipalAdministrationService } = require('./database-manager/principal-administration');
-const { DatabaseQueryService } = require('./database-manager/query-service');
-const { DatabaseQueryWorkspaceStore } = require('./database-manager/query-workspace-store');
-const { DatabaseResultExportService } = require('./database-manager/result-export-service');
-const { DatabaseRowCrudService } = require('./database-manager/row-crud');
-const { DatabaseSchemaAdministrationService } = require('./database-manager/schema-administration');
-const { DatabaseSchemaService } = require('./database-manager/schema-service');
-const { DatabaseServerTunnelService } = require('./database-manager/server-tunnel');
-const { DatabaseTaskService, DatabaseTaskStore } = require('./database-manager/task-service');
-const { DatabasePluginRegistry, safeArchiveEntries } = require('./database-manager/plugin-registry');
-const { DatabasePluginHealthStore } = require('./database-manager/plugin-health-store');
-const { inspectPluginRuntimeRequirement, pluginRuntimeRequirement } = require('./database-manager/plugin-runtime-requirement');
-const { TabulariumClient } = require('./database-manager/tabularium-client');
-const { mergeCloudProfiles, normalizeCloudProfileDocument } = require('./database-manager/cloud-metadata');
-const { DatabaseCloudSyncOutbox } = require('./database-manager/cloud-sync-outbox');
-const { planCloudSyncOperation } = require('./database-manager/cloud-sync-policy');
-const {
-  SHARED_CONTROL_ENTITY_TYPES,
-  compareWorkspaceControlRecords,
-  mergeWorkspaceControlRecord,
-  projectWorkspaceControlRecord,
-  workspaceControlChangeIsShared,
-  workspaceControlRecordsEquivalent,
-  workspaceControlDocumentId
-} = require('./workspace-control-sync');
 const { selectDeployerXProcesses } = require('./process-lifecycle');
 const appPackage = require('../package.json');
 
@@ -99,21 +62,45 @@ const MCP_TOKEN_FILE = 'mcp-token.enc';
 const MCP_AUTOSTART_ARGUMENT = '--mcp-autostart';
 const MCP_LOGIN_ITEM_NAME = 'DeployerX MCP';
 const APP_ICON = path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'deployerx-logo.ico' : 'deployerx-logo.png');
-const DATABASE_MANAGER_PACKAGED_SMOKE_ARGUMENT = '--database-manager-packaged-smoke';
-const DATABASE_MANAGER_PACKAGED_SMOKE_RELEASE_ARGUMENT = '--database-manager-packaged-smoke-release=';
-const DATABASE_MANAGER_PACKAGED_SMOKE_SCHEMA_VERSION = 1;
-const AUTO_UPDATE_CHECK_DELAY_MS = 12000;
-const AUTO_UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000;
-const GITHUB_API_BASE_URL = 'https://api.github.com';
-const WINDOWS_UPDATE_MANIFEST = 'latest.yml';
+const AUTO_UPDATE_CHECK_DELAY_MS = 2000;
+const AUTO_UPDATE_INTERVAL_MS = 60 * 1000;
 let mainWindow;
-const databaseAccessFallbackWindows = new Map();
-let databaseManagerPackagedSmokePublished = false;
+let localService;
+let localSessions;
+let localIpc;
+let sharedDesktop;
+let lanHost;
+const lanWindows = new Map();
+const sessionHandlers = new Map();
+let localMode = false;
+let enablingLocal = false;
+const collaboratorWindows = new Set();
+const rendererPath = path.join(__dirname, 'renderer', 'index.html');
+const ipcMain = {
+  handle(channel, handler) {
+    if (sessionActions.has(channel)) sessionHandlers.set(channel, handler);
+    nativeIpc.handle(channel, (event, ...args) => dispatchWorkspaceIpc(channel, event, args, handler));
+  },
+  on(channel, handler) {
+    if (sessionActions.has(channel)) sessionHandlers.set(channel, handler);
+    nativeIpc.on(channel, (event, ...args) => {
+      try {
+        dispatchWorkspaceIpc(channel, event, args, handler);
+      } catch {
+        // sendSync must get a response even after sign-out. Drop stale input.
+        if (channel.endsWith('-sync')) event.returnValue = '';
+      }
+    });
+  }
+};
 let rdpSessionManager;
 let desktopStartGeneration = 0;
 let vncSessionManager;
 let vncKeyboard;
-const rdpClipboard = registerRdpClipboard({ ipcMain, clipboard,
+const vncClipboard = registerRdpClipboard({ ipcMain, clipboard, protocol: 'vnc', dragIcon: APP_ICON,
+  getCacheDirectory: () => path.join(app.getPath('sessionData'), 'vnc-clipboard'),
+  getWindow: () => mainWindow, getSession: () => vncSessionManager?.session });
+const rdpClipboard = registerRdpClipboard({ ipcMain, clipboard, dragIcon: APP_ICON,
   getCacheDirectory: () => path.join(app.getPath('sessionData'), 'rdp-clipboard'),
   getWindow: () => mainWindow, getSession: () => rdpSessionManager?.session });
 const vncLocalFiles = registerVncFileIpc({ ipcMain, dialog, clipboard,
@@ -127,6 +114,8 @@ let pendingSecondInstanceArguments = null;
 let desktopStartupReady = false;
 let mainWindowLoadPromise = null;
 let mcpServer;
+let mcpWorkspaceGeneration = 0;
+const mcpProjectScopes = new WeakMap();
 let mcpRestartTimer = null;
 let mcpRestorePromise = null;
 let mcpHealthTimer = null;
@@ -134,6 +123,7 @@ let mcpClientRendererCache = null;
 const activeTerminals = new Map();
 const mcpSshConnections = new Map();
 const activeFtpSessions = new Map();
+const activeFileTransfers = new Map();
 const activeVncNetworkSessions = new Map();
 const activeTerminalUploads = new Map();
 const activeWindowsVpnProfiles = new Map();
@@ -145,6 +135,11 @@ function serializeVpnOperation(operation) {
 }
 const serverMonitoringSessionManager = new ServerMonitoringSessionManager({
   emit: (event) => {
+    if (localMode) {
+      const link = localSessions.links.get(event.sessionId);
+      if (link?.kind === 'server-monitoring' && !link.client.isDestroyed()) link.client.send('server-monitoring:event', event);
+      return;
+    }
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('server-monitoring:event', event);
   },
   connectionStarter: (connection, state) => connectClientWithProjectRoute(
@@ -154,11 +149,8 @@ const serverMonitoringSessionManager = new ServerMonitoringSessionManager({
     { protocol: 'ssh', isCurrent: () => !state.stopped && state.connection === connection }
   )
 });
-const TEMPLATE_CATEGORIES = ['Server', 'Laravel', 'Node.js', 'Database', 'Docker', 'Maintenance', 'Security', 'Hosting', 'Web Server', 'Cache', 'Control Panel', 'PaaS'];
 const FIREBASE_AUTH_URL = 'https://identitytoolkit.googleapis.com/v1';
 const FIREBASE_TOKEN_URL = 'https://securetoken.googleapis.com/v1/token';
-const DATABASE_CLOUD_SYNC_INTERVAL_MS = 60 * 1000;
-const WORKSPACE_CONTROL_SYNC_INTERVAL_MS = 15 * 1000;
 const APP_USER_DATA_PATH = path.join(app.getPath('appData'), 'deployerx');
 // Electron stores its Windows credential encryption key in sessionData/Local State.
 // Keep this directory across launches so saved credentials remain decryptable.
@@ -166,419 +158,36 @@ const SESSION_DATA_PATH = path.join(APP_USER_DATA_PATH, 'session');
 app.setPath('userData', APP_USER_DATA_PATH);
 app.setPath('sessionData', SESSION_DATA_PATH);
 if (process.platform === 'win32') app.setAppUserModelId('com.everythingx.deployerx');
-// Development launches should create a fresh window for the current source tree.
-// Packaged app instances still retain their single-instance behavior.
+// All collaborating windows must share one authoritative session registry.
+// Independent development launches remain available for solo profiles.
 const retiredWorkerLaunch = process.argv.includes('--uptime-worker');
-const requiresSingleInstanceLock = !retiredWorkerLaunch && app.isPackaged && !isDatabaseManagerPackagedSmokeMode();
+function protectedProfile() {
+  if (!fsSync.existsSync(path.join(APP_USER_DATA_PATH, 'workspaces.sqlite'))) return false;
+  try { return Boolean(JSON.parse(fsSync.readFileSync(path.join(APP_USER_DATA_PATH, STORE_FILE), 'utf8')).localWorkspaces); }
+  catch { return true; }
+}
+const requiresSingleInstanceLock = !retiredWorkerLaunch && (app.isPackaged || protectedProfile());
 const hasSingleInstanceLock = !requiresSingleInstanceLock || app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
-if (requiresSingleInstanceLock && hasSingleInstanceLock) {
+if (hasSingleInstanceLock) {
   app.on('second-instance', (_event, argv) => openExistingMainWindow(argv));
+}
+function lockWorkspaceProfile() {
+  requireAccess(app.hasSingleInstanceLock() || app.requestSingleInstanceLock(),
+    'Use the open DeployerX window to sign in to this local workspace.');
 }
 let settingsCache = null;
 let firebaseConfigCache = null;
 let authRefreshPromise = null;
 let cloudUnlock = { teamId: '', key: null };
 const pendingConfirmations = new Map();
-const BUILT_IN_TEMPLATE_PREFIX = 'builtin:';
 const githubReleaseSource = resolveGitHubReleaseSource();
 const updateState = createDefaultUpdateState();
 let updaterInitialized = false;
+let appUpdates;
 let autoUpdateTimer = null;
-let databaseCloudSyncTimer = null;
-let workspaceControlSyncTimer = null;
-let databaseManagerEventSequence = 0;
-let workspaceSwitchMaintenancePromise = Promise.resolve();
 let updateInstallRequested = false;
 let startupFailureHandled = false;
-let databaseCredentialStore = null;
-
-let databaseLogStore = null;
-let databaseControlStore = null;
-let databaseControlStoreError = null;
-let workspaceControlChangeHandlerEnabled = false;
-let databaseProfileService = null;
-let databaseAccessCompanionService = null;
-let databaseAccessContextGeneration = 0;
-let databaseAccessContextTransitions = 0;
-let databaseConnectionService = null;
-let databaseDriverRuntimeRegistry = null;
-let databaseLocalResourceStore = null;
-let databaseOperationalLogService = null;
-let databaseOperationalEvidenceStore = null;
-let databaseQueryService = null;
-let databaseQueryWorkspaceStore = null;
-let databaseResultExportService = null;
-let databaseRowCrudService = null;
-let databaseSchemaAdministrationService = null;
-let databasePrincipalAdministrationService = null;
-let databaseDefinitionExecutor = null;
-let databaseExplainService = null;
-let databaseTransferService = null;
-let databaseSchemaService = null;
-let databaseTaskService = null;
-let databasePluginRegistry = null;
-let databasePluginHealthStore = null;
-let tabulariumClient = null;
-let databaseCloudSyncOutbox = null;
-const BUILT_IN_TEMPLATES = [
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}ubuntu-host-bootstrap`,
-    name: 'Ubuntu Direct Host Bootstrap',
-    category: 'Server',
-    commands: [
-      'export DEBIAN_FRONTEND=noninteractive',
-      'sudo apt-get update -y',
-      'sudo apt-get upgrade -y',
-      'sudo apt-get install -y curl git unzip ufw fail2ban software-properties-common',
-      'sudo timedatectl set-timezone {{timezone}}',
-      'sudo adduser --disabled-password --gecos "" {{deploy_user}} || true',
-      'sudo usermod -aG sudo {{deploy_user}}',
-      'sudo mkdir -p /home/{{deploy_user}}/.ssh',
-      'sudo cp /root/.ssh/authorized_keys /home/{{deploy_user}}/.ssh/authorized_keys || true',
-      'sudo chown -R {{deploy_user}}:{{deploy_user}} /home/{{deploy_user}}/.ssh',
-      'sudo chmod 700 /home/{{deploy_user}}/.ssh',
-      'sudo chmod 600 /home/{{deploy_user}}/.ssh/authorized_keys || true',
-      'sudo ufw allow OpenSSH',
-      'sudo ufw allow {{app_port}}/tcp',
-      'sudo ufw --force enable',
-      'sudo systemctl enable fail2ban',
-      'sudo systemctl restart fail2ban'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}nodejs-pm2-nginx`,
-    name: 'Node.js 22 + PM2 Direct Deploy',
-    category: 'Node.js',
-    commands: [
-      'curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -',
-      'sudo apt-get install -y nodejs',
-      'sudo npm install -g pm2',
-      'cd {{app_path}}',
-      'git fetch --all --prune',
-      'git checkout {{branch}}',
-      'git pull origin {{branch}}',
-      'npm ci --omit=dev || npm install --omit=dev',
-      'npm run migrate || true',
-      'pm2 describe {{pm2_name}} >/dev/null 2>&1 && pm2 reload {{pm2_name}} --update-env || pm2 start {{start_command}} --name {{pm2_name}}',
-      'pm2 save'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}laravel-queue-nginx`,
-    name: 'Laravel Deploy + Queue Restart',
-    category: 'Laravel',
-    commands: [
-      'cd {{app_path}}',
-      'git fetch --all --prune',
-      'git checkout {{branch}}',
-      'git pull origin {{branch}}',
-      'composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev',
-      'php artisan down || true',
-      'php artisan migrate --force',
-      'php artisan config:cache',
-      'php artisan route:cache',
-      'php artisan view:cache',
-      'php artisan queue:restart',
-      'php artisan up',
-      'sudo systemctl reload php{{php_version}}-fpm',
-      'sudo systemctl reload nginx'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}docker-engine-compose-install`,
-    name: 'Docker Engine + Compose Install (Ubuntu)',
-    category: 'Docker',
-    commands: [
-      'sudo apt-get update -y',
-      'sudo apt-get install -y ca-certificates curl',
-      'sudo install -m 0755 -d /etc/apt/keyrings',
-      'sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc',
-      'sudo chmod a+r /etc/apt/keyrings/docker.asc',
-      'echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo ${UBUNTU_CODENAME:-$VERSION_CODENAME}) stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null',
-      'sudo apt-get update -y',
-      'sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin',
-      'sudo usermod -aG docker {{ssh_username}}',
-      'docker --version',
-      'docker compose version'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}docker-compose-refresh`,
-    name: 'Docker Compose Pull + Recreate',
-    category: 'Docker',
-    commands: [
-      'cd {{app_path}}',
-      'docker compose pull',
-      'docker compose up -d --remove-orphans',
-      'docker image prune -f'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}postgres-backup-rotate`,
-    name: 'PostgreSQL Backup + Retention',
-    category: 'Database',
-    commands: [
-      'mkdir -p {{backup_dir}}',
-      'export PGPASSWORD="{{db_password}}"',
-      'pg_dump -h {{db_host}} -p {{db_port}} -U {{db_user}} -d {{db_name}} -F c -b -v -f {{backup_dir}}/{{db_name}}-$(date +%F-%H%M).dump',
-      'find {{backup_dir}} -type f -name "*.dump" -mtime +{{retention_days}} -delete'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}mysql-backup-rotate`,
-    name: 'MySQL Backup + Retention',
-    category: 'Database',
-    commands: [
-      'mkdir -p {{backup_dir}}',
-      'mysqldump -u {{db_user}} -p\'{{db_password}}\' {{db_name}} > {{backup_dir}}/{{db_name}}-$(date +%F-%H%M).sql',
-      'find {{backup_dir}} -type f -name "*.sql" -mtime +{{retention_days}} -delete'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}mysql-create-db-user`,
-    name: 'MySQL Create Database + User',
-    category: 'Database',
-    commands: [
-      'sudo mysql -e "CREATE DATABASE IF NOT EXISTS \\`{{db_name}}\\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"',
-      'sudo mysql -e "CREATE USER IF NOT EXISTS \'{{db_user}}\'@\'localhost\' IDENTIFIED BY \'{{db_password}}\';"',
-      'sudo mysql -e "GRANT ALL PRIVILEGES ON \\`{{db_name}}\\`.* TO \'{{db_user}}\'@\'localhost\'; FLUSH PRIVILEGES;"'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}postgres-create-db-user`,
-    name: 'PostgreSQL Create Database + User',
-    category: 'Database',
-    commands: [
-      'sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname = \'{{db_user}}\'" | grep -q 1 || sudo -u postgres psql -c "CREATE USER {{db_user}} WITH PASSWORD \'{{db_password}}\';"',
-      'sudo -u postgres psql -lqt | cut -d \\| -f 1 | grep -qw {{db_name}} || sudo -u postgres createdb -O {{db_user}} {{db_name}}'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}caddy-install`,
-    name: 'Caddy Install (Ubuntu/Debian)',
-    category: 'Web Server',
-    commands: [
-      'sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl',
-      'curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg',
-      'curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt | sudo tee /etc/apt/sources.list.d/caddy-stable.list',
-      'sudo chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg',
-      'sudo chmod o+r /etc/apt/sources.list.d/caddy-stable.list',
-      'sudo apt update',
-      'sudo apt install -y caddy'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}caddy-reverse-proxy`,
-    name: 'Caddy Reverse Proxy App',
-    category: 'Web Server',
-    commands: [
-      'echo "{{domain}} { reverse_proxy 127.0.0.1:{{upstream_port}} }" | sudo tee /etc/caddy/Caddyfile',
-      'sudo systemctl reload caddy'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}redis-install`,
-    name: 'Redis Install (Official Repo)',
-    category: 'Cache',
-    commands: [
-      'sudo apt-get install -y lsb-release curl gpg',
-      'curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg',
-      'sudo chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg',
-      'echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/redis.list',
-      'sudo apt-get update',
-      'sudo apt-get install -y redis',
-      'sudo systemctl enable redis-server',
-      'sudo systemctl start redis-server'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}redis-local-hardening`,
-    name: 'Redis Local Hardening',
-    category: 'Cache',
-    commands: [
-      'sudo sed -i "s/^bind .*/bind 127.0.0.1 ::1/" /etc/redis/redis.conf || true',
-      'sudo sed -i "s/^protected-mode .*/protected-mode yes/" /etc/redis/redis.conf || true',
-      'sudo systemctl restart redis-server'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}letsencrypt-nginx`,
-    name: "Let's Encrypt SSL Install (Nginx)",
-    category: 'Security',
-    commands: [
-      'sudo apt-get update -y',
-      'sudo apt-get install -y certbot python3-certbot-nginx',
-      'sudo certbot --nginx -d {{domain}} --non-interactive --agree-tos -m {{email}} --redirect',
-      'sudo systemctl reload nginx'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}certbot-renew-dry-run`,
-    name: "Let's Encrypt Renew Dry Run",
-    category: 'Security',
-    commands: ['sudo certbot renew --dry-run']
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}wordpress-softaculous-prep`,
-    name: 'Softaculous / WordPress Host Prep',
-    category: 'Hosting',
-    commands: [
-      'sudo apt-get update -y',
-      'sudo apt-get install -y nginx mysql-server php-fpm php-mysql php-curl php-xml php-mbstring php-zip unzip rsync',
-      'sudo mkdir -p {{site_root}}',
-      'sudo chown -R {{ssh_username}}:{{ssh_username}} {{site_root}}',
-      'curl -fsSL https://wordpress.org/latest.zip -o /tmp/wordpress.zip',
-      'unzip -o /tmp/wordpress.zip -d /tmp',
-      'rsync -av /tmp/wordpress/ {{site_root}}/',
-      'sudo systemctl enable nginx',
-      'sudo systemctl enable mysql',
-      'sudo systemctl restart nginx',
-      'sudo systemctl restart mysql'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}softaculous-wordpress-cli`,
-    name: 'Softaculous CLI Install WordPress',
-    category: 'Hosting',
-    commands: [
-      'php {{softaculous_php_bin}} {{softaculous_cli_path}} --install --panel_user=\'{{panel_user}}\' --panel_pass=\'{{panel_pass}}\' --soft=26 --softdirectory=\'{{soft_directory}}\' --admin_username=\'{{admin_username}}\' --admin_pass=\'{{admin_password}}\' --site_name=\'{{site_name}}\' --emailto=\'{{email}}\''
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}cloudpanel-install`,
-    name: 'CloudPanel Install',
-    category: 'Control Panel',
-    commands: [
-      'sudo apt update -y',
-      'sudo apt -y upgrade',
-      'sudo apt -y install curl wget sudo',
-      'curl -sS https://installer.cloudpanel.io/ce/v2/install.sh -o install.sh',
-      'echo "6eac061df80f08b75224fcd7fce2f115e201696d8a6122e31abf7259a813b462 install.sh" | sha256sum -c',
-      'sudo DB_ENGINE={{cloudpanel_db_engine}} bash install.sh',
-      'echo "Open https://$(hostname -I | awk \'{print $1}\'):8443 quickly to create the CloudPanel admin user."'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}hestiacp-install`,
-    name: 'HestiaCP Install (Interactive)',
-    category: 'Control Panel',
-    commands: [
-      'sudo apt-get update',
-      'sudo apt-get install -y ca-certificates wget',
-      'wget https://raw.githubusercontent.com/hestiacp/hestiacp/release/install/hst-install.sh',
-      'sudo bash hst-install.sh'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}cwp-install-el9`,
-    name: 'CWP Install (EL9 / AlmaLinux 9)',
-    category: 'Control Panel',
-    commands: [
-      'sudo hostnamectl set-hostname {{server_hostname}}',
-      'sudo dnf install epel-release -y',
-      'sudo dnf -y install wget',
-      'sudo dnf -y update',
-      'echo "CWP official docs recommend a fresh OS and a reboot after update before installation. Continue only if this server is clean."',
-      'cd /usr/local/src',
-      'sudo wget http://centos-webpanel.com/cwp-el9-latest',
-      'sudo sh cwp-el9-latest -r yes',
-      'echo "After install, login at http://$(hostname -I | awk \'{print $1}\'):2030/ with root and the server root password."'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}coolify-install`,
-    name: 'Coolify Install',
-    category: 'PaaS',
-    commands: [
-      'curl -fsSL https://cdn.coollabs.io/coolify/install.sh | sudo bash',
-      'echo "Open http://$(hostname -I | awk \'{print $1}\'):8000 and create the admin account immediately."'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}dokploy-install`,
-    name: 'Dokploy Install',
-    category: 'PaaS',
-    commands: [
-      'curl -sSL https://dokploy.com/install.sh | sh',
-      'echo "Open http://$(hostname -I | awk \'{print $1}\'):3000 to finish Dokploy setup."'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}dokku-install`,
-    name: 'Dokku Install',
-    category: 'PaaS',
-    commands: [
-      'wget -NP . https://dokku.com/install/v0.38.5/bootstrap.sh',
-      'sudo DOKKU_TAG=v0.38.5 bash bootstrap.sh',
-      'cat ~/.ssh/authorized_keys | sudo dokku ssh-keys:add admin || true',
-      'sudo dokku domains:set-global {{dokku_domain}}'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}caprover-install`,
-    name: 'CapRover Install',
-    category: 'PaaS',
-    commands: [
-      'command -v docker >/dev/null 2>&1 && docker run -d --restart unless-stopped --name captain-captain -p 80:80 -p 443:443 -p 3000:3000 -e ACCEPTED_TERMS=true -v /var/run/docker.sock:/var/run/docker.sock -v /captain:/captain caprover/caprover || echo "Install Docker first with the Docker Engine + Compose template."',
-      'echo "Login at http://$(hostname -I | awk \'{print $1}\'):3000 with the default password captain42, then complete CapRover server setup."'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}server-hardening-basics`,
-    name: 'Server Hardening Basics',
-    category: 'Security',
-    commands: [
-      'sudo apt-get update -y',
-      'sudo apt-get install -y fail2ban unattended-upgrades',
-      'sudo sed -i \'s/^#*PasswordAuthentication .*/PasswordAuthentication no/\' /etc/ssh/sshd_config',
-      'sudo sed -i \'s/^#*PermitRootLogin .*/PermitRootLogin prohibit-password/\' /etc/ssh/sshd_config',
-      'sudo systemctl restart ssh || sudo systemctl restart sshd',
-      'sudo dpkg-reconfigure -f noninteractive unattended-upgrades',
-      'sudo systemctl enable fail2ban',
-      'sudo systemctl restart fail2ban'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}ufw-web-profile`,
-    name: 'UFW Web Profile',
-    category: 'Security',
-    commands: [
-      'sudo ufw allow OpenSSH',
-      'sudo ufw allow 80/tcp',
-      'sudo ufw allow 443/tcp',
-      'sudo ufw --force enable',
-      'sudo ufw status'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}swapfile-setup`,
-    name: 'Swapfile Setup',
-    category: 'Server',
-    commands: [
-      'sudo fallocate -l {{swap_size}} /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count={{swap_size_mb}}',
-      'sudo chmod 600 /swapfile',
-      'sudo mkswap /swapfile',
-      'sudo swapon /swapfile',
-      'grep -q "^/swapfile " /etc/fstab || echo "/swapfile none swap sw 0 0" | sudo tee -a /etc/fstab',
-      'swapon --show'
-    ]
-  },
-  {
-    id: `${BUILT_IN_TEMPLATE_PREFIX}maintenance-cleanup`,
-    name: 'Maintenance Cleanup + Health Check',
-    category: 'Maintenance',
-    commands: [
-      'df -h',
-      'free -m',
-      'sudo apt-get autoremove -y',
-      'sudo apt-get autoclean -y',
-      'sudo journalctl --vacuum-time={{journal_retention}}',
-      'sudo systemctl --failed',
-      'uptime'
-    ]
-  }
-];
 
 function resolveGitHubReleaseSource(repository = appPackage.repository) {
   const rawUrl = typeof repository === 'string' ? repository : repository?.url;
@@ -593,8 +202,7 @@ function resolveGitHubReleaseSource(repository = appPackage.repository) {
   return {
     owner,
     repo,
-    releasesUrl: `https://github.com/${owner}/${repo}/releases`,
-    latestReleaseApiUrl: `${GITHUB_API_BASE_URL}/repos/${owner}/${repo}/releases/latest`
+    releasesUrl: `https://github.com/${owner}/${repo}/releases`
   };
 }
 
@@ -622,7 +230,7 @@ function publicUpdateState() {
     ...updateState,
     currentVersion: app.getVersion(),
     releasePageUrl: updateState.releasePageUrl || githubReleaseSource?.releasesUrl || '',
-    canCheck: Boolean(updateState.enabled) && !['checking', 'downloading'].includes(status),
+    canCheck: Boolean(updateState.enabled) && !['checking', 'downloading', 'downloaded'].includes(status),
     canInstall: status === 'downloaded'
   };
 }
@@ -754,7 +362,6 @@ async function cleanupDeployerXProcesses({ includeCurrentExecutable = false, all
 }
 
 async function prepareForUpdateInstall() {
-  updateInstallRequested = true;
   await cleanupDeployerXProcesses({ includeCurrentExecutable: true, allowElevation: true }).catch(() => {});
 }
 
@@ -782,195 +389,21 @@ function markUpdaterUnavailable(status, message) {
   });
 }
 
-function normalizeVersion(version) {
-  return String(version || '')
-    .trim()
-    .replace(/^v/i, '')
-    .replace(/\+.*$/, '');
-}
-
-function parseVersion(version) {
-  const normalized = normalizeVersion(version);
-  const [main = '', preRelease = ''] = normalized.split('-', 2);
-  const parts = main
-    .split('.')
-    .map((part) => Number.parseInt(part, 10))
-    .filter((part) => Number.isFinite(part));
-  while (parts.length < 3) parts.push(0);
-  return { parts, preRelease };
-}
-
-function compareVersions(left, right) {
-  const a = parseVersion(left);
-  const b = parseVersion(right);
-
-  for (let index = 0; index < 3; index += 1) {
-    const difference = (a.parts[index] || 0) - (b.parts[index] || 0);
-    if (difference !== 0) return difference > 0 ? 1 : -1;
-  }
-
-  if (!a.preRelease && !b.preRelease) return 0;
-  if (!a.preRelease) return 1;
-  if (!b.preRelease) return -1;
-  return a.preRelease.localeCompare(b.preRelease, undefined, { numeric: true, sensitivity: 'base' });
-}
-
-function pickWindowsSetupAsset(assets = []) {
-  const candidates = Array.isArray(assets) ? assets : [];
-  return (
-    candidates.find((asset) => /setup.*\.exe$/i.test(asset?.name || '')) ||
-    candidates.find((asset) => /\.exe$/i.test(asset?.name || '') && !/portable/i.test(asset?.name || '')) ||
-    null
-  );
-}
-
-function friendlyUpdateError(error, fallback = 'Could not check GitHub releases.') {
-  const raw = String(error?.message || error || '').trim();
-  if (!raw) return fallback;
-
-  if (/cannot find latest\.yml/i.test(raw) || (/404/i.test(raw) && /latest\.yml/i.test(raw))) {
-    return 'This GitHub release is missing the latest.yml update manifest. Open Releases to download the latest setup build manually.';
-  }
-
-  let message = raw
-    .replace(/^Error:\s*/i, '')
-    .replace(/^HttpError:\s*/i, '')
-    .replace(/\\n/g, '\n')
-    .replace(/\s*Headers:\s*[\s\S]*$/i, '')
-    .replace(/\s+at\s+[\s\S]*$/i, '')
-    .replace(/\n+/g, ' ')
-    .trim();
-
-  if (/rate limit/i.test(message)) return 'GitHub rate limits prevented checking for updates right now. Please try again shortly.';
-  if (/unauthorized|forbidden|authentication token/i.test(message)) {
-    return 'GitHub release access is blocked for this build right now. Open Releases to download updates manually.';
-  }
-
-  return message || fallback;
-}
-
-async function fetchLatestGitHubRelease() {
-  if (!githubReleaseSource?.latestReleaseApiUrl) return null;
-
-  const response = await fetch(githubReleaseSource.latestReleaseApiUrl, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': `${app.getName()}/${app.getVersion()}`
-    }
-  });
-
-  if (response.status === 404) return null;
-
-  if (!response.ok) {
-    const body = await readJsonResponse(response);
-    const error = new Error(body?.message || `GitHub release check failed with status ${response.status}.`);
-    error.status = response.status;
-    throw error;
-  }
-
-  const release = await readJsonResponse(response);
-  const assets = Array.isArray(release?.assets) ? release.assets : [];
-  const manifest = assets.find((asset) => String(asset?.name || '').toLowerCase() === WINDOWS_UPDATE_MANIFEST);
-  const setupAsset = pickWindowsSetupAsset(assets);
-
-  return {
-    version: normalizeVersion(release?.tag_name || release?.name || ''),
-    tagName: String(release?.tag_name || '').trim(),
-    releaseName: String(release?.name || '').trim(),
-    releaseDate: release?.published_at || release?.created_at || '',
-    releasePageUrl: String(release?.html_url || githubReleaseSource.releasesUrl || '').trim(),
-    downloadUrl: String(setupAsset?.browser_download_url || release?.html_url || githubReleaseSource.releasesUrl || '').trim(),
-    hasManifest: Boolean(manifest?.browser_download_url)
-  };
-}
-
-async function preflightGitHubReleaseCheck() {
-  const release = await fetchLatestGitHubRelease();
-  if (!release?.version) {
-    return {
-      mode: 'no-release',
-      state: {
-        enabled: true,
-        status: 'idle',
-        availableVersion: '',
-        downloadedVersion: '',
-        releaseName: '',
-        releaseDate: '',
-        downloadPercent: 0,
-        lastCheckedAt: new Date().toISOString(),
-        downloadUrl: '',
-        message: 'No published GitHub release was found yet.',
-        error: ''
-      }
-    };
-  }
-
-  const currentVersion = app.getVersion();
-  const isNewerRelease = compareVersions(release.version, currentVersion) > 0;
-
-  if (!release.hasManifest) {
-    return {
-      mode: 'manual',
-      state: {
-        enabled: true,
-        status: isNewerRelease ? 'manual-update' : 'up-to-date',
-        availableVersion: isNewerRelease ? release.version : '',
-        downloadedVersion: '',
-        releaseName: release.releaseName,
-        releaseDate: release.releaseDate,
-        downloadPercent: 0,
-        lastCheckedAt: new Date().toISOString(),
-        releasePageUrl: release.releasePageUrl,
-        downloadUrl: release.downloadUrl,
-        message: isNewerRelease
-          ? `Version ${release.version} is available, but this release is missing the Windows update manifest. Download the latest setup build from Releases.`
-          : 'This installed version matches the latest GitHub release. Automatic update metadata is missing for that release, so future updates may need to be downloaded from Releases.',
-        error: ''
-      }
-    };
-  }
-
-  return { mode: 'auto', release };
-}
-
 async function checkForAppUpdates({ manual = false } = {}) {
   if (!updaterInitialized) initializeAutoUpdater();
-  if (!updateState.enabled) return publicUpdateState();
-  if (['checking', 'downloading'].includes(updateState.status)) return publicUpdateState();
-  try {
-    if (manual) {
-      syncUpdateState({
-        error: '',
-        message: 'Checking GitHub releases for updates...'
-      });
-    }
-
-    const preflight = await preflightGitHubReleaseCheck();
-    if (preflight?.mode === 'manual' || preflight?.mode === 'no-release') {
-      return syncUpdateState(preflight.state);
-    }
-
-    await autoUpdater.checkForUpdates();
-  } catch (error) {
-    syncUpdateState({
-      status: 'error',
-      lastCheckedAt: new Date().toISOString(),
-      downloadPercent: 0,
-      message: 'Could not check GitHub releases.',
-      error: friendlyUpdateError(error)
-    });
-  }
+  await appUpdates?.check(manual);
   return publicUpdateState();
 }
 
 function scheduleAutoUpdateChecks() {
-  clearTimeout(autoUpdateTimer);
+  const check = () => checkForAppUpdates().catch(error => console.warn('[updates]', error.message));
   autoUpdateTimer = setTimeout(() => {
-    checkForAppUpdates().catch(() => {});
-    autoUpdateTimer = setInterval(() => {
-      checkForAppUpdates().catch(() => {});
-    }, AUTO_UPDATE_INTERVAL_MS);
+    check();
+    autoUpdateTimer = setInterval(check, AUTO_UPDATE_INTERVAL_MS);
   }, AUTO_UPDATE_CHECK_DELAY_MS);
+  app.on('browser-window-focus', (_event, window) => {
+    if (window === mainWindow && Date.now() - Date.parse(updateState.lastCheckedAt) > 30000) check();
+  });
 }
 
 function initializeAutoUpdater() {
@@ -1000,185 +433,62 @@ function initializeAutoUpdater() {
     return;
   }
 
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-
-  autoUpdater.on('checking-for-update', () => {
-    syncUpdateState({
-      enabled: true,
-      status: 'checking',
-      availableVersion: '',
-      downloadedVersion: '',
-      downloadPercent: 0,
-      lastCheckedAt: new Date().toISOString(),
-      message: 'Checking GitHub releases for updates...',
-      error: ''
-    });
+  appUpdates = createAppUpdates({
+    updater: autoUpdater,
+    version: app.getVersion(),
+    releasesUrl: githubReleaseSource.releasesUrl,
+    pendingFile: path.join(app.getPath('userData'), 'pending-update.json'),
+    publish: syncUpdateState
   });
-
-  autoUpdater.on('update-available', (info) => {
-    syncUpdateState({
-      enabled: true,
-      status: 'available',
-      availableVersion: info?.version || '',
-      downloadedVersion: '',
-      releaseName: info?.releaseName || '',
-      releaseDate: info?.releaseDate || '',
-      downloadPercent: 0,
-      lastCheckedAt: new Date().toISOString(),
-      message: `Update ${info?.version || 'available'} found. Downloading now...`,
-      error: ''
-    });
-  });
-
-  autoUpdater.on('download-progress', (progress) => {
-    syncUpdateState({
-      enabled: true,
-      status: 'downloading',
-      downloadPercent: Number(progress?.percent || 0),
-      message: `Downloading version ${updateState.availableVersion || 'update'}...`,
-      error: ''
-    });
-  });
-
-  autoUpdater.on('update-not-available', () => {
-    syncUpdateState({
-      enabled: true,
-      status: 'up-to-date',
-      availableVersion: '',
-      downloadedVersion: '',
-      releaseName: '',
-      releaseDate: '',
-      downloadPercent: 0,
-      lastCheckedAt: new Date().toISOString(),
-      message: 'You are already on the latest published release.',
-      error: ''
-    });
-  });
-
-  autoUpdater.on('update-downloaded', (info) => {
-    syncUpdateState({
-      enabled: true,
-      status: 'downloaded',
-      downloadedVersion: info?.version || updateState.availableVersion || '',
-      releaseName: info?.releaseName || updateState.releaseName || '',
-      releaseDate: info?.releaseDate || updateState.releaseDate || '',
-      downloadPercent: 100,
-      lastCheckedAt: new Date().toISOString(),
-      message: `Version ${info?.version || updateState.availableVersion || 'update'} is ready. Restart DeployerX to install it.`,
-      error: ''
-    });
-  });
-
-  autoUpdater.on('error', (error) => {
-    syncUpdateState({
-      enabled: true,
-      status: 'error',
-      downloadPercent: 0,
-      lastCheckedAt: new Date().toISOString(),
-      message: 'Could not reach the GitHub release feed.',
-      error: friendlyUpdateError(error, 'Could not reach the GitHub release feed.')
-    });
-  });
-
-  syncUpdateState({
-    enabled: true,
-    status: 'idle',
-    message: 'GitHub release tracking is enabled for this installed build.',
-    error: ''
+  // Check/download failures reject their own promises. The Windows installer
+  // reports launch errors via the event instead of returning a promise.
+  autoUpdater.on('error', error => {
+    if (updateInstallRequested) handleUpdateInstallFailure(error);
   });
   scheduleAutoUpdateChecks();
 }
 
-function requestInAppConfirmation({ message, detail = '', confirmLabel = 'Confirm' }) {
-  if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve(false);
+function requestInAppConfirmation({ message, detail = '', confirmLabel = 'Confirm', importPreview, identity }, signal) {
+  if (!mainWindow || mainWindow.isDestroyed() || signal?.aborted) return Promise.resolve(false);
 
+  const sender = mainWindow.webContents;
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
+    function finish(confirmed) {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', expire);
+      sender.off('destroyed', expire);
       pendingConfirmations.delete(id);
-      resolve(false);
-    }, 120000);
-
-    pendingConfirmations.set(id, { resolve, timer });
+      resolve(confirmed);
+    }
+    function expire() {
+      finish(false);
+      if (!sender.isDestroyed()) sender.send('ui:confirm-expired', id);
+    }
+    const timer = setTimeout(expire, 120000);
+    sender.once('destroyed', expire);
+    signal?.addEventListener('abort', expire, { once: true });
+    pendingConfirmations.set(id, { finish, sender, certificate: Boolean(identity) });
 
     try {
-      mainWindow.webContents.send('ui:confirm-request', { id, message, detail, confirmLabel });
+      sender.send('ui:confirm-request', { id, message, detail, confirmLabel, importPreview, identity });
     } catch {
-      clearTimeout(timer);
-      pendingConfirmations.delete(id);
-      resolve(false);
+      finish(false);
     }
   });
 }
 
-ipcMain.handle('ui:confirm-response', async (_event, payload = {}) => {
+function finishConfirmation(event, payload = {}, certificate = false) {
   const pending = pendingConfirmations.get(payload.id);
-  if (!pending) return false;
+  if (!pending || pending.sender !== event.sender || pending.certificate !== certificate) return false;
 
-  clearTimeout(pending.timer);
-  pendingConfirmations.delete(payload.id);
-  pending.resolve(Boolean(payload.confirmed));
+  pending.finish(payload.confirmed === true);
   return true;
-});
-
-function normalizeTemplateCategory(category) {
-  const value = String(category || '').trim();
-  return TEMPLATE_CATEGORIES.includes(value) ? value : 'Server';
 }
 
-function normalizeStoredTemplate(template = {}) {
-  const commands = Array.isArray(template.commands)
-    ? template.commands.map((command) => String(command)).filter((command) => command.trim())
-    : [];
-  const variables =
-    Array.isArray(template.variables) && template.variables.length
-      ? template.variables.map((variable) => String(variable))
-      : extractTemplateVariables(commands);
-
-  return {
-    ...template,
-    category: normalizeTemplateCategory(template.category),
-    commands,
-    variables,
-    builtIn: Boolean(template.builtIn),
-    readOnly: Boolean(template.readOnly),
-    source: template.source ? String(template.source) : template.builtIn ? 'library' : 'user'
-  };
-}
-
-function buildBuiltInTemplates() {
-  return BUILT_IN_TEMPLATES.map((template) =>
-    normalizeStoredTemplate({
-      ...template,
-      builtIn: true,
-      readOnly: true,
-      source: 'library',
-      updatedAt: '2026-05-16T00:00:00.000Z'
-    })
-  );
-}
-
-function mergeBuiltInTemplates(templates = []) {
-  const items = (Array.isArray(templates) ? templates : [])
-    .map(normalizeStoredTemplate)
-    .filter((template) => !template.builtIn && !String(template.id || '').startsWith(BUILT_IN_TEMPLATE_PREFIX));
-
-  return [...buildBuiltInTemplates(), ...items];
-}
-
-function stripBuiltInTemplates(templates = []) {
-  return (Array.isArray(templates) ? templates : [])
-    .map(normalizeStoredTemplate)
-    .filter((template) => !template.builtIn && !String(template.id || '').startsWith(BUILT_IN_TEMPLATE_PREFIX))
-    .map((template) => {
-      const copy = { ...template };
-      delete copy.builtIn;
-      delete copy.readOnly;
-      if (copy.source === 'user') delete copy.source;
-      return copy;
-    });
-}
+ipcMain.handle('ui:confirm-response', (event, payload) => finishConfirmation(event, payload));
+// Use the session-scoped RDP channel so a desktop user cannot answer owner-only import prompts.
+ipcMain.handle('rdp:confirm-certificate', (event, payload) => finishConfirmation(event, payload, true));
 
 function getStorePath() {
   return path.join(app.getPath('userData'), STORE_FILE);
@@ -1195,940 +505,6 @@ function getMcpTokenPath() {
 function getUserFirebaseConfigPath() {
   return path.join(app.getPath('userData'), 'firebase.config.json');
 }
-
-function getDatabaseStorageRoot() {
-  const legacyRoot = path.join(app.getPath('userData'), 'backup-manager');
-  return fsSync.existsSync(path.join(legacyRoot, 'control.db')) ? legacyRoot : path.join(app.getPath('userData'), 'database-storage');
-}
-
-function getDatabasePluginRegistry() {
-  if (!databasePluginRegistry) throw new Error('Database plugin registry is not initialized.');
-  return databasePluginRegistry;
-}
-
-function getDatabasePluginHealthStore() {
-  if (!databasePluginHealthStore) throw new Error('Database plugin health store is not initialized.');
-  return databasePluginHealthStore;
-}
-
-async function listDatabasePluginsWithHealth() {
-  const plugins = getDatabasePluginRegistry().list();
-  const [healthRecords, runtimeRequirements] = await Promise.all([
-    getDatabasePluginHealthStore().list(),
-    Promise.all(plugins.map((plugin) => inspectCachedPluginRuntimeRequirement(plugin.runtimeRequirement)))
-  ]);
-  const health = new Map(healthRecords.map((record) => [record.pluginId, record]));
-  return plugins.map((plugin, index) => ({ ...plugin, runtimeRequirement: runtimeRequirements[index], health: health.get(plugin.pluginId) || null }));
-}
-
-const databasePluginRuntimeRequirementCache = new Map();
-
-async function inspectCachedPluginRuntimeRequirement(requirement) {
-  if (!requirement) return null;
-  const key = `${requirement.id}:${requirement.minimumVersion || ''}:${requirement.label || ''}`;
-  const cached = databasePluginRuntimeRequirementCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.value;
-  const value = await inspectPluginRuntimeRequirement(requirement);
-  databasePluginRuntimeRequirementCache.set(key, { value, expiresAt: Date.now() + 30000 });
-  return value;
-}
-
-async function checkDatabasePluginHealth(pluginId) {
-  const installed = getDatabasePluginRegistry().getInstalled(pluginId);
-  if (!installed) throw Object.assign(new Error('Enable this plugin before checking its runtime health.'), { code: 'DATABASE_PLUGIN_NOT_ENABLED' });
-  try {
-    await databaseDriverRuntimeRegistry.get(pluginId).health({ timeoutMs: 5000 });
-    const health = await getDatabasePluginHealthStore().recordHealth(pluginId, { ok: true });
-    sendDatabaseManagerEvent('device', 'plugin-state', { pluginId, state: health.status });
-    return health;
-  } catch (error) {
-    const health = await getDatabasePluginHealthStore().recordHealth(pluginId, { ok: false, errorCode: error.code });
-    sendDatabaseManagerEvent('device', 'plugin-state', { pluginId, state: health.status, code: health.lastErrorCode });
-    return health;
-  }
-}
-
-async function registerDatabasePluginRuntime(pluginId) {
-  const installed = getDatabasePluginRegistry().getInstalled(pluginId);
-  if (!installed?.entrypoint || !installed.driverManifest) return false;
-  const runtimeRequirement = await inspectCachedPluginRuntimeRequirement(pluginRuntimeRequirement(installed.entrypoint, installed.pluginId));
-  if (runtimeRequirement?.status === 'unavailable') {
-    throw Object.assign(new Error(runtimeRequirement.reason), { code: 'DATABASE_PLUGIN_RUNTIME_UNAVAILABLE' });
-  }
-  const closedSessions = await databaseConnectionService?.closeDriver(pluginId) || [];
-  for (const session of closedSessions) {
-    sendDatabaseManagerEvent(session.workspaceId, 'connection-status', { profileId: session.profileId, state: 'closed', operation: 'driver-reload' });
-  }
-  await databaseDriverRuntimeRegistry.unregister(pluginId);
-  databaseDriverRuntimeRegistry.register(pluginId, createInstalledPluginRuntime({
-    installed,
-    beforeStart: () => getDatabasePluginRegistry().verifyInstalled(pluginId),
-    onDiagnostic: (diagnostic) => {
-      databasePluginHealthStore?.recordDiagnostic(pluginId, diagnostic.event, diagnostic.details).then((health) => {
-        if (['ready', 'warning', 'crashed'].includes(health.status)) sendDatabaseManagerEvent('device', 'plugin-state', { pluginId, state: health.status, code: health.lastErrorCode });
-      }).catch(() => {});
-      getDatabaseLogStore().logger({ workspaceId: 'local', component: 'database-plugin-runtime' }).warn('Database plugin runtime diagnostic.', { pluginId, event: diagnostic.event, details: diagnostic.details }).catch(() => {});
-    }
-  }), installed.driverManifest);
-  await databasePluginHealthStore?.recordDiagnostic(pluginId, 'registered').catch(() => {});
-  return true;
-}
-
-async function refreshDatabasePluginCatalog() {
-  if (!tabulariumClient) tabulariumClient = new TabulariumClient();
-  const catalog = await tabulariumClient.loadCatalog();
-  getDatabasePluginRegistry().setCatalog(catalog);
-  databasePluginRuntimeRequirementCache.clear();
-  sendDatabaseManagerEvent('device', 'plugin-state', { state: 'catalog-refreshed' });
-  return listDatabasePluginsWithHealth();
-}
-
-async function recheckDatabasePluginRuntimeRequirements() {
-  databasePluginRuntimeRequirementCache.clear();
-  return listDatabasePluginsWithHealth();
-}
-
-async function extractDatabasePluginArchive(archive, destination, options = {}) {
-  const temporaryPath = path.join(os.tmpdir(), `deployerx-plugin-${crypto.randomUUID()}.archive`);
-  try {
-    await fs.writeFile(temporaryPath, archive, { mode: 0o600 });
-    const listing = await new Promise((resolve, reject) => {
-      execFile('tar.exe', ['-tf', temporaryPath], { windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(String(stdout || '')));
-    });
-    const entries = listing.split(/\r?\n/).map((item) => item.trim()).filter(Boolean).map((entry) => ({ path: entry, size: 0, executable: entry.replaceAll('\\', '/') === String(options.entrypoint || '').replaceAll('\\', '/') }));
-    safeArchiveEntries(entries, options.entrypoint);
-    await fs.mkdir(destination, { recursive: true, mode: 0o700 });
-    await new Promise((resolve, reject) => {
-      execFile('tar.exe', ['-xf', temporaryPath, '-C', destination, '--no-same-owner', '--no-same-permissions'], { windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (error) => error ? reject(error) : resolve());
-    });
-    return entries;
-  } catch (error) {
-    throw Object.assign(new Error('The plugin archive could not be safely extracted.'), { code: 'DATABASE_PLUGIN_EXTRACTION_FAILED', category: 'database-plugin', retryable: false, cause: error });
-  } finally {
-    await fs.rm(temporaryPath, { force: true }).catch(() => {});
-  }
-}
-
-function getCredentialStore() {
-  if (!databaseCredentialStore) {
-    databaseCredentialStore = new CredentialStore({
-      rootPath: getDatabaseStorageRoot(),
-      secureStorage: safeStorage,
-      isReferenced: async ({ workspaceId, id }) => {
-        if (!databaseControlStore) return true;
-        const connections = await databaseControlStore.repository('connection').list(workspaceId, { includeDeleted: true, limit: 1000 });
-        return connections.some((record) => !record.deletedAt && record.secretRefIds?.includes(id));
-      }
-    });
-  }
-  return databaseCredentialStore;
-}
-
-function getDatabaseLogStore() {
-  if (!databaseLogStore) {
-    databaseLogStore = new StructuredLogStore({ rootPath: path.join(getDatabaseStorageRoot(), 'logs') });
-  }
-  return databaseLogStore;
-}
-
-function configureCloudSyncTimers(settings) {
-  if (!workspaceControlChangeHandlerEnabled || isAppQuitting ||
-      settings.mode !== 'cloud' || !settings.activeTeamId) {
-    clearInterval(databaseCloudSyncTimer);
-    clearInterval(workspaceControlSyncTimer);
-    databaseCloudSyncTimer = workspaceControlSyncTimer = null;
-    return;
-  }
-  if (databaseCloudSyncTimer) return;
-  let reconciling = false;
-  databaseCloudSyncTimer = setInterval(async () => {
-    if (reconciling) return;
-    const workspaceId = settingsCache?.activeTeamId;
-    if (!workspaceId || settingsCache.mode !== 'cloud') return;
-    reconciling = true;
-    try {
-      const summary = await reconcileDatabaseProfileMetadata(workspaceId);
-      if (summary.failed?.length) await logDatabaseCloudSyncFailure(workspaceId, summary.failed[0].code);
-    } catch (error) {
-      await logDatabaseCloudSyncFailure(workspaceId, error.code);
-    } finally {
-      reconciling = false;
-    }
-  }, DATABASE_CLOUD_SYNC_INTERVAL_MS);
-  databaseCloudSyncTimer.unref?.();
-  workspaceControlSyncTimer = setInterval(() => {
-    const workspaceId = settingsCache?.activeTeamId;
-    if (!workspaceId || settingsCache.mode !== 'cloud') return;
-    syncWorkspaceControlFromCloud(workspaceId).catch(error => logWorkspaceControlSyncFailure(error, workspaceId));
-  }, WORKSPACE_CONTROL_SYNC_INTERVAL_MS);
-  workspaceControlSyncTimer.unref?.();
-}
-
-async function initializeControlDatabase() {
-  const controlDatabase = new ControlDatabase({
-    rootPath: getDatabaseStorageRoot(),
-    onChange: (changes) => {
-      if (!workspaceControlChangeHandlerEnabled) return;
-      syncWorkspaceControlChangesToCloud(changes).catch(async (error) => {
-        await logWorkspaceControlSyncFailure(error).catch(() => {});
-      });
-    }
-  });
-  try {
-    await controlDatabase.initialize();
-    databaseControlStore = controlDatabase;
-    const databaseProfileStore = new DatabaseProfileStore({ controlDatabase });
-    databaseProfileService = new DatabaseProfileService({
-      profileStore: databaseProfileStore,
-      controlDatabase,
-      secretStore: getCredentialStore(),
-      driverResolver: (driverId) => databasePluginRegistry?.getDriverManifest(driverId) || null
-    });
-    const databaseDriverHostPath = resolveDatabaseDriverHostPath({
-      isPackaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-      appPath: app.getAppPath()
-    });
-    const databaseDriverHostAvailable = await fs.stat(databaseDriverHostPath).then((stat) => stat.isFile()).catch(() => false);
-    const databaseDriverHost = databaseDriverHostAvailable
-      ? new SidecarDriverRuntime({ executablePath: databaseDriverHostPath })
-      : new DirectDatabaseDriverRuntime();
-    databaseDriverRuntimeRegistry = new DatabaseDriverRuntimeRegistry()
-      .register('postgresql', databaseDriverHost)
-      .register('mysql', databaseDriverHost)
-      .register('sqlite', databaseDriverHost);
-    databaseLocalResourceStore = new DatabaseLocalResourceStore({ rootPath: path.join(getDatabaseStorageRoot(), 'database-manager') });
-    await databaseLocalResourceStore.initialize();
-    databasePluginHealthStore = new DatabasePluginHealthStore({ rootPath: path.join(getDatabaseStorageRoot(), 'database-manager', 'plugins') });
-    await databasePluginHealthStore.initialize();
-    databaseOperationalEvidenceStore = new DatabaseOperationalEvidenceStore({ rootPath: path.join(getDatabaseStorageRoot(), 'database-manager') });
-    await databaseOperationalEvidenceStore.initialize();
-    try {
-      databaseCloudSyncOutbox = new DatabaseCloudSyncOutbox({ rootPath: path.join(getDatabaseStorageRoot(), 'database-manager') });
-      await databaseCloudSyncOutbox.initialize();
-    } catch (error) {
-      databaseCloudSyncOutbox = null;
-      await getDatabaseLogStore().logger({ workspaceId: 'local', component: 'database-cloud-sync' }).warn(
-        'Database profile cloud synchronization could not initialize.',
-        { code: error.code || 'DATABASE_MANAGER_CLOUD_SYNC_INIT_FAILED' }
-      ).catch(() => {});
-    }
-    tabulariumClient = new TabulariumClient();
-    databasePluginRegistry = new DatabasePluginRegistry({
-      rootPath: path.join(getDatabaseStorageRoot(), 'database-manager', 'plugins'),
-      download: async (url, { maxBytes } = {}) => {
-        const response = await fetch(url);
-        if (!response.ok) throw Object.assign(new Error('The plugin archive could not be downloaded.'), { code: 'DATABASE_PLUGIN_DOWNLOAD_FAILED', retryable: true });
-        const buffer = Buffer.from(await response.arrayBuffer());
-        if (buffer.byteLength > Number(maxBytes || 0)) throw Object.assign(new Error('The plugin archive is larger than its manifest limit.'), { code: 'DATABASE_PLUGIN_RELEASE_TOO_LARGE' });
-        return buffer;
-      },
-      extract: extractDatabasePluginArchive,
-      verifySignature: ({ release }) => tabulariumClient.verifyRelease(release)
-    });
-    await databasePluginRegistry.initialize();
-    for (const plugin of databasePluginRegistry.listInstalled()) {
-      await registerDatabasePluginRuntime(plugin.pluginId).catch(() => {});
-    }
-    refreshDatabasePluginCatalog().catch(() => {});
-    const databaseTunnelService = new DatabaseServerTunnelService({
-      projectResolver: async ({ projectId }) => {
-        const store = await readCurrentStore();
-        return (store.projects || []).find((project) => String(project.id) === String(projectId)) || null;
-      },
-      sshConfigResolver: (project) => {
-        const validationError = validateConnectionProject(project, { requireSsh: true });
-        if (validationError) throw new Error(validationError);
-        return toConnectionConfig(project);
-      }
-    });
-    databaseConnectionService = new DatabaseConnectionService({
-      profileService: databaseProfileService,
-      secretStore: getCredentialStore(),
-      runtimeRegistry: databaseDriverRuntimeRegistry,
-      localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
-      tunnelProvider: databaseTunnelService
-    });
-    databaseAccessCompanionService = new DatabaseAccessCompanionService({
-      executablePath: resolveDatabaseAccessCompanionExecutablePath({
-        isPackaged: app.isPackaged,
-        resourcesPath: process.resourcesPath,
-        appPath: app.getAppPath()
-      }),
-      prepareConnection: async ({ workspaceId, actorId, profileId }) => {
-        const context = Object.freeze({ workspaceId, actorId });
-        const profile = await requireReadyDatabaseAccessProfile(context, profileId);
-        const connection = await resolveRuntimeConnection({
-          workspaceId: context.workspaceId,
-          profile,
-          secretStore: getCredentialStore(),
-          localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
-          tunnelProvider: databaseTunnelService
-        });
-        return {
-          profileName: profile.name,
-          driverId: profile.driverId,
-          readOnly: profile.accessMode === 'read-only',
-          themeId: readThemePreferenceSync(),
-          connection
-        };
-      },
-      cleanupConnection: async (prepared) => releaseRuntimeConnection(prepared.connection),
-      onStateChange: ({ workspaceId, profileId, state, reason }) => {
-        sendDatabaseManagerEvent(workspaceId, 'access-manager-state', { profileId, state, reason });
-      }
-    });
-    databaseQueryWorkspaceStore = new DatabaseQueryWorkspaceStore({ controlDatabase });
-    databaseTaskService = new DatabaseTaskService({
-      store: new DatabaseTaskStore({ controlDatabase }),
-      onEvent: (workspaceId, task) => sendDatabaseManagerEvent(workspaceId, 'task-state', {
-        taskId: task.id,
-        profileId: task.profileId,
-        state: task.state,
-        phase: task.progress?.phase,
-        percent: task.progress?.percent
-      })
-    });
-    databaseOperationalLogService = new DatabaseOperationalLogService({
-      profileService: databaseProfileService,
-      queryWorkspaceStore: databaseQueryWorkspaceStore,
-      taskService: databaseTaskService,
-      pluginHealthStore: databasePluginHealthStore,
-      operationalEvidenceStore: databaseOperationalEvidenceStore
-    });
-    databaseQueryService = new DatabaseQueryService({
-      profileService: databaseProfileService,
-      secretStore: getCredentialStore(),
-      runtimeRegistry: databaseDriverRuntimeRegistry,
-      connectionService: databaseConnectionService,
-      localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
-      tunnelProvider: databaseTunnelService,
-      historyRecorder: (workspaceId, actorId, input) => databaseQueryWorkspaceStore.recordHistory(workspaceId, actorId, input)
-    });
-    databaseDefinitionExecutor = new DatabaseDefinitionExecutor({
-      profileService: databaseProfileService,
-      secretStore: getCredentialStore(),
-      runtimeRegistry: databaseDriverRuntimeRegistry,
-      localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
-      tunnelProvider: databaseTunnelService
-    });
-    databaseExplainService = new DatabaseExplainService({
-      profileService: databaseProfileService,
-      queryService: databaseQueryService,
-      taskService: databaseTaskService
-    });
-    databaseTransferService = new DatabaseTransferService({
-      profileService: databaseProfileService,
-      secretStore: getCredentialStore(),
-      taskService: databaseTaskService,
-      localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
-      tunnelProvider: databaseTunnelService,
-      showOpenDialog: (options) => dialog.showOpenDialog(mainWindow, options),
-      showSaveDialog: (options) => dialog.showSaveDialog(mainWindow, options)
-    });
-    databaseSchemaService = new DatabaseSchemaService({
-      profileService: databaseProfileService,
-      secretStore: getCredentialStore(),
-      runtimeRegistry: databaseDriverRuntimeRegistry,
-      connectionService: databaseConnectionService,
-      localResourceResolver: (input) => databaseLocalResourceStore.resolve(input),
-      tunnelProvider: databaseTunnelService
-    });
-    databaseSchemaAdministrationService = new DatabaseSchemaAdministrationService({
-      profileService: databaseProfileService,
-      queryService: databaseQueryService,
-      taskService: databaseTaskService,
-      definitionExecutor: databaseDefinitionExecutor
-    });
-    databasePrincipalAdministrationService = new DatabasePrincipalAdministrationService({
-      profileService: databaseProfileService,
-      queryService: databaseQueryService,
-      taskService: databaseTaskService,
-      definitionExecutor: databaseDefinitionExecutor
-    });
-    databaseRowCrudService = new DatabaseRowCrudService({
-      profileService: databaseProfileService,
-      schemaService: databaseSchemaService,
-      queryService: databaseQueryService
-    });
-    workspaceControlChangeHandlerEnabled = true;
-    configureCloudSyncTimers(await readSettings());
-    databaseControlStoreError = null;
-  } catch (error) {
-    if (databaseCloudSyncTimer) clearInterval(databaseCloudSyncTimer);
-    databaseCloudSyncTimer = null;
-    if (workspaceControlSyncTimer) clearInterval(workspaceControlSyncTimer);
-    workspaceControlSyncTimer = null;
-    workspaceControlChangeHandlerEnabled = false;
-    await databaseAccessCompanionService?.dispose().catch(() => {});
-    disposeDatabaseAccessFallbackWindows();
-    databaseAccessCompanionService = null;
-    await controlDatabase.close().catch(() => {});
-    databaseControlStore = null;
-    databaseProfileService = null;
-    databaseConnectionService = null;
-    databaseDriverRuntimeRegistry = null;
-    databaseLocalResourceStore = null;
-    databaseOperationalLogService = null;
-    databaseOperationalEvidenceStore = null;
-    databaseQueryService = null;
-    databaseQueryWorkspaceStore = null;
-    databaseResultExportService = null;
-    databaseRowCrudService = null;
-    databaseDefinitionExecutor = null;
-    databaseExplainService = null;
-    databaseTransferService = null;
-    databaseSchemaAdministrationService = null;
-    databasePrincipalAdministrationService = null;
-    databaseSchemaService = null;
-    databaseTaskService = null;
-    databasePluginRegistry = null;
-    databasePluginHealthStore = null;
-    tabulariumClient = null;
-    databaseCloudSyncOutbox = null;
-    databaseControlStoreError = error;
-    await getDatabaseLogStore().logger({ workspaceId: 'local', component: 'control-database' }).error(
-      'Database Manager control database could not be opened.',
-      { code: error.code || 'BACKUP_CONTROL_DB_OPEN_FAILED', error }
-    );
-  }
-}
-
-function getControlDatabase() {
-  if (databaseControlStoreError) throw databaseControlStoreError;
-  if (!databaseControlStore) throw new Error('Database Manager control database is not initialized.');
-  return databaseControlStore;
-}
-
-function getDatabaseProfileService() {
-  getControlDatabase();
-  if (!databaseProfileService) throw new Error('Database Manager profiles are not initialized.');
-  return databaseProfileService;
-}
-
-function getDatabaseAccessCompanionService() {
-  getControlDatabase();
-  if (!databaseAccessCompanionService) {
-    throw Object.assign(new Error('DB Access Manager is not initialized.'), {
-      code: 'DATABASE_ACCESS_NOT_INITIALIZED',
-      safeMessage: 'DB Access Manager is not available on this device.',
-      category: 'database-manager',
-      retryable: true
-    });
-  }
-  return databaseAccessCompanionService;
-}
-
-function databaseAccessContextChangedError() {
-  return Object.assign(new Error('The database workspace changed while DB Access Manager was opening.'), {
-    code: 'DATABASE_ACCESS_CONTEXT_CHANGED',
-    safeMessage: 'The database workspace changed. Try Access again.',
-    category: 'database-manager',
-    retryable: true
-  });
-}
-
-async function withDatabaseAccessContextTransition(action) {
-  if (typeof action !== 'function') throw new TypeError('Database access context transition requires an action.');
-  databaseAccessContextGeneration += 1;
-  databaseAccessContextTransitions += 1;
-  try {
-    await databaseAccessCompanionService?.dispose().catch(() => {});
-    disposeDatabaseAccessFallbackWindows();
-    return await action();
-  } finally {
-    databaseAccessContextGeneration += 1;
-    databaseAccessContextTransitions -= 1;
-  }
-}
-
-async function requireReadyDatabaseAccessProfile(context, profileId) {
-  const id = String(profileId || '').trim();
-  if (!id || id.length > 200 || id.includes('\0')) {
-    throw Object.assign(new Error('The database profile is invalid.'), {
-      code: 'DATABASE_ACCESS_PROFILE_INVALID',
-      safeMessage: 'The database profile is invalid.',
-      category: 'database-manager',
-      retryable: false
-    });
-  }
-  const profile = await getDatabaseProfileService().get(context.workspaceId, id);
-  if (!profile) {
-    throw Object.assign(new Error('Database profile was not found.'), {
-      code: 'DATABASE_ACCESS_PROFILE_NOT_FOUND',
-      safeMessage: 'Database profile was not found.',
-      category: 'database-manager',
-      retryable: false
-    });
-  }
-  if (!SUPPORTED_ACCESS_DRIVERS.includes(profile.driverId)) {
-    throw Object.assign(new Error('DB Access Manager does not support this database driver yet.'), {
-      code: 'DATABASE_ACCESS_DRIVER_UNSUPPORTED',
-      safeMessage: 'DB Access Manager does not support this database driver yet.',
-      category: 'database-manager',
-      retryable: false
-    });
-  }
-  if (profile.ssl?.clientCertificateRequired) {
-    throw Object.assign(new Error('DB Access Manager does not support client-certificate database profiles yet.'), {
-      code: 'DATABASE_ACCESS_CLIENT_CERTIFICATE_UNSUPPORTED',
-      safeMessage: 'DB Access Manager does not support client-certificate database profiles yet.',
-      category: 'database-manager',
-      retryable: false
-    });
-  }
-  const status = await getDatabaseConnectionService().status(context.workspaceId, context.actorId, id);
-  if (status.state !== 'ready') {
-    throw Object.assign(new Error('Connect this database profile before opening DB Access Manager.'), {
-      code: 'DATABASE_ACCESS_CONNECTION_REQUIRED',
-      safeMessage: 'Connect this database profile before opening DB Access Manager.',
-      category: 'database-manager',
-      retryable: true
-    });
-  }
-  return profile;
-}
-
-function getDatabaseConnectionService() {
-  getControlDatabase();
-  if (!databaseConnectionService) throw new Error('Database Manager connections are not initialized.');
-  return databaseConnectionService;
-}
-
-function getDatabaseLocalResourceStore() {
-  getControlDatabase();
-  if (!databaseLocalResourceStore) throw new Error('Database Manager local resources are not initialized.');
-  return databaseLocalResourceStore;
-}
-
-function getDatabaseQueryService() {
-  getControlDatabase();
-  if (!databaseQueryService) throw new Error('Database Manager queries are not initialized.');
-  return databaseQueryService;
-}
-
-function getDatabaseQueryWorkspaceStore() {
-  getControlDatabase();
-  if (!databaseQueryWorkspaceStore) throw new Error('Database Manager query workspace is not initialized.');
-  return databaseQueryWorkspaceStore;
-}
-
-function getDatabaseTaskService() {
-  getControlDatabase();
-  if (!databaseTaskService) throw new Error('Database Manager tasks are not initialized.');
-  return databaseTaskService;
-}
-
-function getDatabaseOperationalLogService() {
-  getControlDatabase();
-  if (!databaseOperationalLogService) throw new Error('Database Manager operational logs are not initialized.');
-  return databaseOperationalLogService;
-}
-
-function getDatabaseExplainService() {
-  getControlDatabase();
-  if (!databaseExplainService) throw new Error('Database Manager EXPLAIN is not initialized.');
-  return databaseExplainService;
-}
-
-function getDatabaseTransferService() {
-  getControlDatabase();
-  if (!databaseTransferService) throw new Error('Database Manager transfers are not initialized.');
-  return databaseTransferService;
-}
-
-function getDatabaseResultExportService() {
-  if (!databaseResultExportService) {
-    databaseResultExportService = new DatabaseResultExportService({
-      showSaveDialog: (options) => dialog.showSaveDialog(mainWindow, options),
-      writeFile: (...args) => fs.writeFile(...args),
-      openFile: (...args) => fs.open(...args),
-      renameFile: (...args) => fs.rename(...args),
-      removeFile: (filePath) => fs.rm(filePath, { force: true }),
-      queryService: getDatabaseQueryService()
-    });
-  }
-  return databaseResultExportService;
-}
-
-function getDatabaseSchemaService() {
-  getControlDatabase();
-  if (!databaseSchemaService) throw new Error('Database Manager schema discovery is not initialized.');
-  return databaseSchemaService;
-}
-
-function getDatabaseSchemaAdministrationService() {
-  getControlDatabase();
-  if (!databaseSchemaAdministrationService) throw new Error('Database Manager schema administration is not initialized.');
-  return databaseSchemaAdministrationService;
-}
-
-function getDatabasePrincipalAdministrationService() {
-  getControlDatabase();
-  if (!databasePrincipalAdministrationService) throw new Error('Database Manager user administration is not initialized.');
-  return databasePrincipalAdministrationService;
-}
-
-function getDatabaseRowCrudService() {
-  getControlDatabase();
-  if (!databaseRowCrudService) throw new Error('Database Manager row editing is not initialized.');
-  return databaseRowCrudService;
-}
-
-async function databaseManagerContext() {
-  const settings = await readSettings();
-  const workspaceId = settings.mode === 'cloud' ? String(settings.activeTeamId || '') : 'local';
-  if (!workspaceId) throw Object.assign(new Error('Select a workspace before managing databases.'), { code: 'DATABASE_MANAGER_WORKSPACE_REQUIRED' });
-  return {
-    workspaceId,
-    actorId: String(settings.auth?.uid || 'local-user')
-  };
-}
-
-function databaseAccessFallbackWindowKey(context, profileId) {
-  return JSON.stringify([
-    String(context?.workspaceId || ''),
-    String(context?.actorId || ''),
-    String(profileId || '')
-  ]);
-}
-
-async function openDatabaseAccessFallbackWindow(context, profile) {
-  const profileId = String(profile?.id || '').trim();
-  const key = databaseAccessFallbackWindowKey(context, profileId);
-  const existing = databaseAccessFallbackWindows.get(key);
-  if (existing) {
-    try {
-      await existing.readyPromise;
-      if (existing.window && !existing.window.isDestroyed()) {
-        existing.window.show();
-        existing.window.focus();
-        return { profileId, state: 'focused' };
-      }
-    } catch {
-      // The stale entry is replaced below so Access remains retryable.
-    }
-    databaseAccessFallbackWindows.delete(key);
-  }
-
-  const accessWindow = new BrowserWindow({
-    width: 1360,
-    height: 900,
-    minWidth: 1050,
-    minHeight: 700,
-    title: `${String(profile?.name || 'Database')} - DB Access Manager`,
-    icon: APP_ICON,
-    show: false,
-    autoHideMenuBar: true,
-    backgroundColor: '#f6f7fb',
-    webPreferences: {
-      preload: path.join(__dirname, 'database-manager', 'access-preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false
-    }
-  });
-  const entry = {
-    window: accessWindow,
-    workspaceId: String(context?.workspaceId || ''),
-    actorId: String(context?.actorId || ''),
-    profileId,
-    requestIds: new Set(),
-    readyPromise: null
-  };
-  databaseAccessFallbackWindows.set(key, entry);
-  accessWindow.setMenu(null);
-  accessWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  accessWindow.webContents.on('will-navigate', (event) => event.preventDefault());
-  accessWindow.webContents.on('console-message', (event) => {
-    if (!['warning', 'error'].includes(event.level)) return;
-    console.error(`[database-access-renderer] ${event.message} (${event.sourceId}:${event.lineNumber})`);
-  });
-  accessWindow.on('closed', () => {
-    if (databaseAccessFallbackWindows.get(key) === entry) databaseAccessFallbackWindows.delete(key);
-    sendDatabaseManagerEvent(context.workspaceId, 'access-manager-state', {
-      profileId,
-      state: 'closed',
-      reason: 'window-closed'
-    });
-  });
-
-  entry.readyPromise = accessWindow.loadFile(
-    path.join(__dirname, 'renderer', 'index.html'),
-    {
-      query: {
-        databaseAccessProfileId: profileId,
-        databaseAccessWorkspaceId: String(context?.workspaceId || '')
-      }
-    }
-  );
-  try {
-    await entry.readyPromise;
-    if (accessWindow.isDestroyed()) throw new Error('DB Access Manager window closed during startup.');
-    accessWindow.show();
-    accessWindow.focus();
-    sendDatabaseManagerEvent(context.workspaceId, 'access-manager-state', { profileId, state: 'active', reason: 'embedded-fallback' });
-    return { profileId, state: 'active' };
-  } catch {
-    if (databaseAccessFallbackWindows.get(key) === entry) databaseAccessFallbackWindows.delete(key);
-    if (!accessWindow.isDestroyed()) accessWindow.destroy();
-    throw Object.assign(new Error('DB Access Manager could not be opened.'), {
-      code: 'DATABASE_ACCESS_FALLBACK_FAILED',
-      safeMessage: 'DB Access Manager could not be opened.',
-      category: 'database-manager',
-      retryable: true
-    });
-  }
-}
-
-function closeDatabaseAccessFallbackWindow(context, profileId) {
-  const key = databaseAccessFallbackWindowKey(context, profileId);
-  const entry = databaseAccessFallbackWindows.get(key);
-  if (!entry) return;
-  databaseAccessFallbackWindows.delete(key);
-  if (entry.window && !entry.window.isDestroyed()) entry.window.close();
-}
-
-function disposeDatabaseAccessFallbackWindows() {
-  for (const entry of databaseAccessFallbackWindows.values()) {
-    if (entry.window && !entry.window.isDestroyed()) entry.window.close();
-  }
-  databaseAccessFallbackWindows.clear();
-}
-
-function databaseAccessFallbackEntryForSender(event) {
-  const sender = event?.sender;
-  if (!sender) return null;
-  return [...databaseAccessFallbackWindows.values()].find((entry) => (
-    entry.window && !entry.window.isDestroyed() && entry.window.webContents === sender
-  )) || null;
-}
-
-function requireDatabaseAccessFallbackProfile(event, context, profileId) {
-  const entry = databaseAccessFallbackEntryForSender(event);
-  if (!entry) return null;
-  const currentWorkspaceId = String(context?.workspaceId || '');
-  const currentActorId = String(context?.actorId || '');
-  const requestedProfileId = String(profileId || '');
-  if (entry.workspaceId !== currentWorkspaceId || entry.actorId !== currentActorId) {
-    throw Object.assign(new Error('The database workspace changed.'), {
-      code: 'DATABASE_ACCESS_CONTEXT_CHANGED',
-      safeMessage: 'The database workspace changed. Close DB Access Manager and open it again.',
-      category: 'database-manager',
-      retryable: true
-    });
-  }
-  if (requestedProfileId !== entry.profileId) {
-    throw Object.assign(new Error('DB Access Manager cannot use a different profile.'), {
-      code: 'DATABASE_ACCESS_PROFILE_SCOPE_VIOLATION',
-      safeMessage: 'DB Access Manager is limited to the database profile that opened this window.',
-      category: 'database-manager',
-      retryable: false
-    });
-  }
-  return entry;
-}
-
-function requireDatabaseAccessFallbackRequest(event, context, requestId) {
-  const entry = databaseAccessFallbackEntryForSender(event);
-  if (!entry) return null;
-  requireDatabaseAccessFallbackProfile(event, context, entry.profileId);
-  if (!entry.requestIds.has(String(requestId || ''))) {
-    throw Object.assign(new Error('DB Access Manager cannot control this request.'), {
-      code: 'DATABASE_ACCESS_REQUEST_SCOPE_VIOLATION',
-      safeMessage: 'DB Access Manager can only control operations started by this window.',
-      category: 'database-manager',
-      retryable: false
-    });
-  }
-  return entry;
-}
-
-function sendDatabaseManagerEvent(workspaceId, type, payload) {
-  recordDatabaseOperationalEvidence(workspaceId, type, payload);
-  const eventProfileId = String(payload?.profileId || '');
-  const targets = [
-    mainWindow,
-    ...[...databaseAccessFallbackWindows.values()]
-      .filter((entry) => entry.workspaceId === String(workspaceId || '')
-        && (!eventProfileId || entry.profileId === eventProfileId))
-      .map((entry) => entry.window)
-  ].filter((window, index, windows) => (
-    window && !window.isDestroyed() && !window.webContents?.isDestroyed() && windows.indexOf(window) === index
-  ));
-  if (!targets.length) return null;
-  try {
-    if (databaseManagerEventSequence >= Number.MAX_SAFE_INTEGER) databaseManagerEventSequence = 0;
-    const event = createDatabaseManagerEvent(type, workspaceId, payload, { sequence: databaseManagerEventSequence + 1 });
-    databaseManagerEventSequence = event.sequence;
-    for (const target of targets) target.webContents.send('database-manager:event', event);
-    return event;
-  } catch {
-    return null;
-  }
-}
-
-function recordDatabaseOperationalEvidence(workspaceId, type, payload = {}) {
-  if (!databaseOperationalEvidenceStore || !workspaceId || !payload?.profileId) return;
-  const category = type === 'connection-status' ? 'connection' : type === 'schema-change' ? 'schema' : null;
-  if (!category) return;
-  const state = String(payload.state || '').toLowerCase();
-  if (category === 'connection' && !['tested', 'ready', 'closed', 'failed'].includes(state)) return;
-  if (category === 'schema' && !['changed', 'failed', 'cancelled'].includes(state)) return;
-  databaseOperationalEvidenceStore.append(workspaceId, {
-    profileId: payload.profileId,
-    category,
-    operation: payload.operation,
-    state,
-    code: payload.code
-  }).catch(() => {});
-}
-
-async function databaseProfileForRenderer(workspaceId, profile) {
-  if (!profile || !['file', 'folder'].includes(profile.endpoint?.kind)) return profile;
-  const localResource = await getDatabaseLocalResourceStore().metadata({ workspaceId, profileId: profile.id, kind: profile.endpoint.kind });
-  return { ...profile, localResource };
-}
-
-function databaseInstalledDriverIds() {
-  return new Set(['postgresql', 'mysql', 'sqlite', ...(databasePluginRegistry?.listInstalled().map((item) => item.pluginId) || [])]);
-}
-
-async function executeDatabaseCloudSyncOperation(operation) {
-  await ensureActiveTeamUnlocked();
-  const target = ['teams', operation.workspaceId, 'databaseProfiles', operation.profileId];
-  const remote = await getDoc(target);
-  const plan = planCloudSyncOperation(operation, remote);
-  if (plan.action === 'noop') return { profileId: operation.profileId, deleted: true };
-  try {
-    if (plan.action === 'delete') return deleteDoc(target, { precondition: plan.precondition });
-    return patchDoc(target, operation.document, { precondition: plan.precondition });
-  } catch (error) {
-    const firestoreStatus = String(error?.body?.error?.status || '').toUpperCase();
-    if ([409, 412].includes(Number(error?.status)) || ['ABORTED', 'ALREADY_EXISTS', 'FAILED_PRECONDITION'].includes(firestoreStatus)) {
-      throw Object.assign(new Error('Cloud database profile metadata changed on another device.'), {
-        code: 'DATABASE_MANAGER_CLOUD_SYNC_CONFLICT', category: 'database-cloud-sync', retryable: false
-      });
-    }
-    throw error;
-  }
-}
-
-async function reconcileDatabaseProfileMetadata(workspaceId) {
-  if (!databaseCloudSyncOutbox) return { attempted: 0, succeeded: 0, failed: [], pending: null, unavailable: true };
-  return databaseCloudSyncOutbox.flush(workspaceId, executeDatabaseCloudSyncOperation, { limit: 100 });
-}
-
-async function logDatabaseCloudSyncFailure(workspaceId, code) {
-  return getDatabaseLogStore().logger({ workspaceId, component: 'database-cloud-sync' }).warn(
-    'Database profile cloud synchronization remains pending.',
-    { code: code || 'DATABASE_MANAGER_CLOUD_SYNC_PENDING' }
-  ).catch(() => {});
-}
-
-async function listDatabaseProfilesForRenderer(context, options = {}) {
-  const localProfiles = await getDatabaseProfileService().list(context.workspaceId, options);
-  const renderedLocal = await Promise.all(localProfiles.map((profile) => databaseProfileForRenderer(context.workspaceId, profile)));
-  const settings = await readSettings();
-  if (settings.mode !== 'cloud') return renderedLocal;
-  const reconciliation = await reconcileDatabaseProfileMetadata(context.workspaceId).catch(async (error) => {
-    await logDatabaseCloudSyncFailure(context.workspaceId, error.code);
-    return { pending: null, unavailable: true };
-  });
-  let cloudProfiles;
-  try {
-    cloudProfiles = await listCollection(['teams', context.workspaceId, 'databaseProfiles']);
-  } catch (error) {
-    await logDatabaseCloudSyncFailure(context.workspaceId, error.code);
-    return renderedLocal.map((profile) => ({ ...profile, cloudSyncState: 'offline' }));
-  }
-  const pending = databaseCloudSyncOutbox ? await databaseCloudSyncOutbox.listPending(context.workspaceId) : [];
-  const pendingById = new Map(pending.map((operation) => [operation.profileId, operation]));
-  return mergeCloudProfiles(renderedLocal, cloudProfiles, { installedDrivers: databaseInstalledDriverIds() })
-    .map((profile) => {
-      const pendingOperation = pendingById.get(profile.id);
-      if (profile.cloudOnly && !pendingOperation) return profile;
-      return { ...profile, cloudSyncState: pendingOperation?.lastErrorCode === 'DATABASE_MANAGER_CLOUD_SYNC_CONFLICT' ? 'conflict' : pendingOperation ? 'pending' : reconciliation.unavailable ? 'unavailable' : 'synced' };
-    });
-}
-
-async function syncDatabaseProfileMetadata(context, profile, expectedCloudRevision = 0) {
-  const settings = await readSettings();
-  if (settings.mode !== 'cloud') return profile;
-  if (!databaseCloudSyncOutbox) return { ...profile, cloudSyncState: 'unavailable' };
-  try {
-    await databaseCloudSyncOutbox.enqueueUpsert(context.workspaceId, profile, { expectedRevision: expectedCloudRevision });
-    const result = await reconcileDatabaseProfileMetadata(context.workspaceId);
-    const pending = await databaseCloudSyncOutbox.listPending(context.workspaceId);
-    const pendingOperation = pending.find((operation) => operation.profileId === profile.id);
-    const state = pendingOperation?.lastErrorCode === 'DATABASE_MANAGER_CLOUD_SYNC_CONFLICT' ? 'conflict' : pendingOperation ? 'pending' : 'synced';
-    if (result.failed?.length) await logDatabaseCloudSyncFailure(context.workspaceId, result.failed[0].code);
-    return { ...profile, cloudSyncState: state };
-  } catch (error) {
-    await logDatabaseCloudSyncFailure(context.workspaceId, error.code);
-    return { ...profile, cloudSyncState: 'unavailable' };
-  }
-}
-
-async function removeDatabaseProfileMetadata(context, profileId, expectedCloudRevision = null) {
-  const settings = await readSettings();
-  if (settings.mode !== 'cloud') return { cloudSyncState: 'local' };
-  if (!databaseCloudSyncOutbox) return { cloudSyncState: 'unavailable' };
-  try {
-    await databaseCloudSyncOutbox.enqueueDelete(context.workspaceId, profileId, { expectedRevision: expectedCloudRevision });
-    const result = await reconcileDatabaseProfileMetadata(context.workspaceId);
-    const pending = await databaseCloudSyncOutbox.listPending(context.workspaceId);
-    if (result.failed?.length) await logDatabaseCloudSyncFailure(context.workspaceId, result.failed[0].code);
-    const pendingOperation = pending.find((operation) => operation.profileId === profileId);
-    return { cloudSyncState: pendingOperation?.lastErrorCode === 'DATABASE_MANAGER_CLOUD_SYNC_CONFLICT' ? 'conflict' : pendingOperation ? 'pending' : 'synced' };
-  } catch (error) {
-    await logDatabaseCloudSyncFailure(context.workspaceId, error.code);
-    return { cloudSyncState: 'unavailable' };
-  }
-}
-
-async function resolveDatabaseProfileCloudConflict(context, profileIdValue, strategyValue) {
-  if (!databaseCloudSyncOutbox) throw Object.assign(new Error('Cloud profile synchronization is unavailable.'), { code: 'DATABASE_MANAGER_CLOUD_SYNC_UNAVAILABLE' });
-  const profileId = String(profileIdValue || '').trim();
-  const strategy = String(strategyValue || '').trim().toLowerCase();
-  if (!profileId || profileId.length > 200 || !['keep-local', 'use-cloud'].includes(strategy)) throw new TypeError('Database cloud conflict resolution is invalid.');
-  const pending = await databaseCloudSyncOutbox.getOperation(context.workspaceId, profileId);
-  if (!pending || pending.lastErrorCode !== 'DATABASE_MANAGER_CLOUD_SYNC_CONFLICT') {
-    throw Object.assign(new Error('This database profile no longer has a cloud synchronization conflict.'), { code: 'DATABASE_MANAGER_CLOUD_SYNC_CONFLICT_NOT_FOUND' });
-  }
-  await ensureActiveTeamUnlocked();
-  const target = ['teams', context.workspaceId, 'databaseProfiles', profileId];
-  const remoteRaw = await getDoc(target);
-  const remote = remoteRaw ? normalizeCloudProfileDocument(remoteRaw) : null;
-  if (strategy === 'keep-local') {
-    await databaseCloudSyncOutbox.rebase(context.workspaceId, profileId, remote?.revision || 0);
-    const reconciliation = await reconcileDatabaseProfileMetadata(context.workspaceId);
-    const remaining = await databaseCloudSyncOutbox.getOperation(context.workspaceId, profileId);
-    return { profileId, strategy, cloudSyncState: remaining?.lastErrorCode === 'DATABASE_MANAGER_CLOUD_SYNC_CONFLICT' ? 'conflict' : remaining ? 'pending' : 'synced', reconciliation };
-  }
-  const local = await getDatabaseProfileService().get(context.workspaceId, profileId);
-  if (local && remote && local.driverId !== remote.metadata.driverId) {
-    throw Object.assign(new Error('The cloud profile uses a different driver. Remove the local profile before setting it up again.'), { code: 'DATABASE_MANAGER_CLOUD_DRIVER_CONFLICT' });
-  }
-  if (local && remote && !remote.deletedAt) {
-    const cloudInput = { ...remote.metadata };
-    delete cloudInput.settings;
-    delete cloudInput.startupScript;
-    delete cloudInput.queryTimeoutMs;
-    await getDatabaseProfileService().update(context.workspaceId, context.actorId, profileId, cloudInput, local.revision);
-  } else if (local) {
-    await getDatabaseProfileService().delete(context.workspaceId, context.actorId, profileId, local.revision);
-    await getDatabaseLocalResourceStore().remove({ workspaceId: context.workspaceId, profileId }).catch(() => {});
-  }
-  if (local) await getDatabaseConnectionService().closeProfile(context.workspaceId, profileId);
-  await databaseCloudSyncOutbox.discard(context.workspaceId, profileId);
-  return { profileId, strategy, cloudSyncState: 'synced' };
-}
-
-
-
-
 
 function isMcpAutostartMode() {
   return process.argv.includes(MCP_AUTOSTART_ARGUMENT);
@@ -2160,9 +536,23 @@ function readThemePreferenceSync() {
   }
 }
 
+function applyWindowTheme(themeId) {
+  const preference = themePreferenceId(themeId);
+  nativeTheme.themeSource = preference ? THEMES[preference].scheme : 'system';
+  return THEMES[resolveThemeId(preference, nativeTheme.shouldUseDarkColors)];
+}
+
+function updateWindowColors(theme) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setBackgroundColor(theme.terminal.background);
+  if (process.platform === 'win32') mainWindow.setTitleBarOverlay(theme.titleBar);
+}
+
 async function writeThemePreference(themeId) {
+  if (!isThemeId(themeId)) return false;
+  updateWindowColors(applyWindowTheme(themeId));
   const settings = await readSettings();
-  await writeSettings({ ...settings, themeId: String(themeId || '') });
+  await writeSettings({ ...settings, themeId });
   return true;
 }
 
@@ -2189,19 +579,26 @@ function projectLocalSettingsMap(settings = {}) {
   );
 }
 
+async function projectPreferenceKey(settings, id) {
+  if (settings.mode === 'offline' || localMode) return id;
+  const member = await ensureActiveWorkspacePermission('server.view');
+  ensureWorkspaceServerAllowed(member, id);
+  return JSON.stringify([member.uid, settings.activeTeamId, id]);
+}
+
 async function getProjectLocalSettings(projectId) {
   const id = String(projectId || '').trim();
   if (!id) return normalizeProjectLocalSettings();
   const settings = await readSettings();
-  return normalizeProjectLocalSettings(projectLocalSettingsMap(settings)[id]);
+  return normalizeProjectLocalSettings(projectLocalSettingsMap(settings)[await projectPreferenceKey(settings, id)]);
 }
 
 async function setProjectLocalSettings(projectId, nextSettings = {}) {
-  const id = String(projectId || '').trim();
-  if (!id) return normalizeProjectLocalSettings();
+  if (!projectId) return normalizeProjectLocalSettings();
   const settings = await readSettings();
-  const projectLocalSettings = projectLocalSettingsMap(settings);
   const normalized = normalizeProjectLocalSettings(nextSettings);
+  const id = await projectPreferenceKey(settings, String(projectId).trim());
+  const projectLocalSettings = projectLocalSettingsMap(settings);
 
   if (normalized.ftpLocalPath) projectLocalSettings[id] = normalized;
   else delete projectLocalSettings[id];
@@ -2215,9 +612,9 @@ async function setProjectLocalSettings(projectId, nextSettings = {}) {
 }
 
 async function deleteProjectLocalSettings(projectId) {
-  const id = String(projectId || '').trim();
-  if (!id) return false;
+  if (!projectId) return false;
   const settings = await readSettings();
+  const id = await projectPreferenceKey(settings, String(projectId).trim());
   const projectLocalSettings = projectLocalSettingsMap(settings);
   if (!Object.prototype.hasOwnProperty.call(projectLocalSettings, id)) return false;
   delete projectLocalSettings[id];
@@ -2229,6 +626,7 @@ async function deleteProjectLocalSettings(projectId) {
 }
 
 async function readSettings() {
+
   const settingsPath = getSettingsPath();
   try {
     const raw = await fs.readFile(settingsPath, 'utf8');
@@ -2236,20 +634,30 @@ async function readSettings() {
       ...defaultSettings(),
       ...JSON.parse(raw)
     };
-  } catch {
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
     settingsCache = defaultSettings();
   }
+
   return structuredClone(settingsCache);
 }
 
 async function writeSettings(nextSettings) {
+
   settingsCache = {
     ...defaultSettings(),
     ...nextSettings
   };
-  await fs.writeFile(getSettingsPath(), JSON.stringify(settingsCache, null, 2));
-  configureCloudSyncTimers(settingsCache);
-  return structuredClone(settingsCache);
+  const next = settingsCache;
+  const temporaryPath = getSettingsPath() + '.' + crypto.randomUUID() + '.tmp';
+  try {
+    await fs.writeFile(temporaryPath, JSON.stringify(next, null, 2), { mode: 0o600 });
+
+    await fs.rename(temporaryPath, getSettingsPath());
+  } finally {
+    await fs.rm(temporaryPath, { force: true }).catch(() => {});
+  }
+  return structuredClone(next);
 }
 
 async function saveFirebaseConfig(config) {
@@ -2269,26 +677,48 @@ async function ensureStore() {
   }
 }
 
-async function readStore() {
+async function readStore({ migrating = false } = {}) {
   await ensureStore();
   const raw = await fs.readFile(getStorePath(), 'utf8');
-  try {
-    const data = JSON.parse(raw);
-    return {
-      projects: Array.isArray(data.projects) ? data.projects.map(normalizeStoredProject) : [],
-      templates: Array.isArray(data.templates) ? data.templates.map(normalizeStoredTemplate) : []
-    };
-  } catch {
-    return { projects: [], templates: [] };
-  }
+  const data = JSON.parse(raw);
+  if (data.localWorkspaces || localService?.enabled) throw new Error('Sign in to your local workspace to access these hosts.');
+  // Preserve unrelated data from older stores when saving server changes.
+  return {
+    ...data,
+    ...(migrating ? { migrationDigest: crypto.createHash('sha256').update(raw).digest('hex') } : {}),
+    projects: Array.isArray(data.projects) ? data.projects.map(normalizeStoredProject) : []
+  };
 }
 
+let offlineWrites = 0;
 async function writeStore(data) {
-  const payload = {
-    ...data,
-    templates: stripBuiltInTemplates(data.templates)
-  };
-  await fs.writeFile(getStorePath(), JSON.stringify(payload, null, 2));
+  if (localService?.enabled || enablingLocal) throw new Error('Local access changed. Reopen the workspace.');
+  offlineWrites++;
+  try { await fs.writeFile(getStorePath(), JSON.stringify(data, null, 2)); }
+  finally { offlineWrites--; }
+}
+
+// Only retire the exact plaintext file copied by the committed transaction.
+// A crash before the rename leaves a receipt for the next launch to finish.
+function finishLocalMigration() {
+  const receipt = localService.db.prepare('SELECT digest FROM legacy_migration').get();
+  if (!receipt) return;
+  const file = getStorePath();
+  const raw = fsSync.readFileSync(file, 'utf8');
+  const original = JSON.parse(raw);
+  if (!original.localWorkspaces) {
+    requireAccess(crypto.createHash('sha256').update(raw).digest('hex') === receipt.digest,
+      'The original host file changed during setup. It has been left untouched.');
+    const pending = file + '.' + crypto.randomUUID() + '.tmp';
+    try {
+      fsSync.writeFileSync(pending, JSON.stringify({ ...original, projects: [], localWorkspaces: true }, null, 2),
+        { flag: 'wx', mode: 0o600, flush: true });
+      fsSync.renameSync(pending, file);
+    } finally {
+      fsSync.rmSync(pending, { force: true });
+    }
+  }
+  localService.db.prepare('DELETE FROM legacy_migration WHERE digest=?').run(receipt.digest);
 }
 
 function nowIso() {
@@ -2412,13 +842,13 @@ function firebaseErrorMessage(errorBody) {
   }
   if (normalized.includes('user disabled')) return 'This account has been disabled.';
   if (normalized.includes('operation not allowed')) {
-    return 'Email and password login is not enabled for this app.';
+    return 'Email and password sign-in is not enabled for this app.';
   }
   if (normalized.includes('expired oob code') || normalized.includes('invalid oob code')) {
     return 'That link is no longer valid. Request a new one and try again.';
   }
   if (normalized.includes('token expired') || normalized.includes('invalid id token')) {
-    return 'Your session expired. Please login again.';
+    return 'Your session expired. Please sign in again.';
   }
   if (normalized.includes('api key')) return 'Firebase configuration is invalid. Check the app configuration and try again.';
   if (normalized.includes('client secret') || normalized.includes('client authentication')) {
@@ -2569,7 +999,7 @@ function normalizeAuthSession(payload, displayName = '') {
     refreshToken: payload.refreshToken,
     expiresAt: Date.now() + expiresIn * 1000 - 60000,
     emailVerified: Boolean(payload.emailVerified),
-    provider: payload.providerId || payload.providerUserInfo?.[0]?.providerId || ''
+    provider: signInProvider(payload.idToken) || payload.providerId || payload.provider || ''
   };
 }
 
@@ -2650,43 +1080,7 @@ function googleLoginResultHtml({
   autoClose = false
 }) {
   const logoDataUrl = `data:image/png;base64,${fsSync.readFileSync(path.join(__dirname, '..', 'assets', 'deployerx-logo.png')).toString('base64')}`;
-  const dmSansFontUrl = (fileName) => pathToFileURL(path.join(__dirname, 'assets', 'fonts', fileName)).href;
-  const dmSansFontFaces = `
-      @font-face {
-        font-family: "DM Sans";
-        font-style: normal;
-        font-weight: 400;
-        font-display: swap;
-        src: url("${dmSansFontUrl('DMSans-Regular.ttf')}") format("truetype");
-      }
-      @font-face {
-        font-family: "DM Sans";
-        font-style: normal;
-        font-weight: 500;
-        font-display: swap;
-        src: url("${dmSansFontUrl('DMSans-Medium.ttf')}") format("truetype");
-      }
-      @font-face {
-        font-family: "DM Sans";
-        font-style: normal;
-        font-weight: 600;
-        font-display: swap;
-        src: url("${dmSansFontUrl('DMSans-SemiBold.ttf')}") format("truetype");
-      }
-      @font-face {
-        font-family: "DM Sans";
-        font-style: normal;
-        font-weight: 700;
-        font-display: swap;
-        src: url("${dmSansFontUrl('DMSans-Bold.ttf')}") format("truetype");
-      }
-      @font-face {
-        font-family: "DM Sans";
-        font-style: normal;
-        font-weight: 800;
-        font-display: swap;
-        src: url("${dmSansFontUrl('DMSans-ExtraBold.ttf')}") format("truetype");
-      }`;
+  const fontDataUrl = `data:font/ttf;base64,${fsSync.readFileSync(path.join(__dirname, 'assets', 'fonts', 'Figtree-Variable.ttf')).toString('base64')}`;
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -2712,21 +1106,26 @@ function googleLoginResultHtml({
       @media (prefers-color-scheme: dark) {
         :root {
           color-scheme: dark;
-          --page: #101514;
-          --surface: #18201f;
-          --surface-muted: #1d2725;
-          --ink: #edf4f2;
-          --muted: #9cacaa;
-          --line: #30403d;
-          --brand: #42c6a5;
-          --brand-strong: #70dabc;
-          --brand-soft: #173d34;
-          --accent: #72aef0;
+          --page: #1a1a1a;
+          --surface: #202020;
+          --surface-muted: #2a2a29;
+          --ink: #fcfcfb;
+          --muted: #b3b2ad;
+          --line: #343432;
+          --brand: #f5f4f0;
+          --brand-strong: #f5f4f0;
+          --brand-soft: #343432;
+          --accent: #deddd7;
           --shadow: 0 24px 70px rgba(0, 0, 0, 0.32);
         }
       }
       * { box-sizing: border-box; }
-      ${dmSansFontFaces}
+      @font-face {
+        font-family: "Figtree";
+        font-weight: 300 900;
+        font-display: swap;
+        src: url("${fontDataUrl}") format("truetype");
+      }
       body {
         margin: 0;
         min-height: 100vh;
@@ -2736,7 +1135,7 @@ function googleLoginResultHtml({
           linear-gradient(var(--line) 1px, transparent 1px),
           linear-gradient(90deg, var(--line) 1px, transparent 1px);
         background-size: 42px 42px;
-        font-family: "DM Sans", sans-serif;
+        font-family: "Figtree", "Segoe UI", sans-serif;
       }
       body::before {
         content: '';
@@ -2746,7 +1145,7 @@ function googleLoginResultHtml({
         background: rgba(244, 246, 248, 0.82);
       }
       @media (prefers-color-scheme: dark) {
-        body::before { background: rgba(16, 21, 20, 0.86); }
+        body::before { background: rgba(26, 26, 26, 0.86); }
       }
       .shell {
         position: relative;
@@ -2912,7 +1311,7 @@ function googleLoginResultHtml({
         padding: 0 18px;
         border: 1px solid var(--brand-strong);
         border-radius: 6px;
-        color: #ffffff;
+        color: var(--surface);
         background: var(--brand-strong);
         font: inherit;
         font-size: 14px;
@@ -2999,7 +1398,7 @@ async function requestGoogleTokens(config) {
   const redirectUri = config.googleRedirectUri || 'http://127.0.0.1:42813/oauth/google';
   const redirectUrl = new URL(redirectUri);
   if (redirectUrl.hostname !== '127.0.0.1' && redirectUrl.hostname !== 'localhost') {
-    throw new Error('Google redirect URI must use localhost or 127.0.0.1 for desktop login.');
+    throw new Error('Google redirect URI must use localhost or 127.0.0.1 for desktop sign-in.');
   }
   const server = http.createServer();
   await new Promise((resolve, reject) => {
@@ -3021,7 +1420,7 @@ async function requestGoogleTokens(config) {
       };
       cancelPendingGoogleLogin = () => {
         if (settled) return false;
-        finish(new Error('Google login cancelled.'));
+        finish(new Error('Google sign-in canceled.'));
         return true;
       };
 
@@ -3041,11 +1440,11 @@ async function requestGoogleTokens(config) {
         response.end(googleLoginResultHtml({
           tone: 'error',
           eyebrow: 'Security check',
-          title: 'Sign in could not be verified',
+          title: 'Sign-in could not be verified',
           message: 'DeployerX stopped this sign-in attempt because the security response did not match.',
           detail: 'Return to DeployerX and start Google sign in again. Nothing was changed in your workspace.'
         }));
-        finish(new Error('Google login state did not match.'));
+        finish(new Error('Google sign-in state did not match.'));
         return;
       }
 
@@ -3057,11 +1456,11 @@ async function requestGoogleTokens(config) {
         });
         response.end(googleLoginResultHtml({
           tone: 'cancelled',
-          title: 'Google sign in was cancelled',
+          title: 'Google sign-in was canceled',
           message: 'No account was connected, and your DeployerX workspace has not been changed.',
           detail: 'Close this tab to return to DeployerX. You can try again whenever you are ready.'
         }));
-        finish(new Error(`Google login failed: ${error}`));
+        finish(new Error(`Google sign-in failed: ${error}`));
         return;
       }
 
@@ -3073,11 +1472,11 @@ async function requestGoogleTokens(config) {
         });
         response.end(googleLoginResultHtml({
           tone: 'error',
-          title: 'Sign in was not completed',
+          title: 'Sign-in was not completed',
           message: 'Google did not return the authorization needed to connect your account.',
           detail: 'Return to DeployerX and try again. If the issue continues, check the Google OAuth configuration.'
         }));
-        finish(new Error('Google login did not return an authorization code.'));
+        finish(new Error('Google sign-in did not return an authorization code.'));
         return;
       }
       response.writeHead(200, {
@@ -3103,7 +1502,7 @@ async function requestGoogleTokens(config) {
     authUrl.searchParams.set('code_challenge_method', 'S256');
     authUrl.searchParams.set('prompt', 'select_account');
 
-      timeout = setTimeout(() => finish(new Error('Google login timed out. Please try again.')), 180000);
+      timeout = setTimeout(() => finish(new Error('Google sign-in timed out. Please try again.')), 180000);
       shell.openExternal(authUrl.toString()).catch(finish);
     });
   } finally {
@@ -3151,7 +1550,8 @@ async function lookupAuthUser(auth) {
   if (!auth?.idToken) return auth;
   const lookup = await firebaseAuthRequest('accounts:lookup', { idToken: auth.idToken });
   const user = lookup?.users?.[0] || {};
-  const provider = user.providerUserInfo?.[0]?.providerId || auth.provider || '';
+  // Linked providers do not identify the method used for this sign-in.
+  const provider = signInProvider(auth.idToken) || auth.provider || '';
   return {
     ...auth,
     email: user.email || auth.email || '',
@@ -3167,7 +1567,7 @@ function needsEmailVerification(auth) {
 
 async function refreshAuthSession(settings, options = {}) {
   const { forceLookup = false } = options;
-  if (!settings.auth?.refreshToken) throw new Error('Login is required.');
+  if (!settings.auth?.refreshToken) throw new Error('Sign in to continue.');
   if (settings.auth.idToken && settings.auth.expiresAt > Date.now()) {
     if (!forceLookup) return settings.auth;
     const checkedAuth = await lookupAuthUser(settings.auth);
@@ -3210,7 +1610,7 @@ async function refreshAuthSession(settings, options = {}) {
       );
       const latestSettings = await readSettings();
       if (latestSettings.auth?.refreshToken !== refreshSource.refreshToken) {
-        if (!latestSettings.auth) throw new Error('Login is required.');
+        if (!latestSettings.auth) throw new Error('Sign in to continue.');
         return latestSettings.auth;
       }
       await writeSettings({ ...latestSettings, auth: refreshedAuth });
@@ -3239,7 +1639,8 @@ async function requireAuthSession() {
   const settings = await readSettings();
   if (settings.mode !== 'cloud') throw new Error('Cloud mode is not enabled.');
   const auth = await refreshAuthSession(settings);
-  if (!auth?.idToken || !auth.uid) throw new Error('Login is required.');
+  if (!auth?.idToken || !auth.uid) throw new Error('Sign in to continue.');
+  if (needsEmailVerification(auth)) throw new Error('Verify your email to continue.');
   return auth;
 }
 
@@ -3431,6 +1832,7 @@ function normalizeInviteInboxDocument(invite = {}) {
     email,
     emailLower: email,
     role: normalizeWorkspaceRole(invite.role),
+    ...(invite.accessMethod === 'google' ? { accessMethod: 'google' } : {}),
     status: invite.status || 'pending',
     createdAt: invite.createdAt || nowIso(),
     updatedAt: invite.updatedAt || nowIso()
@@ -3516,119 +1918,6 @@ function decryptJsonWithKey(payload, key) {
   return raw ? JSON.parse(raw) : {};
 }
 
-const WORKSPACE_CONTROL_CLOUD_COLLECTION = 'workspaceControlRecords';
-const workspaceControlSyncPromises = new Map();
-const workspaceControlLastSyncAt = new Map();
-
-function workspaceControlCloudDocument(type, record) {
-  const projected = projectWorkspaceControlRecord(type, record);
-  if (!projected || !cloudUnlock.key) return null;
-  return {
-    entityType: type,
-    entityId: String(projected.id),
-    revision: Math.max(1, Number(projected.revision) || 1),
-    updatedAt: String(projected.updatedAt || projected.createdAt || nowIso()),
-    deletedAt: projected.deletedAt || null,
-    encryptedPayload: encryptJsonWithKey(projected, cloudUnlock.key),
-    secretStorage: 'workspace-auth-v2'
-  };
-}
-
-function workspaceControlCloudRecord(document) {
-  if (!document?.encryptedPayload || !cloudUnlock.key || !SHARED_CONTROL_ENTITY_TYPES.includes(document.entityType)) return null;
-  try {
-    const record = decryptJsonWithKey(document.encryptedPayload, cloudUnlock.key);
-    if (!record?.id || String(record.id) !== String(document.entityId || '')) return null;
-    const projected = projectWorkspaceControlRecord(document.entityType, record);
-    return projected ? { type: document.entityType, record: projected } : null;
-  } catch {
-    return null;
-  }
-}
-
-function workspaceControlContextIsCurrent(workspaceId, settings) {
-  return settings.mode === 'cloud' && String(settings.activeTeamId || '') === String(workspaceId || '');
-}
-
-async function writeWorkspaceControlRecord(workspaceId, type, record) {
-  const projected = projectWorkspaceControlRecord(type, record);
-  if (!projected) return null;
-  const settings = await readSettings();
-  if (!workspaceControlContextIsCurrent(workspaceId, settings)) return null;
-  await ensureActiveTeamUnlocked();
-  const documentId = workspaceControlDocumentId(type, projected.id);
-  const target = ['teams', workspaceId, WORKSPACE_CONTROL_CLOUD_COLLECTION, documentId];
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const currentDocument = await getDoc(target);
-    const currentCloud = workspaceControlCloudRecord(currentDocument);
-    if (currentCloud && (workspaceControlRecordsEquivalent(type, currentCloud.record, projected) || compareWorkspaceControlRecords(currentCloud.record, projected) > 0)) return currentDocument;
-    try {
-      return await patchDoc(target, workspaceControlCloudDocument(type, projected), {
-        precondition: currentDocument?.__updateTime ? { updateTime: currentDocument.__updateTime } : { exists: false }
-      });
-    } catch (error) {
-      if (![409, 412].includes(Number(error?.status)) || attempt === 2) throw error;
-    }
-  }
-  return null;
-}
-
-async function syncWorkspaceControlChangesToCloud(changes = []) {
-  const settings = await readSettings();
-  const workspaceId = settings.mode === 'cloud' ? String(settings.activeTeamId || '') : '';
-  if (!workspaceId) return;
-  const sharedChanges = changes.filter(({ type, previous, record }) => (
-    String(record?.workspaceId || '') === workspaceId && workspaceControlChangeIsShared(type, previous, record)
-  ));
-  if (!sharedChanges.length) return;
-  await ensureActiveTeamUnlocked();
-  for (const { type, record } of sharedChanges) await writeWorkspaceControlRecord(workspaceId, type, record);
-  workspaceControlLastSyncAt.set(workspaceId, Date.now());
-}
-
-async function syncWorkspaceControlFromCloud(workspaceId, { force = false } = {}) {
-  const tenant = String(workspaceId || '');
-  if (!tenant || !databaseControlStore) return;
-  const settings = await readSettings();
-  if (!workspaceControlContextIsCurrent(tenant, settings)) return;
-  if (!force && Date.now() - Number(workspaceControlLastSyncAt.get(tenant) || 0) < 3000) return;
-  if (workspaceControlSyncPromises.has(tenant)) return workspaceControlSyncPromises.get(tenant);
-  const syncPromise = (async () => {
-    await ensureActiveTeamUnlocked();
-    const database = getControlDatabase();
-    const remoteItems = (await listCollection(['teams', tenant, WORKSPACE_CONTROL_CLOUD_COLLECTION]))
-      .map(workspaceControlCloudRecord)
-      .filter(Boolean);
-    const remoteByKey = new Map(remoteItems.map(({ type, record }) => [`${type}:${record.id}`, record]));
-    for (const type of SHARED_CONTROL_ENTITY_TYPES) {
-      const localRecords = await database.repository(type).list(tenant, { includeDeleted: true, limit: 1000 });
-      const localById = new Map(localRecords.map((record) => [String(record.id), record]));
-      for (const { type: remoteType, record: remote } of remoteItems.filter((item) => item.type === type)) {
-        const local = localById.get(String(remote.id));
-        if (!local || (!workspaceControlRecordsEquivalent(type, remote, local) && compareWorkspaceControlRecords(remote, projectWorkspaceControlRecord(type, local)) > 0)) {
-          await database.upsertSnapshot(remoteType, tenant, mergeWorkspaceControlRecord(type, local, remote));
-        }
-      }
-      for (const local of localRecords) {
-        const remote = remoteByKey.get(`${type}:${local.id}`);
-        if (!remote || (!workspaceControlRecordsEquivalent(type, local, remote) && compareWorkspaceControlRecords(projectWorkspaceControlRecord(type, local), remote) > 0)) {
-          await writeWorkspaceControlRecord(tenant, type, local);
-        }
-      }
-    }
-    workspaceControlLastSyncAt.set(tenant, Date.now());
-  })().finally(() => workspaceControlSyncPromises.delete(tenant));
-  workspaceControlSyncPromises.set(tenant, syncPromise);
-  return syncPromise;
-}
-
-async function logWorkspaceControlSyncFailure(error, workspaceId = '') {
-  return getDatabaseLogStore().logger({ workspaceId: workspaceId || 'local', component: 'workspace-control-sync' }).warn(
-    'Workspace configuration synchronization remains pending.',
-    { code: error?.code || 'WORKSPACE_CONTROL_SYNC_PENDING' }
-  ).catch(() => {});
-}
-
 async function ensureActiveTeamUnlocked() {
   const settings = await readSettings();
   if (settings.mode !== 'cloud') return null;
@@ -3639,7 +1928,7 @@ async function ensureActiveTeamUnlocked() {
     getDoc(['teams', settings.activeTeamId]),
     getDoc(['teams', settings.activeTeamId, 'members', auth.uid])
   ]);
-  if (!team || !member) throw new Error('You do not have access to this workspace.');
+  if (!team || !member || (team.ownerUid !== auth.uid && member.suspended)) throw new Error('You do not have access to this workspace.');
   cloudUnlock = { teamId: settings.activeTeamId, key: deriveWorkspaceKey(team) };
   return settings.activeTeamId;
 }
@@ -3661,7 +1950,10 @@ async function writeUserProfile(auth, patch = {}) {
     createdAt: existing.createdAt || nowIso(),
     updatedAt: nowIso()
   };
-  await patchDoc(['users', auth.uid], profile);
+  // A simultaneous sign-in may have appended a newly assigned workspace.
+  // Updating profile details must not overwrite the other device's team list.
+  const fields = ['uid', 'email', 'emailLower', 'displayName', 'createdAt', 'updatedAt', ...Object.keys(patch)];
+  await patchDoc(['users', auth.uid], profile, { updateMask: [...new Set(fields)] });
   return profile;
 }
 
@@ -3707,7 +1999,8 @@ async function ensureTeamPermission(teamId, permission) {
 
 async function ensureActiveWorkspacePermission(permission) {
   const settings = await readSettings();
-  if (settings.mode !== 'cloud') return null;
+  if (settings.mode === 'offline') return null;
+  if (settings.mode !== 'cloud') throw new Error('Choose a workspace first.');
   const teamId = String(settings.activeTeamId || '');
   if (!teamId) throw new Error('Select a workspace first.');
   return ensureTeamPermission(teamId, permission);
@@ -3727,10 +2020,10 @@ function workspaceAccessForStorage(role, permissions, blockedCommands = [], visi
 function ensureWorkspaceServerAllowed(member, serverId, { creating = false } = {}) {
   if (!member || member.role === 'owner') return;
   if (creating && !member.serverIds?.includes('*')) {
-    throw new Error('You need access to all servers before creating a server.');
+    throw new Error('You need access to all hosts before creating a host.');
   }
   if (!creating && !hasWorkspaceServerAccess(member, serverId)) {
-    throw new Error('You do not have access to this server.');
+    throw new Error('You do not have access to this host.');
   }
 }
 
@@ -3808,95 +2101,37 @@ function prepareCloudProjectForRead(project) {
   };
 }
 
-function prepareCloudTemplateForSave(template) {
-  const normalized = normalizeStoredTemplate(template);
-  return {
-    id: String(normalized.id || ''),
-    updatedAt: normalized.updatedAt || nowIso(),
-    encryptedPayload: encryptJsonWithKey(normalized, cloudUnlock.key),
-    secretStorage: 'workspace-auth-v2'
-  };
-}
-
-function prepareCloudTemplateForRead(template) {
-  if (template?.encryptedPayload && cloudUnlock.key) {
-    try {
-      return normalizeStoredTemplate(decryptJsonWithKey(template.encryptedPayload, cloudUnlock.key));
-    } catch {
-      return normalizeStoredTemplate({ id: template.id, name: 'Encrypted template', commands: [] });
-    }
-  }
-  return normalizeStoredTemplate(template);
-}
-
 async function readCloudStore() {
   const teamId = await ensureActiveTeamUnlocked();
-  const [projects, templates] = await Promise.all([
-    listCollection(['teams', teamId, 'projects']),
-    listCollection(['teams', teamId, 'templates'])
-  ]);
-  return {
-    projects: projects.map(prepareCloudProjectForRead),
-    templates: templates.map(prepareCloudTemplateForRead)
-  };
+  const projects = await listCollection(['teams', teamId, 'projects']);
+  return { projects: projects.map(prepareCloudProjectForRead) };
 }
 
-async function writeCloudStore(data) {
-  const teamId = await ensureActiveTeamUnlocked();
-  const projects = Array.isArray(data.projects) ? data.projects : [];
-  const templates = stripBuiltInTemplates(Array.isArray(data.templates) ? data.templates : []);
-  const existingProjects = await listCollection(['teams', teamId, 'projects']);
-  const existingTemplates = await listCollection(['teams', teamId, 'templates']);
-  const nextProjectIds = new Set(projects.map((project) => String(project.id)));
-  const nextTemplateIds = new Set(templates.map((template) => String(template.id)));
-
-  for (const project of existingProjects) {
-    if (!nextProjectIds.has(String(project.id))) {
-      await deleteDoc(['teams', teamId, 'projects', project.id]);
-    }
-  }
-  for (const template of existingTemplates) {
-    if (!nextTemplateIds.has(String(template.id))) {
-      await deleteDoc(['teams', teamId, 'templates', template.id]);
-    }
-  }
-
+async function writeCloudProjects(teamId, projects) {
   for (const project of projects) {
     await patchDoc(['teams', teamId, 'projects', project.id], prepareCloudProjectForSave(project));
-  }
-  for (const template of templates) {
-    await patchDoc(['teams', teamId, 'templates', template.id], prepareCloudTemplateForSave(template));
-  }
-}
-
-async function mergeLocalStoreIntoCloud(localData) {
-  const teamId = await ensureActiveTeamUnlocked();
-  const projects = Array.isArray(localData.projects) ? localData.projects : [];
-  const templates = Array.isArray(localData.templates) ? localData.templates : [];
-
-  for (const project of projects) {
-    await patchDoc(['teams', teamId, 'projects', project.id], prepareCloudProjectForSave(project));
-  }
-  for (const template of templates) {
-    await patchDoc(['teams', teamId, 'templates', template.id], prepareCloudTemplateForSave(template));
   }
 }
 
 async function readCurrentStore() {
+  if (localMode) {
+    const client = mainWindow?.webContents;
+    const { actor, team } = localService.context(client);
+    requireAccess(localService.deviceOwner(client) && actor?.role === 'owner', 'MCP requires the local device owner.');
+    return localService.list(client);
+  }
   const settings = await readSettings();
-  return settings.mode === 'cloud' ? readCloudStore() : readStore();
-}
-
-async function writeCurrentStore(data) {
-  const settings = await readSettings();
-  if (settings.mode === 'cloud') return writeCloudStore(data);
-  return writeStore(data);
+  if (settings.mode !== 'cloud') return readStore();
+  const member = await ensureActiveWorkspacePermission('server.view');
+  return readCloudStoreForMember(member);
 }
 
 function normalizeMcpIntegration(config = {}) {
   return {
     enabled: config.enabled !== false,
     port: Math.min(65535, Math.max(1024, Math.round(Number(config.port) || 43821))),
+    // Credentials created before workspace scoping belong to the guest store.
+    workspaceScope: String(config.workspaceScope || 'offline'),
     tokenEncrypted: String(config.tokenEncrypted || ''),
     lastError: String(config.lastError || ''),
     updatedAt: String(config.updatedAt || '')
@@ -3909,14 +2144,10 @@ async function readCloudStoreForMember(member) {
     data = await readCloudStore();
   } else {
     const teamId = await ensureActiveTeamUnlocked();
-    const [projects, templates] = await Promise.all([
-      Promise.all((member.serverIds || []).map((projectId) => getDoc(['teams', teamId, 'projects', projectId]))),
-      listCollection(['teams', teamId, 'templates'])
-    ]);
-    data = {
-      projects: projects.filter(Boolean).map(prepareCloudProjectForRead),
-      templates: templates.map(prepareCloudTemplateForRead)
-    };
+    const projects = await Promise.all(
+      (member.serverIds || []).map((projectId) => getDoc(['teams', teamId, 'projects', projectId]))
+    );
+    data = { projects: projects.filter(Boolean).map(prepareCloudProjectForRead) };
   }
 
   if (canReadWorkspaceProjectSecrets(member)) return data;
@@ -4073,13 +2304,59 @@ async function writeMcpIntegrationSettings(config) {
   return normalized;
 }
 
+// The loopback listener belongs to the device. A bearer token must not
+// silently follow its owner to another company when the window switches.
+function mcpWorkspaceScope(settings) {
+  if (localMode) {
+    const client = mainWindow?.webContents;
+    const { actor, team } = localService.context(client);
+    requireAccess(localService.deviceOwner(client) && actor?.role === 'owner', 'Select a workspace you own to use MCP.');
+    return 'local:' + actor.uid + ':' + team.id;
+  }
+  if (settings.mode === 'offline') return 'offline';
+  requireAccess(settings.mode === 'cloud' && settings.auth?.uid && settings.activeTeamId &&
+    settings.activeTeamUid === settings.auth.uid, 'Select a workspace to use MCP.');
+  return 'cloud:' + settings.auth.uid + ':' + settings.activeTeamId;
+}
+
+async function dispatchMcpIntegration(channel, run) {
+  const generation = mcpWorkspaceGeneration;
+  const settings = await readSettings();
+  const scope = mcpWorkspaceScope(settings);
+  const config = normalizeMcpIntegration(settings.mcpIntegration || {});
+  if (scope !== config.workspaceScope) {
+    if (channel === 'mcp-integration:clients') return [];
+    if (channel === 'mcp-integration:get') {
+      return { needsBinding: true, configured: false, enabled: false, running: false, port: config.port };
+    }
+    requireAccess(channel === 'mcp-integration:rotate-token', 'Rotate the MCP token to use this workspace.');
+  }
+  const result = await run(scope);
+  requireAccess(generation === mcpWorkspaceGeneration, 'The active workspace changed.');
+  return result;
+}
+
+async function currentMcpProjects() {
+  const generation = mcpWorkspaceGeneration;
+  const settings = await readSettings();
+  const scope = mcpWorkspaceScope(settings);
+  const config = normalizeMcpIntegration(settings.mcpIntegration || {});
+  requireAccess(config.enabled && config.workspaceScope === scope, 'MCP is not connected to the active workspace.');
+  if (!localMode && settings.mode === 'cloud') {
+    const member = await ensureActiveWorkspacePermission('server.view');
+    requireAccess(member?.role === 'owner', 'Only a workspace owner can use MCP.');
+  }
+  const { projects } = await readCurrentStore();
+  requireAccess(generation === mcpWorkspaceGeneration && scope === mcpWorkspaceScope(await readSettings()),
+    'The active workspace changed.');
+  for (const project of projects) mcpProjectScopes.set(project, generation);
+  return projects;
+}
+
 function ensureMcpServer() {
   if (!mcpServer) {
     mcpServer = new DeployerXMcpServer({
-      getProjects: async () => {
-        const data = await readCurrentStore();
-        return data.projects || [];
-      },
+      getProjects: currentMcpProjects,
       sshOperations: {
         execute: executeManagedMcpSshCommand
       },
@@ -4180,21 +2457,10 @@ async function listMcpClientsForRenderer() {
   if (mcpClientRendererCache) return mcpClientRendererCache;
   mcpClientRendererCache = Promise.resolve().then(async () => {
     const clients = await listMcpClients();
-    return Promise.all(clients.map(async ({ configPath, iconPath, commandPath, commandArgs, format, installed, ...client }) => {
-      let icon = client.id === 'codex'
-        ? CODEX_ICON_DATA_URL
-        : client.id === 'opencode'
-        ? 'assets/agent-logos/opencode.svg'
-        : client.id.startsWith('claude') ? 'assets/agent-logos/claude-code.svg' : '';
-      if (iconPath && !icon) {
-        try {
-          const image = ['.png', '.jpg', '.jpeg', '.ico'].includes(path.extname(iconPath).toLowerCase())
-            ? nativeImage.createFromPath(iconPath)
-            : await app.getFileIcon(iconPath, { size: 'normal' });
-          if (image && !image.isEmpty()) icon = image.toDataURL();
-        } catch { /* Keep the bundled fallback logo when file icon extraction fails. */ }
-      }
-      return { ...client, installed, runnable: Boolean(commandPath && ['codex', 'claude-code', 'gemini', 'opencode'].includes(client.id)), icon };
+    return clients.map(({ id, name, description, installed, connected, commandPath }) => ({
+      id, name, description, installed, connected,
+      runnable: Boolean(commandPath && ['codex', 'claude-code', 'gemini', 'opencode'].includes(id)),
+      icon: `assets/agent-logos/${mcpClientLogos[id]}`
     }));
   }).catch((error) => {
     mcpClientRendererCache = null;
@@ -4214,14 +2480,17 @@ async function refreshConnectedMcpClientConfigurations(port, token, knownClients
   mcpClientRendererCache = null;
 }
 
-async function rotateMcpToken() {
+async function rotateMcpToken(workspaceScope) {
   if (mcpRestorePromise) await mcpRestorePromise.catch(() => {});
   const settings = await readSettings();
   const current = normalizeMcpIntegration(settings.mcpIntegration || {});
+  requireAccess(workspaceScope && workspaceScope === mcpWorkspaceScope(settings), 'The active workspace changed.');
   const token = createMcpToken();
+  if (current.workspaceScope !== workspaceScope) await ensureMcpServer().stop();
   const tokenEncrypted = await persistMcpToken(token);
   const next = normalizeMcpIntegration({
     ...current,
+    workspaceScope,
     enabled: true,
     tokenEncrypted,
     lastError: '',
@@ -4460,15 +2729,6 @@ async function restoreMcpIntegration() {
   return mcpRestorePromise;
 }
 
-function queueWorkspaceSwitchMaintenance(workspaceId) {
-  workspaceSwitchMaintenancePromise = workspaceSwitchMaintenancePromise.catch(() => {}).then(async () => {
-    const settings = await readSettings().catch(() => null);
-    if (String(settings?.activeTeamId || '') !== String(workspaceId || '')) return;
-    await syncWorkspaceControlFromCloud(workspaceId, { force: true })
-      .catch(error => logWorkspaceControlSyncFailure(error, workspaceId));
-  }).catch(() => {});
-}
-
 async function deleteProjectFromCurrentStore(id) {
   const settings = await readSettings();
   if (settings.mode === 'cloud') {
@@ -4483,26 +2743,35 @@ async function deleteProjectFromCurrentStore(id) {
   await deleteProjectLocalSettings(id);
 }
 
-async function deleteTemplateFromCurrentStore(id) {
-  const settings = await readSettings();
-  if (settings.mode === 'cloud') {
-    const teamId = await ensureActiveTeamUnlocked();
-    await deleteDoc(['teams', teamId, 'templates', id]);
-    return;
-  }
-  const data = await readStore();
-  data.templates = data.templates.filter((template) => template.id !== id);
-  await writeStore(data);
+async function commitCloudInvitations(actor, operations) {
+  const auth = await requireAuthSession();
+  if (auth.uid !== actor.uid) throw new Error('The signed-in account has changed.');
+  const base = await firestoreBaseUrl();
+  const writes = firestoreWrites(base, operations, toFirestoreDocument, toFirestoreValue);
+  await fetchJson(base + ':commit', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + auth.idToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes })
+  });
+}
+
+function workspaceInvitations() {
+  return cloudInvitations({
+    getDoc, commit: commitCloudInvitations, accessForStorage: workspaceAccessForStorage,
+    inboxDocument: normalizeInviteInboxDocument, now: nowIso
+  });
 }
 
 async function queryPendingInvites(email) {
   const emailLower = emailKey(email);
   if (!emailLower) return [];
   let invites = [];
+  let inboxAvailable = false;
   try {
     invites = await listCollection(inviteInboxPath(emailLower));
+    inboxAvailable = true;
   } catch {
-    invites = [];
+    // Try the collection group on installations without an inbox.
   }
 
   try {
@@ -4519,25 +2788,19 @@ async function queryPendingInvites(email) {
     invites.push(...collectionGroupInvites);
   } catch {
     // Older Firestore rules or missing collection-group permissions can block this path.
+    if (!inboxAvailable) return null;
   }
 
-  const seen = new Set();
-  return invites
-    .filter((invite) => invite.status === 'pending')
-    .map((invite) => {
-      const parts = String(invite.__path || '').split('/');
-      const teamIndex = parts.indexOf('teams');
-      return {
-        ...invite,
-        teamId: teamIndex >= 0 ? parts[teamIndex + 1] : invite.teamId
-      };
-    })
-    .filter((invite) => {
-      const key = `${invite.teamId || ''}:${invite.id || ''}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+  // A team document supersedes its inbox copy, including when it was accepted.
+  const byId = new Map();
+  for (const invite of invites) {
+    if (!invite.id || emailKey(invite.emailLower || invite.email) !== emailLower) continue;
+    const parts = String(invite.__path || '').split('/');
+    const teamIndex = parts.indexOf('teams');
+    const teamId = teamIndex >= 0 ? parts[teamIndex + 1] : invite.teamId;
+    if (teamId) byId.set(`${teamId}:${invite.id}`, { ...invite, teamId });
+  }
+  return [...byId.values()].filter(invite => invite.status === 'pending');
 }
 
 async function queryUserMemberships(auth) {
@@ -4574,7 +2837,7 @@ async function queryUserMemberships(auth) {
       .filter(Boolean);
   } catch (error) {
     // Older deployed rules may not allow this collection-group lookup yet.
-    if (isRecoverableCloudDataError(error)) return null;
+    if (isRecoverableCloudDataError(error) || error.body?.error?.status === 'FAILED_PRECONDITION') return null;
     throw error;
   }
 }
@@ -4583,8 +2846,10 @@ async function teamSnapshot(options = {}) {
   const auth = options.auth || (await requireAuthSession());
   const settings = options.settings || (await readSettings());
   const lightweight = Boolean(options.lightweight);
+  const pending = lightweight ? [] : options.pendingInvites || await queryPendingInvites(auth.email);
   const profile = options.profile || (await readUserProfile(auth.uid)) || (await writeUserProfile(auth));
-  const profileTeamRefs = Array.isArray(profile.teams) ? profile.teams : [];
+  const grants = await workspaceInvitations().resolve(auth, pending || []);
+  const profileTeamRefs = [...(Array.isArray(profile.teams) ? profile.teams : []), ...grants.refs];
   const discoveredMemberships = await queryUserMemberships(auth);
   const membershipByTeamId = new Map(
     (discoveredMemberships || []).map((membership) => [String(membership.teamId), membership])
@@ -4621,10 +2886,13 @@ async function teamSnapshot(options = {}) {
           if (!team || (!member && String(team.ownerUid || '') !== String(auth.uid))) return null;
           teamDocumentsById.set(String(team.id), team);
           const access = resolveWorkspaceAccess(team, member, auth.uid);
+          if (access.suspended) return null;
           return {
             id: team.id,
             name: team.name || teamRef.name || 'Team',
             ownerUid: team.ownerUid || '',
+            ownerEmail: team.ownerEmail || '',
+            avatar: team.avatar || '',
             role: access.role,
             suspended: access.role === 'owner' ? false : Boolean(access.suspended),
             mustChangePassword: Boolean(access.mustChangePassword),
@@ -4656,17 +2924,20 @@ async function teamSnapshot(options = {}) {
     }
   }
 
-  let activeTeamId = settings.activeTeamId;
+  const assigned = options.preferNewAccess && grants.refs.find(ref => teams.some(team => team.id === ref.teamId));
+  let activeTeamId = assigned?.teamId || settings.activeTeamId;
   if (activeTeamId && !teams.some((team) => team.id === activeTeamId)) activeTeamId = '';
   if (!activeTeamId && teams.length) activeTeamId = teams[0].id;
   if (activeTeamId !== settings.activeTeamId) {
-    await withDatabaseAccessContextTransition(async () => {
-      await writeSettings({
-        ...settings,
-        activeTeamId,
-        activeTeamName: teams.find((team) => team.id === activeTeamId)?.name || '',
-        activeTeamUid: activeTeamId ? auth.uid : ''
-      });
+    const latest = await readSettings();
+    if (latest.mode !== 'cloud' || latest.auth?.uid !== auth.uid || latest.activeTeamId !== settings.activeTeamId) {
+      throw new Error('The signed-in account or workspace has changed.');
+    }
+    await writeSettings({
+      ...latest,
+      activeTeamId,
+      activeTeamName: teams.find((team) => team.id === activeTeamId)?.name || '',
+      activeTeamUid: activeTeamId ? auth.uid : ''
     });
   }
 
@@ -4693,12 +2964,10 @@ async function teamSnapshot(options = {}) {
     invite.status === 'pending' && !memberEmails.has(emailKey(invite.emailLower || invite.email))
   );
   if (pendingTeamInvites.length) {
-    await Promise.allSettled(pendingTeamInvites.map(syncInviteInboxDocument));
+    await Promise.allSettled(pendingTeamInvites.filter(invite => invite.accessMethod !== 'google').map(syncInviteInboxDocument));
   }
   const joinedTeamIds = new Set(teams.map((team) => String(team.id || '')));
-  const invites = lightweight
-    ? []
-    : (await queryPendingInvites(auth.email)).filter((invite) => !joinedTeamIds.has(String(invite.teamId || '')));
+  const invites = grants.invites.filter((invite) => !joinedTeamIds.has(String(invite.teamId || '')));
 
   return {
     teams,
@@ -4707,6 +2976,8 @@ async function teamSnapshot(options = {}) {
     members,
     teamInvites: pendingTeamInvites,
     invites,
+    cloudError: grants.cloudError || (pending === null && verifiedGoogleEmail(auth)
+      ? 'Could not check Google workspace access. Check your connection and Firestore rules.' : ''),
     permissionCatalog: WORKSPACE_PERMISSION_CATALOG,
     moduleCatalog: WORKSPACE_MODULE_CATALOG,
     unlocked: Boolean(activeTeamId && activeTeamDoc)
@@ -4771,6 +3042,8 @@ function switchedTeamSnapshot(settings, auth, team, member) {
     id: String(team.id || ''),
     name: team.name || 'Workspace',
     ownerUid: team.ownerUid || '',
+    ownerEmail: team.ownerEmail || '',
+    avatar: team.avatar || '',
     role: access.role,
     suspended: access.role === 'owner' ? false : Boolean(access.suspended),
     mustChangePassword: Boolean(access.mustChangePassword),
@@ -4827,143 +3100,342 @@ async function safeTeamSnapshot(options = {}) {
     return snapshot;
   } catch (error) {
     if (!isRecoverableCloudDataError(error)) throw error;
-    const settings = options.settings || (await readSettings());
-    const auth = options.auth || settings.auth;
-    return cachedTeamSnapshot(settings, auth, error.message || 'Cloud data is temporarily unavailable.');
+    // A cached role cannot establish current membership after a network failure.
+    return emptyTeamSnapshot(error.message || 'Cloud data is temporarily unavailable.');
   }
 }
 
 async function finishCloudAuth(auth, profilePatch = {}) {
   auth = await lookupAuthUser(auth);
-  return withDatabaseAccessContextTransition(async () => {
-    const currentSettings = await readSettings();
-    const savedWorkspaceBelongsToActor = Boolean(currentSettings.activeTeamId)
-      && String(currentSettings.activeTeamUid || '') === String(auth.uid || '');
-    if (!savedWorkspaceBelongsToActor) cloudUnlock = { teamId: '', key: null };
-    const settings = await writeSettings({
-      ...currentSettings,
-      setupComplete: true,
-      mode: 'cloud',
-      auth,
-      ...(savedWorkspaceBelongsToActor ? {} : {
-        activeTeamId: '',
-        activeTeamName: '',
-        activeTeamUid: ''
-      })
+  const currentSettings = await readSettings();
+  const savedWorkspaceBelongsToActor = Boolean(currentSettings.activeTeamId)
+    && String(currentSettings.activeTeamUid || '') === String(auth.uid || '');
+  if (!savedWorkspaceBelongsToActor) cloudUnlock = { teamId: '', key: null };
+  const settings = await writeSettings({
+    ...currentSettings,
+    setupComplete: true,
+    mode: 'cloud',
+    auth,
+    ...(savedWorkspaceBelongsToActor ? {} : {
+      activeTeamId: '',
+      activeTeamName: '',
+      activeTeamUid: ''
+    })
+  });
+  if (needsEmailVerification(auth)) {
+    return { session: publicSession(auth), requiresEmailVerification: true };
+  }
+  try {
+    const profile = Object.keys(profilePatch).length ? await writeUserProfile(auth, profilePatch) : null;
+    const teams = await teamSnapshot({ auth, settings, profile, preferNewAccess: true });
+    await cacheTeamSnapshot(auth, teams);
+    return { session: publicSession(auth), teams };
+  } catch (error) {
+    if (!isRecoverableCloudDataError(error)) throw error;
+    const fallbackTeams = emptyTeamSnapshot(error.message || 'Could not verify workspace membership.');
+    return { session: publicSession(auth), teams: fallbackTeams, cloudError: error.message };
+  }
+}
+
+function initializeLocalWorkspaces(settings) {
+  localService = new LocalCollaboration(path.join(app.getPath('userData'), 'workspaces.sqlite'), safeStorage,
+    normalizeStoredProject, (from, affected) => {
+      lanHost?.reconcile();
+      sharedDesktop?.reconcile();
+      localSessions.reconcile(from, affected);
     });
-    if (needsEmailVerification(auth)) {
-      return { session: publicSession(auth), requiresEmailVerification: true };
-    }
-    try {
-      let profile = await readUserProfile(auth.uid);
-      if (!profile || Object.keys(profilePatch).length) {
-        profile = await writeUserProfile(auth, profilePatch);
-      }
-      const teams = await teamSnapshot({ auth, settings, profile, lightweight: true });
-      await cacheTeamSnapshot(auth, teams);
-      return { session: publicSession(auth), teams };
-    } catch (error) {
-      if (!isRecoverableCloudDataError(error)) throw error;
-      const latestSettings = await readSettings();
-      const fallbackTeams = cachedTeamSnapshot(latestSettings, auth, error.message);
-      return { session: publicSession(auth), teams: fallbackTeams, cloudError: error.message };
+  localMode = localService.enabled && settings.mode !== 'cloud';
+  if (localService.enabled) {
+    lockWorkspaceProfile();
+    try { finishLocalMigration(); }
+    catch (error) { console.warn('Original host file still needs attention.', error.message); }
+  }
+  localSessions = new WorkspaceSessions(localService, link => {
+    switch (link.kind) {
+      case 'terminal': stopTerminal(link.id); break;
+      case 'command': link.cancel?.(); break;
+      case 'ftp': disconnectFtp(link.id); break;
+      case 'server-monitoring': serverMonitoringSessionManager.stop(link.id); break;
+      case 'rdp': rdpSessionManager?.stop(link.id).catch(() => {}); break;
+      case 'vnc': vncSessionManager?.stop(link.id).catch(() => {}); break;
     }
   });
-}
-
-function isDatabaseManagerPackagedSmokeMode(argv = process.argv) {
-  return argv.includes(DATABASE_MANAGER_PACKAGED_SMOKE_ARGUMENT);
-}
-
-function databaseManagerPackagedSmokeFailure(code) {
-  return {
-    schemaVersion: DATABASE_MANAGER_PACKAGED_SMOKE_SCHEMA_VERSION,
-    passed: false,
-    checks: [],
-    error: { code }
-  };
-}
-
-function databaseManagerPackagedSmokeReleasePath(argv = process.argv) {
-  const argument = argv.find((value) => String(value).startsWith(DATABASE_MANAGER_PACKAGED_SMOKE_RELEASE_ARGUMENT));
-  const candidate = path.resolve(String(argument || '').slice(DATABASE_MANAGER_PACKAGED_SMOKE_RELEASE_ARGUMENT.length));
-  const userDataPath = path.resolve(app.getPath('userData'));
-  const relative = path.relative(userDataPath.toLowerCase(), candidate.toLowerCase());
-  if (!argument || !relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
-  return candidate;
-}
-
-function publishDatabaseManagerPackagedSmoke(report) {
-  if (databaseManagerPackagedSmokePublished) return;
-  databaseManagerPackagedSmokePublished = true;
-  process.stdout.write(`DEPLOYERX_DATABASE_MANAGER_SMOKE_PROCESS_ID=${process.pid}\n`);
-  process.stdout.write(`${JSON.stringify(report)}\n`);
-  if (!report.passed) process.exitCode = 1;
-  let released = false;
-  let releasePoll = null;
-  const release = () => {
-    if (released) return;
-    released = true;
-    clearTimeout(releaseTimeout);
-    if (releasePoll) clearInterval(releasePoll);
-    setImmediate(() => app.quit());
-  };
-  const releaseTimeout = setTimeout(release, 40000);
-  const releasePath = databaseManagerPackagedSmokeReleasePath();
-  releasePoll = setInterval(async () => {
-    if (!releasePath || released) return;
-    try {
-      const entry = await fs.lstat(releasePath);
-      if (entry.isFile()) release();
-    } catch (error) {
-      if (error?.code !== 'ENOENT') release();
+  localIpc = new LocalIpc(localService, localSessions, {
+    primary: client => client === mainWindow?.webContents,
+    newWindow: createCollaborationWindow,
+    start: startLocalSession,
+    desktop: startLocalDesktop,
+    desktopId: kind => (kind === 'vnc' ? vncSessionManager : rdpSessionManager)?.session?.id,
+    command: executeSavedCommand,
+    backup: localBackup,
+    composeEmail: url => shell.openExternal(url),
+    cleanup: client => {
+      if (!localService.sessions.has(client)) sharedDesktop?.release(client);
+      if (client === mainWindow?.webContents) clearMcpConnections();
+      if (lanHost?.sharing?.owner === client && !localService.sessions.has(client)) lanHost.stop();
+    },
+    folder(uid, teamId) {
+      const folder = path.join(app.getPath('userData'), 'transfers', uid, teamId);
+      fsSync.mkdirSync(folder, { recursive: true, mode: 0o700 });
+      return folder;
+    },
+    async cloud(client) {
+      requireAccess(!collaboratorWindows.size, 'Close other local windows first.');
+      const settings = await readSettings();
+      await writeSettings({ ...settings, mode: 'cloud', auth: null, activeTeamId: '', activeTeamUid: '', activeTeamName: '' });
+      localIpc.logout(client);
+      sharedDesktop.host.close();
+      localMode = false;
+      return { setupComplete: true, mode: 'cloud', session: null, activeTeamId: '', firebase: await firebaseConfigStatus() };
     }
-  }, 100);
-  releasePoll.unref();
+  });
+  lanHost = new LanHost(localIpc, (channel, args) => sessionHandlers.get(channel)(null, ...args));
+  const host = new WorkspaceHost(localIpc, (channel, peer, input) => {
+    requireAccess(sessionActions.has(channel));
+    return sessionHandlers.get(channel)({ sender: peer }, input);
+  });
+  sharedDesktop = new SharedDesktop(localIpc, host);
+  if (localMode) host.resume();
 }
 
-async function runDatabaseManagerPackagedSmoke(window) {
-  const preferences = window.webContents.getLastWebPreferences();
-  const evidence = await window.webContents.executeJavaScript(`(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const navigation = document.getElementById('topDatabasesButton');
-    const view = document.getElementById('databaseManagerView');
-    const tabs = [...document.querySelectorAll('.database-manager-tabs [role="tab"]')].map((tab) => String(tab.textContent || '').trim());
-    const bridge = window.deployerx;
-    return {
-      rendererLoaded: document.readyState === 'complete' && document.title === 'DeployerX',
-      preloadBridge: Boolean(bridge && ['listDatabaseProfiles', 'testDatabaseProfile', 'executeDatabaseQuery', 'listDatabasePlugins'].every((name) => typeof bridge[name] === 'function')),
-      routeLaunch: Boolean(navigation && typeof bridge?.listDatabaseProfiles === 'function'),
-      tabs,
-      addControl: String(document.getElementById('databaseProfileAddButton')?.textContent || '').trim(),
-      nodeRequireUnavailable: typeof require === 'undefined'
-        || (typeof require.resolve !== 'function' && typeof require.cache === 'undefined' && typeof require.main === 'undefined'),
-      nodeBufferUnavailable: typeof Buffer === 'undefined',
-      privilegedProcessUnavailable: typeof process === 'undefined' || (typeof process.cwd !== 'function' && typeof process.binding !== 'function'),
-      rawIpcUnavailable: !Object.hasOwn(bridge || {}, 'ipcRenderer')
+function clearMcpConnections() {
+  ++mcpWorkspaceGeneration;
+  for (const entries of mcpSshConnections.values()) {
+    for (const entry of entries) {
+      clearTimeout(entry.idleTimer);
+      entry.connection?.end();
+    }
+  }
+  mcpSshConnections.clear();
+}
+
+function bindLocalLifecycle(window) {
+  const client = window.webContents;
+  // Local sign-out reloads this exact page to discard all in-memory credentials.
+  client.on('will-navigate', (event, url) => {
+    if (url !== pathToFileURL(rendererPath).href) event.preventDefault();
+  });
+  const release = () => {
+    lanWindows.get(client)?.release();
+    if (localService.sessions.has(client) || localService.busy.has(client)) localIpc.logout(client);
+  };
+  client.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) release();
+  });
+  client.on('render-process-gone', release);
+  client.once('destroyed', release);
+}
+
+async function createCollaborationWindow(lan = false) {
+  const window = new BrowserWindow({
+    width: 1180, height: 780, minWidth: 980, minHeight: 640, title: lan ? 'DeployerX · LAN workspace' : 'DeployerX · Local sign-in',
+    icon: APP_ICON, autoHideMenuBar: true, show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true,
+      nodeIntegration: false, sandbox: true, backgroundThrottling: false, partition: 'local-' + crypto.randomUUID() }
+  });
+  collaboratorWindows.add(window);
+  const client = window.webContents;
+  if (lan) lanWindows.set(client, new LanWindow(client));
+  window.once('closed', () => {
+    lanWindows.get(client)?.release();
+    lanWindows.delete(client);
+    collaboratorWindows.delete(window);
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  bindLocalLifecycle(window);
+  try {
+    await window.loadFile(rendererPath);
+    window.show();
+    return true;
+  } catch (error) {
+    if (!window.isDestroyed()) window.destroy();
+    throw error;
+  }
+}
+
+async function enableLocalAccounts(client, input) {
+  requireAccess(!localService.enabled && !enablingLocal && client === mainWindow?.webContents);
+  enablingLocal = true;
+  try {
+    requireAccess((await readSettings()).mode === 'offline', 'Select Local mode first.');
+    requireAccess(safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text',
+      'Unlock the system credential store before setting up local accounts.');
+    requireAccess(!offlineWrites, 'A host is being saved. Please retry in a moment.');
+    lockWorkspaceProfile();
+    const result = await localService.authenticate(client, 'enable', input, () => readStore({ migrating: true }));
+    localMode = true;
+    try { finishLocalMigration(); }
+    catch { result.migrationWarning = 'Accounts are enabled. The original host file could not be cleared. Keep projects.json private and retry by restarting.'; }
+    emergencyStop();
+    clearMcpConnections();
+    await Promise.allSettled([rdpSessionManager?.closeAll(), vncSessionManager?.closeAll()]);
+    return result;
+  } finally {
+    enablingLocal = false;
+  }
+}
+
+// Validate the actual sending frame before choosing an adapter. Both invoke
+// and the low-latency terminal send path pass through this boundary.
+function dispatchWorkspaceIpc(channel, event, args, handler) {
+  const client = event.sender;
+  const primary = client === mainWindow?.webContents;
+  requireAccess((primary || [...collaboratorWindows].some(w => w.webContents === client)) &&
+    event.senderFrame && event.senderFrame === client.mainFrame &&
+    event.senderFrame.url.split('#')[0] === pathToFileURL(rendererPath).href, 'Unknown application window.');
+  const legacy = () => channel.startsWith('mcp-integration:')
+    ? dispatchMcpIntegration(channel, scope => channel === 'mcp-integration:rotate-token' ? handler(event, scope) : handler(event, ...args))
+    : handler(event, ...args);
+  const guest = lanWindows.get(client);
+  if (guest) return guest.dispatch(channel, args, legacy);
+  if (channel === 'lan:open') return createCollaborationWindow(true);
+  if (channel.startsWith('lan:')) {
+    requireAccess(localMode && primary);
+    if (channel === 'lan:status') return lanHost.status(client);
+    if (channel === 'lan:start') return lanHost.start(client, args[0]);
+    requireAccess(channel === 'lan:stop');
+    lanHost.authorize(client);
+    lanHost.stop();
+    return lanHost.status(client);
+  }
+  if (localMode) return sharedDesktop.dispatch(client, channel, args, legacy);
+  requireAccess(primary);
+  if (channel === 'local:enable') return enableLocalAccounts(client, args[0]);
+  if (enablingLocal && !channel.endsWith('-sync')) throw new Error('Local accounts are being set up.');
+  if (channel === 'setup:setMode') {
+    return legacy().then(result => {
+      if (args[0] === 'offline' && localService.enabled) {
+        localMode = true;
+        sharedDesktop.host.resume();
+      }
+      return localMode ? { setupComplete: true, mode: 'local', primary: true, session: null }
+        : { setupComplete: result.setupComplete, mode: result.mode, firebase: result.firebase, activeTeamId: result.activeTeamId };
+    });
+  }
+  if (['teams:switch', 'teams:create', 'teams:delete', 'teams:acceptInvite', 'auth:logout'].includes(channel)) {
+    return legacy().then(result => {
+      stopPreviousWorkspace();
+      return result;
+    });
+  }
+  if (['terminal:start', 'ftp:connect', 'server-monitoring:start', 'rdp:start', 'vnc:start'].includes(channel)) {
+    return startStoredSession(channel, args[0], legacy);
+  }
+  if (channel.startsWith('mcp-integration:') || channel === 'cloud:import-local' ||
+      ['projects:import', 'account:import'].includes(channel)) {
+    return (async () => {
+      if ((await readSettings()).mode === 'cloud') {
+        const actor = await ensureActiveWorkspacePermission('server.view');
+        requireAccess(actor?.role === 'owner', 'Only a workspace owner can perform this action.');
+      }
+      return legacy();
+    })();
+  }
+  return legacy();
+}
+
+function stopPreviousWorkspace() {
+  emergencyStop();
+  clearMcpConnections();
+  rdpSessionManager?.closeAll().catch(() => {});
+  vncSessionManager?.closeAll().catch(() => {});
+}
+
+async function startStoredSession(channel, input, legacy) {
+  const { mode } = await readSettings();
+  if (mode === 'cloud') {
+    const id = input.projectId || input.project?.id;
+    const actor = await ensureActiveWorkspacePermission('server.terminal.open');
+    ensureWorkspaceServerAllowed(actor, id);
+    const store = await readCloudStoreForMember(actor);
+    const saved = store.projects.find(p => p.id === id);
+    requireAccess(saved, 'This host is unavailable.');
+    const kind = channel.split(':')[0];
+    const module = kind === 'server-monitoring' ? 'monitoring' : kind === 'terminal' ? 'ssh' : 'hosts';
+    requireAccess(actor.visibleModules.includes('*') || actor.visibleModules.includes(module));
+    if (kind === 'rdp' || kind === 'vnc') {
+      requireAccess(saved.serverType === kind);
+      input[kind] = saved[kind];
+    } else {
+      input.project = connectionFor(saved, kind === 'ftp' ? 'ftp' : 'ssh', kind === 'ftp' ? input.ftpUserId : input.sshUserId);
+      if (kind === 'ftp') input.protocol = 'auto';
+    }
+  }
+  requireAccess(!localMode);
+  return legacy();
+}
+
+async function startLocalSession(link, project, input) {
+  const { kind, id: sessionId, projectId } = link;
+  if (kind === 'terminal') {
+    await startTerminal(project, sessionId, input);
+    return { sessionId };
+  }
+  if (kind === 'ftp') {
+    const result = await connectFtp(project, sessionId, 'auto');
+    return { ok: true, ...result };
+  }
+  const invalid = validateConnectionProject(project, { requireSsh: true });
+  if (invalid) throw new Error(invalid);
+  return serverMonitoringSessionManager.start({ sessionId, projectId, project, connectionConfig: toConnectionConfig(project) });
+}
+
+async function startLocalDesktop(client, kind, project) {
+  const session = localService.sessions.get(client);
+  const teamId = session.teamId;
+  const result = await startDesktopSession({ sender: client }, kind, { projectId: project.id }, project);
+  try {
+    requireAccess(localService.sessions.get(client) === session && session.teamId === teamId);
+    localSessions.open(client, kind, result.sessionId, project.id);
+    return { ...result, password: project[kind].password, allowDesktopFiles: localService.deviceOwner(client) };
+  } catch (error) {
+    await (kind === 'vnc' ? vncSessionManager : rdpSessionManager).stop(result.sessionId);
+    throw error;
+  }
+}
+
+function executeSavedCommand(link, project, command) {
+  const connection = new Client();
+  return new Promise((resolve, reject) => {
+    let network, finished = false;
+    const finish = (error, result) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      connection.end();
+      network?.release().catch(() => {});
+      if (error) reject(error);
+      else resolve(result);
     };
-  })()`);
-  const checks = [
-    { name: 'renderer-loaded', passed: evidence?.rendererLoaded === true },
-    { name: 'window-policy', passed: preferences.contextIsolation === true && preferences.nodeIntegration === false && preferences.sandbox === true },
-    { name: 'preload-bridge', passed: evidence?.preloadBridge === true },
-    { name: 'database-route', passed: evidence?.routeLaunch === true },
-    { name: 'database-tabs', passed: JSON.stringify(evidence?.tabs) === JSON.stringify(['Connections', 'Query', 'Notebooks', 'Tasks', 'Logs', 'Drivers']) },
-    { name: 'database-add-control', passed: evidence?.addControl === 'Add database' },
-    { name: 'renderer-node-require', passed: evidence?.nodeRequireUnavailable === true },
-    { name: 'renderer-node-buffer', passed: evidence?.nodeBufferUnavailable === true },
-    { name: 'renderer-process-isolation', passed: evidence?.privilegedProcessUnavailable === true },
-    { name: 'renderer-ipc-isolation', passed: evidence?.rawIpcUnavailable === true }
-  ].map((check) => Object.freeze({ name: check.name, status: check.passed ? 'passed' : 'failed' }));
-  return Object.freeze({
-    schemaVersion: DATABASE_MANAGER_PACKAGED_SMOKE_SCHEMA_VERSION,
-    passed: checks.every((check) => check.status === 'passed'),
-    checks: Object.freeze(checks)
+    const timer = setTimeout(() => finish(new Error('Command timed out.')), 60000);
+    link.cancel = () => finish(new Error('Command canceled.'));
+    connection.once('error', finish);
+    connection.once('close', () => finish(new Error('SSH connection closed.')));
+    connection.once('ready', () => {
+      if (finished) return;
+      localSessions.connected(link);
+      connection.exec(command, (error, stream) => {
+        if (error) return finish(error);
+        const chunks = [];
+        let bytes = 0;
+        const collect = data => { bytes = appendMcpCommandOutput(chunks, data, bytes); };
+        stream.on('data', collect);
+        stream.stderr?.on('data', collect);
+        stream.once('error', finish);
+        stream.once('close', code => finish(null, { code, output: Buffer.concat(chunks).toString('utf8'), truncated: bytes > 1048576 }));
+      });
+    });
+    connectClientWithProjectRoute(connection, project, toConnectionConfig(project), { isCurrent: () => !finished })
+      .then(resource => {
+        network = resource;
+        if (finished) resource.release().catch(() => {});
+      }).catch(finish);
   });
 }
 
 function createWindow(options = {}) {
   Menu.setApplicationMenu(null);
+  const theme = applyWindowTheme(readThemePreferenceSync());
 
   mainWindow = new BrowserWindow({
     width: 1180,
@@ -4974,12 +3446,17 @@ function createWindow(options = {}) {
     icon: APP_ICON,
     show: options.show !== false,
     autoHideMenuBar: true,
-    backgroundColor: '#f6f7fb',
+    backgroundColor: theme.terminal.background,
+    ...(process.platform === 'win32' && {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { ...theme.titleBar, height: 42 }
+    }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      ...(localMode ? { partition: 'local-' + crypto.randomUUID() } : {}),
       backgroundThrottling: false
     }
   });
@@ -4987,14 +3464,15 @@ function createWindow(options = {}) {
   vncSessionManager = new VncSessionManager({
     onEvent: (event) => {
       if (event.type === 'proxy-stopped') {
-        if (!vncSessionManager?.session && vncKeyboard) {
+        localSessions?.release(localSessions.links.get(event.sessionId));
+        if (!vncSessionManager?.session && !rdpSessionManager?.session && vncKeyboard) {
           if (mainWindow && !mainWindow.isDestroyed()) vncKeyboard.setEnabled(false);
           vncKeyboard.stopCapture();
         }
       }
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('vnc:event', event);
       if (event.type === 'proxy-stopped') {
-        return Promise.allSettled([releaseDesktopNetworkSession(event.sessionId), vncLocalFiles.closeSession(event.sessionId)]);
+        return Promise.allSettled([releaseDesktopNetworkSession(event.sessionId), vncLocalFiles.closeSession(event.sessionId), vncClipboard.closeSession(event.sessionId)]);
       }
     }
   });
@@ -5010,9 +3488,22 @@ function createWindow(options = {}) {
     rdpSessionManager?.closeAll().catch(() => {});
   });
   rdpSessionManager = new RdpSessionManager({
+    verifyCertificate: ({ destination, fingerprint, reason, changed }, signal) => {
+      return requestInAppConfirmation({
+        message: changed ? 'Remote Desktop certificate changed' : 'Trust this Remote Desktop certificate?',
+        detail: reason + '\n\nCheck this fingerprint with the server administrator before continuing. Trust lasts until DeployerX closes.',
+        identity: { address: destination, fingerprint },
+        confirmLabel: 'Trust certificate'
+      }, signal);
+    },
     onEvent: (event) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('rdp:event', event);
       if (event.type === 'proxy-stopped') {
+        if (!rdpSessionManager?.session && !vncSessionManager?.session && vncKeyboard) {
+          if (mainWindow && !mainWindow.isDestroyed()) vncKeyboard.setEnabled(false);
+          vncKeyboard.stopCapture();
+        }
+        localSessions?.release(localSessions.links.get(event.sessionId));
         return Promise.allSettled([releaseDesktopNetworkSession(event.sessionId), rdpClipboard.closeSession(event.sessionId)]);
       }
     }
@@ -5027,7 +3518,7 @@ function createWindow(options = {}) {
   mainWindow.webContents.once('did-finish-load', publishVisibility);
   mainWindow.setMenu(null);
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  bindLocalLifecycle(mainWindow);
   mainWindow.on('close', (event) => {
     if (isAppQuitting) return;
     event.preventDefault();
@@ -5071,19 +3562,12 @@ function createWindow(options = {}) {
   });
   mainWindow.webContents.once('did-finish-load', () => {
     sendUpdateStateToRenderer();
-    if (typeof options.onReady === 'function') {
-      Promise.resolve(options.onReady(mainWindow)).catch(() => options.onFailure?.('DATABASE_MANAGER_PACKAGED_SMOKE_EXECUTION_FAILED'));
-    }
   });
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3 || isAppQuitting) return;
-    const failureCode = options.onFailure ? 'DATABASE_MANAGER_PACKAGED_SMOKE_LOAD_FAILED' : 'RENDERER_LOAD_FAILED';
-    options.onFailure?.(failureCode);
-    if (!options.onFailure) {
-      handleApplicationStartupFailure(new Error(
-        `The DeployerX window could not load (${errorCode}): ${errorDescription || validatedURL || 'unknown renderer error'}`
-      ));
-    }
+    handleApplicationStartupFailure(new Error(
+      `The DeployerX window could not load (${errorCode}): ${errorDescription || validatedURL || 'unknown renderer error'}`
+    ));
   });
   mainWindow.webContents.on('render-process-gone', (_event, details = {}) => {
     if (isAppQuitting) return;
@@ -5601,8 +4085,8 @@ function validateConnectionProject(project, { requireSsh = false } = {}) {
   if (['vnc', 'rdp'].includes(project?.serverType)) {
     const protocol = project.serverType === 'rdp' ? 'RDP' : 'VNC';
     const connection = protocol === 'RDP' ? project.rdp || {} : project.vnc || {};
-    if (!project.name) return 'Server Name is required.';
-    if (!connection.host) return `${protocol} server or IP is required.`;
+    if (!project.name) return 'Host name is required.';
+    if (!connection.host) return `Host or IP address is required.`;
     if (protocol === 'RDP' && !connection.username) return 'RDP username is required.';
     if (!connection.password) return `${protocol} password is required.`;
     return null;
@@ -5611,20 +4095,20 @@ function validateConnectionProject(project, { requireSsh = false } = {}) {
   const ftp = project.ftp || {};
   const hasSsh = projectHasSshDetails(project);
   const hasFtp = projectHasFtpDetails(project);
-  if (!project.name) return 'Server Name is required.';
-  if (requireSsh && !hasSsh) return 'This feature requires an SSH connection for the server.';
-  if (!hasSsh && !hasFtp) return 'Configure an SSH or FTP connection for the server.';
+  if (!project.name) return 'Host name is required.';
+  if (requireSsh && !hasSsh) return 'This feature requires an SSH connection to the host.';
+  if (!hasSsh && !hasFtp) return 'Configure an SSH or FTP connection for the host.';
   if (!hasSsh) {
-    if (!ftp.host) return 'FTP host is required for an FTP-only server.';
-    if (!ftp.username) return 'FTP username is required for an FTP-only server.';
+    if (!ftp.host) return 'Enter the FTP host address.';
+    if (!ftp.username) return 'Enter the FTP username.';
     const ftpAuthType = ftp.authType === 'key' ? 'key' : ftp.authType === 'password' ? 'password' : ftp.privateKey ? 'key' : ftp.password ? 'password' : '';
-    if (!ftpAuthType) return 'FTP authentication is required for an FTP-only server.';
+    if (!ftpAuthType) return 'Enter the FTP credentials.';
     if (isPlainFtpPort(ftp.port) && ftpAuthType !== 'password') return 'Plain FTP requires password authentication.';
     if (ftpAuthType === 'key' && !ftp.privateKey) return 'FTP private key is required.';
     if (ftpAuthType !== 'key' && !ftp.password) return 'FTP password is required.';
     return null;
   }
-  if (!ssh.host) return 'Server host is required.';
+  if (!ssh.host) return 'Host or IP address is required.';
   if (!ssh.username) return 'SSH username is required.';
   if (ssh.authType === 'key' && !ssh.privateKey) return 'SSH private key is required.';
   if (ssh.authType !== 'key' && !ssh.password) return 'SSH password is required.';
@@ -5633,15 +4117,6 @@ function validateConnectionProject(project, { requireSsh = false } = {}) {
   if (hasFtp && isPlainFtpPort(ftp.port) && ftp.authType !== 'password') return 'Plain FTP requires password authentication.';
   if (hasFtp && ftp.authType === 'password' && !ftp.password) return 'FTP password is required.';
   return null;
-}
-
-function extractTemplateVariables(commands = []) {
-  const variables = new Set();
-  for (const command of commands) {
-    const matches = String(command).matchAll(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g);
-    for (const match of matches) variables.add(match[1]);
-  }
-  return [...variables];
 }
 
 function normalizeProjectSsh(ssh = {}) {
@@ -5771,56 +4246,9 @@ function normalizeProjectImport(project) {
 
 function readProjectImportFile(raw) {
   const parsed = JSON.parse(raw);
-  const projects = Array.isArray(parsed) ? parsed : parsed.projects;
-  if (!Array.isArray(projects)) throw new Error('Import file must contain servers.');
-  return projects.map(normalizeProjectImport).filter((project) => project.name);
-}
-
-function normalizeTemplateImport(template) {
-  const commands = Array.isArray(template?.commands)
-    ? template.commands.map((command) => String(command)).filter((command) => command.trim())
-    : typeof template?.commands === 'string'
-      ? template.commands
-          .split('\n')
-          .map((command) => command.trim())
-          .filter(Boolean)
-    : [];
-  const variables =
-    Array.isArray(template?.variables) && template.variables.length
-      ? template.variables.map((variable) => String(variable))
-      : extractTemplateVariables(commands);
-
-  return {
-    ...template,
-    id: template?.id ? String(template.id) : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    name: String(template?.name || 'Imported template').trim() || 'Imported template',
-    category: normalizeTemplateCategory(template?.category),
-    commands,
-    variables,
-    updatedAt: new Date().toISOString()
-  };
-}
-
-function readTemplateImportFile(raw) {
-  const parsed = JSON.parse(raw);
-  const templates = Array.isArray(parsed) ? parsed : parsed.templates;
-  if (!Array.isArray(templates)) throw new Error('Import file must contain templates.');
-  return templates.map(normalizeTemplateImport).filter((template) => template.commands.length).map(normalizeStoredTemplate);
-}
-
-function readAccountImportFile(raw) {
-  const parsed = JSON.parse(raw);
-  const projects = Array.isArray(parsed?.projects) ? parsed.projects.map(normalizeProjectImport) : [];
-  const templates = Array.isArray(parsed?.templates) ? parsed.templates.map(normalizeTemplateImport) : [];
-
-  if (!projects.length && !templates.length) {
-    throw new Error('Import file must contain servers or templates.');
-  }
-
-  return {
-    projects: projects.filter((project) => project.name),
-    templates: templates.filter((template) => template.commands.length).map(normalizeStoredTemplate)
-  };
+  const projects = Array.isArray(parsed) ? parsed : parsed?.projects;
+  if (!Array.isArray(projects) || !projects.length) throw new Error('No hosts were found in that file.');
+  return projects.map(normalizeProjectImport);
 }
 
 function importNameKey(item) {
@@ -5858,14 +4286,13 @@ async function shouldReplaceDuplicateNames(itemLabel, names) {
   });
 }
 
-async function mergeImportsByName(existingItems, importedItems, itemLabel, normalizeItem = (item) => item) {
+async function mergeImportsByName(existingItems, importedItems) {
   const items = [...existingItems];
   const duplicates = duplicateNames(items, importedItems);
-  const replaceDuplicates = await shouldReplaceDuplicateNames(itemLabel, duplicates);
+  const replaceDuplicates = await shouldReplaceDuplicateNames('server', duplicates);
   const stats = { added: 0, replaced: 0, skipped: 0, duplicates: duplicates.length };
 
-  for (const importedItem of importedItems) {
-    const item = normalizeItem(importedItem);
+  for (const item of importedItems) {
     const name = importNameKey(item);
     const nameIndex = items.findIndex((existingItem) => importNameKey(existingItem) === name);
 
@@ -5893,12 +4320,25 @@ async function mergeImportsByName(existingItems, importedItems, itemLabel, norma
 }
 
 function emitTerminal(sessionId, type, payload) {
+  if (localMode) {
+    const link = localSessions.links.get(sessionId);
+    if (link?.kind !== 'terminal') return;
+    if (type === 'connected') localSessions.connected(link);
+    if (type === 'log' && String(payload).includes(']1337;DeployerXPwd=')) {
+      link.tracksPrompt = true;
+      localSessions.idle(link);
+    }
+    if (!link.client.isDestroyed()) link.client.send('terminal:event', { sessionId, type, payload });
+    if (type === 'failed' || type === 'closed') localSessions.release(link);
+    return;
+  }
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('terminal:event', { sessionId, type, payload });
   }
 }
 
 function emitMcpTerminal(project, type, payload, sessionId = '') {
+  if (mcpProjectScopes.get(project) !== mcpWorkspaceGeneration) return;
   if (!mainWindow || mainWindow.isDestroyed()) return;
   mainWindow.webContents.send('mcp-terminal:event', {
     sessionId,
@@ -5942,7 +4382,7 @@ function releaseMcpConnectionEntry(entry) {
 
 function reusableSshConnection(projectId) {
   const id = String(projectId || '');
-  const terminal = [...activeTerminals.entries()].find(([, entry]) => entry.projectId === id && entry.connection && entry.stream && !entry.mcpBusy);
+  const terminal = !localMode && [...activeTerminals.entries()].find(([, entry]) => entry.projectId === id && entry.connection && entry.stream && !entry.mcpBusy);
   if (terminal) {
     terminal[1].mcpBusy = 1;
     return { connection: terminal[1].connection, reused: true, terminalSessionId: terminal[0], terminalEntry: terminal[1] };
@@ -5986,7 +4426,9 @@ async function managedMcpSshConnection(project) {
       entry.networkAccess?.release().catch(() => {});
     });
     try {
-      entry.networkAccess = await connectClientWithProjectRoute(connection, project, toConnectionConfig(project), { protocol: 'ssh' });
+      entry.networkAccess = await connectClientWithProjectRoute(connection, project, toConnectionConfig(project), {
+        protocol: 'ssh', isCurrent: () => mcpProjectScopes.get(project) === mcpWorkspaceGeneration
+      });
     } catch (error) {
       fail(error);
     }
@@ -6014,7 +4456,9 @@ async function executeManagedMcpSshCommand(project, command, timeoutMs, { onOutp
     if (!mainWindow || mainWindow.isDestroyed()) createWindow({ show: false });
     await mainWindowLoadPromise;
   }
+  requireAccess(mcpProjectScopes.get(project) === mcpWorkspaceGeneration, 'The active workspace changed.');
   const { connection, reused, terminalSessionId, entry, terminalEntry } = await managedMcpSshConnection(project);
+  requireAccess(mcpProjectScopes.get(project) === mcpWorkspaceGeneration, 'The active workspace changed.');
   const sessionId = `mcp-${Date.now()}-${crypto.randomUUID()}`;
   let mirrorEndedWithCarriageReturn = false;
   const mirror = (type, payload) => {
@@ -6119,6 +4563,7 @@ async function startTerminal(project, sessionId, size = {}) {
   }
 
   connection.on('ready', () => {
+    if (activeTerminals.get(sessionId) !== terminalState) return connection.end();
     emitTerminal(sessionId, 'log', 'SSH connected.\r\n');
     const cols = Math.max(Number(size.cols || 120), 80);
     const rows = Math.max(Number(size.rows || 34), 24);
@@ -6133,6 +4578,7 @@ async function startTerminal(project, sessionId, size = {}) {
         height
       },
       (error, stream) => {
+        if (activeTerminals.get(sessionId) !== terminalState) return connection.end();
         if (error) {
           emitTerminal(sessionId, 'failed', normalizeTerminalConnectionError(error, project, connectionConfig).message);
           activeTerminals.delete(sessionId);
@@ -6146,6 +4592,7 @@ async function startTerminal(project, sessionId, size = {}) {
         let startupComplete = false;
         let startupTimer;
         const emitStartupOutput = (type, data) => {
+          if (activeTerminals.get(sessionId) !== terminalState) return;
           const text = data.toString();
           if (startupComplete) {
             emitTerminal(sessionId, type, text);
@@ -6161,7 +4608,7 @@ async function startTerminal(project, sessionId, size = {}) {
           if (visibleOutput) emitTerminal(sessionId, type, visibleOutput);
         };
         startupTimer = setTimeout(() => {
-          if (startupComplete) return;
+          if (startupComplete || activeTerminals.get(sessionId) !== terminalState) return;
           startupComplete = true;
           emitTerminal(sessionId, 'log', startupOutput);
           startupOutput = '';
@@ -6173,6 +4620,7 @@ async function startTerminal(project, sessionId, size = {}) {
         }
         stream.on('close', () => {
           clearTimeout(startupTimer);
+          if (activeTerminals.get(sessionId) !== terminalState) return;
           emitTerminal(sessionId, 'closed', 'Terminal closed.');
           serverMonitoringSessionManager.stopByConnection(connection);
           activeTerminals.delete(sessionId);
@@ -6190,6 +4638,7 @@ async function startTerminal(project, sessionId, size = {}) {
   });
 
   connection.on('error', (error) => {
+    if (activeTerminals.get(sessionId) !== terminalState) return;
     emitTerminal(sessionId, 'failed', normalizeTerminalConnectionError(error, project, connectionConfig).message);
     serverMonitoringSessionManager.stopByConnection(connection);
     activeTerminals.delete(sessionId);
@@ -6197,7 +4646,7 @@ async function startTerminal(project, sessionId, size = {}) {
   });
 
   connection.on('close', () => {
-    if (activeTerminals.has(sessionId)) {
+    if (activeTerminals.get(sessionId) === terminalState) {
       emitTerminal(sessionId, 'closed', 'Terminal closed.');
       serverMonitoringSessionManager.stopByConnection(connection);
       activeTerminals.delete(sessionId);
@@ -6394,9 +4843,9 @@ function sftpFastPut(sftp, localPath, remotePath, options = {}) {
   });
 }
 
-function sftpFastGet(sftp, remotePath, localPath) {
+function sftpFastGet(sftp, remotePath, localPath, options = {}) {
   return new Promise((resolve, reject) => {
-    sftp.fastGet(remotePath, localPath, (error) => {
+    sftp.fastGet(remotePath, localPath, options, (error) => {
       if (error) reject(error);
       else resolve();
     });
@@ -6546,7 +4995,8 @@ async function sftpEnsureMkdir(sftp, remotePath) {
   }
 }
 
-async function uploadLocalPath(sftp, localPath, remoteDirectory) {
+async function uploadLocalPath(sftp, localPath, remoteDirectory, transfer, nested = false) {
+  transfer?.check();
   const stats = await fs.stat(localPath);
   const remotePath = joinRemotePath(remoteDirectory || '.', path.basename(localPath));
 
@@ -6554,16 +5004,32 @@ async function uploadLocalPath(sftp, localPath, remoteDirectory) {
     await sftpEnsureMkdir(sftp, remotePath);
     const entries = await fs.readdir(localPath, { withFileTypes: true });
     for (const entry of entries) {
-      await uploadLocalPath(sftp, path.join(localPath, entry.name), remotePath);
+      await uploadLocalPath(sftp, path.join(localPath, entry.name), remotePath, transfer, true);
     }
     return remotePath;
   }
 
-  await sftpFastPut(sftp, localPath, remotePath);
+  transfer?.check();
+  await sftpFastPut(sftp, localPath, remotePath, transfer?.options(nested));
   return remotePath;
 }
 
-async function downloadRemotePath(sftp, remotePath, entryType, localDirectory) {
+// A canceled download must not truncate a file that was already on disk.
+async function saveDownload(target, transfer, download) {
+  if (!transfer) return download(target);
+  const staging = path.join(path.dirname(target), '.deployerx-' + crypto.randomUUID() + '.part');
+  try {
+    transfer.check();
+    await download(staging);
+    transfer.check();
+    await fs.rename(staging, target);
+  } finally {
+    await fs.rm(staging, { force: true }).catch(() => {});
+  }
+}
+
+async function downloadRemotePath(sftp, remotePath, entryType, localDirectory, transfer, nested = false) {
+  transfer?.check();
   const localPath = path.join(normalizeLocalPath(localDirectory), remoteBaseName(remotePath) || 'download');
 
   if (entryType === 'directory') {
@@ -6572,12 +5038,12 @@ async function downloadRemotePath(sftp, remotePath, entryType, localDirectory) {
     for (const entry of entries) {
       const childPath = joinRemotePath(remotePath, entry.filename);
       const childType = entry.attrs?.isDirectory?.() ? 'directory' : 'file';
-      await downloadRemotePath(sftp, childPath, childType, localPath);
+      await downloadRemotePath(sftp, childPath, childType, localPath, transfer, true);
     }
     return localPath;
   }
 
-  await sftpFastGet(sftp, remotePath, localPath);
+  await saveDownload(localPath, transfer, target => sftpFastGet(sftp, remotePath, target, transfer?.options(nested)));
   return localPath;
 }
 
@@ -6607,13 +5073,15 @@ async function connectPlainFtp(project, sessionId) {
   if (validationError) throw new Error(validationError);
   const ftp = new FtpClient(20000);
   const config = toFtpConnectionConfig(project, 'ftp');
-  activeFtpSessions.set(sessionId, { ftp, sftp: null, connection: null, networkAccess: null });
+  const session = { ftp, sftp: null, connection: null, networkAccess: null };
+  activeFtpSessions.set(sessionId, session);
   try {
     await ftp.access(config);
-    return { sessionId, path: '/' };
+    if (activeFtpSessions.get(sessionId) !== session) throw new Error('FTP connection was closed.');
+    return { sessionId, path: '/', protocol: 'ftp' };
   } catch (error) {
     ftp.close();
-    activeFtpSessions.delete(sessionId);
+    if (activeFtpSessions.get(sessionId) === session) activeFtpSessions.delete(sessionId);
     throw error;
   }
 }
@@ -6653,14 +5121,17 @@ function connectSftp(project, sessionId) {
           }
 
           ftpState.sftp = sftp;
-          resolve({ sessionId, path: '/' });
+          resolve({ sessionId, path: '/', protocol: 'sftp' });
         });
       });
 
       connection.on('error', fail);
       connection.on('close', () => {
         reject(new Error('SFTP connection closed.'));
-        if (activeFtpSessions.get(sessionId) === ftpState) activeFtpSessions.delete(sessionId);
+        if (activeFtpSessions.get(sessionId) === ftpState) {
+          activeFtpSessions.delete(sessionId);
+          localSessions?.release(localSessions.links.get(sessionId));
+        }
         ftpState.networkAccess?.release().catch(() => {});
       });
     });
@@ -6720,8 +5191,79 @@ async function listFtpDirectory(sessionId, remotePath = '/') {
   };
 }
 
-async function uploadFtpFile(sessionId, localPath, remoteDirectory) {
+// Give each file operation its own SFTP channel. Canceling it must not close
+// the browser's channel or a concurrent transfer using the same SSH transport.
+async function runFileTransfer(sender, { sessionId, transferId }, task) {
   const session = ftpSessionOrThrow(sessionId);
+  if (!transferId) return task(session);
+  if (activeFileTransfers.has(transferId)) throw new Error('Transfer already started.');
+  const ftp = session.ftp;
+  if (ftp && [...activeFileTransfers.values()].some(job => job.session === session)) {
+    throw new Error('Wait for the current FTP transfer to finish.');
+  }
+  let channel;
+  let borrowed = false;
+  let bytes = 0;
+  let lastSent = 0;
+  let canceled = false;
+  const report = (value, total) => {
+    bytes = value;
+    const now = Date.now();
+    if (canceled || now - lastSent < 100 || sender.isDestroyed()) return;
+    lastSent = now;
+    sender.send('ftp:progress', { transferId, bytes, total });
+  };
+  const transfer = {
+    session, sender,
+    check() {
+      if (canceled || activeFtpSessions.get(sessionId) !== session) throw new Error('Transfer interrupted.');
+    },
+    options(nested) {
+      const offset = bytes;
+      return { step: (done, _chunk, total) => report(offset + done, nested ? 0 : total) };
+    },
+    cancel() {
+      if (canceled) return;
+      canceled = true;
+      // basic-ftp owns a single control connection. It has to be reconnected after an abort.
+      if (ftp || borrowed) disconnectFtp(sessionId);
+      else if (channel) {
+        channel.end();
+        channel = null;
+      }
+    }
+  };
+  activeFileTransfers.set(transferId, transfer);
+  try {
+    if (ftp) ftp.trackProgress(info => report(info.bytesOverall, 0));
+    else {
+      try {
+        channel = await openSftpChannel(session.connection);
+      } catch (error) {
+        // Servers with a one-channel limit can still use their browsing channel.
+        if (!isSftpSubsystemUnavailableError(error) || canceled) throw error;
+        if ([...activeFileTransfers.values()].some(other => other !== transfer && other.session === session)) {
+          throw new Error('This host supports one file transfer at a time.');
+        }
+        borrowed = true;
+        channel = session.sftp;
+      }
+    }
+    transfer.check();
+    const result = await task(ftp ? session : { sftp: channel }, transfer);
+    transfer.check();
+    return { ...result, bytes: bytes || undefined };
+  } catch (error) {
+    if (canceled) return { canceled: true, disconnected: Boolean(ftp || borrowed) };
+    throw error;
+  } finally {
+    activeFileTransfers.delete(transferId);
+    if (ftp) ftp.trackProgress();
+    if (channel && !borrowed && !channel.destroyed) channel.end();
+  }
+}
+
+async function uploadFtpFile(session, localPath, remoteDirectory, transfer) {
   const fileName = path.basename(localPath || '');
   if (!fileName) throw new Error('Choose a local file to upload.');
   if (session.ftp) {
@@ -6732,7 +5274,7 @@ async function uploadFtpFile(sessionId, localPath, remoteDirectory) {
     return { remotePath };
   }
   const { sftp } = session;
-  const remotePath = await uploadLocalPath(sftp, localPath, remoteDirectory || '.');
+  const remotePath = await uploadLocalPath(sftp, localPath, remoteDirectory || '.', transfer);
   return { remotePath };
 }
 
@@ -6825,7 +5367,7 @@ async function downloadTerminalFile(sessionId, remotePath, localPath) {
 
 async function downloadTerminalEntryToDirectory(sessionId, entry, localDirectory) {
   const remotePath = normalizeRemotePath(entry?.path);
-  if (!remotePath || remotePath === '.' || remotePath === '/') throw new Error('Choose a server item to download.');
+  if (!remotePath || remotePath === '.' || remotePath === '/') throw new Error('Choose a remote file or folder to download.');
   const localPath = await withTerminalSftp(sessionId, (sftp) =>
     downloadRemotePath(sftp, remotePath, entry?.type, localDirectory)
   );
@@ -6851,7 +5393,7 @@ async function renameTerminalEntry(sessionId, entry, nextName) {
 async function openTerminalEntryWith(sessionId, entry) {
   const remotePath = normalizeRemotePath(entry?.path);
   if (!remotePath || remotePath === '.' || remotePath === '/' || entry?.type === 'directory') {
-    throw new Error('Choose a server file to open.');
+    throw new Error('Choose a remote file to open.');
   }
   const tempRoot = path.join(app.getPath('temp'), 'DeployerX', 'terminal-open', String(sessionId));
   await fs.mkdir(tempRoot, { recursive: true });
@@ -6986,17 +5528,16 @@ async function downloadFtpFile(sessionId, remotePath, localPath) {
   return { localPath };
 }
 
-async function downloadFtpEntryToDirectory(sessionId, entry, localDirectory) {
-  if (!entry?.path) throw new Error('Choose a server item to download.');
-  const session = ftpSessionOrThrow(sessionId);
+async function downloadFtpEntryToDirectory(session, entry, localDirectory, transfer) {
+  if (!entry?.path) throw new Error('Choose a remote file or folder to download.');
   if (session.ftp) {
     const target = path.join(normalizeLocalPath(localDirectory), remoteBaseName(entry.path) || 'download');
     if (entry.type === 'directory') await session.ftp.downloadToDir(target, normalizeRemotePath(entry.path));
-    else await session.ftp.downloadTo(target, normalizeRemotePath(entry.path));
+    else await saveDownload(target, transfer, file => session.ftp.downloadTo(file, normalizeRemotePath(entry.path)));
     return { localPath: target };
   }
   const { sftp } = session;
-  const localPath = await downloadRemotePath(sftp, normalizeRemotePath(entry.path), entry.type, localDirectory);
+  const localPath = await downloadRemotePath(sftp, normalizeRemotePath(entry.path), entry.type, localDirectory, transfer);
   return { localPath };
 }
 
@@ -7029,7 +5570,7 @@ async function renameFtpEntry(sessionId, entry, nextName) {
 }
 
 async function openFtpEntry(sessionId, entry) {
-  if (!entry?.path) throw new Error('Choose a server item to open.');
+  if (!entry?.path) throw new Error('Choose a remote file or folder to open.');
   const session = ftpSessionOrThrow(sessionId);
   const tempRoot = path.join(app.getPath('temp'), 'DeployerX', 'ftp-open', String(sessionId));
   await fs.mkdir(tempRoot, { recursive: true });
@@ -7049,7 +5590,7 @@ async function openFtpEntry(sessionId, entry) {
 }
 
 async function openFtpEntryWith(sessionId, entry) {
-  if (!entry?.path) throw new Error('Choose a server item to open.');
+  if (!entry?.path) throw new Error('Choose a remote file or folder to open.');
   const session = ftpSessionOrThrow(sessionId);
   const tempRoot = path.join(app.getPath('temp'), 'DeployerX', 'ftp-open', String(sessionId));
   await fs.mkdir(tempRoot, { recursive: true });
@@ -7138,6 +5679,11 @@ app.whenReady().then(async () => {
     return;
   }
   if (!hasSingleInstanceLock) return;
+  nativeTheme.on('updated', () => {
+    if (nativeTheme.themeSource === 'system') {
+      updateWindowColors(THEMES[resolveThemeId('', nativeTheme.shouldUseDarkColors)]);
+    }
+  });
   // Remove the dedicated startup entry installed by earlier versions.
   if (process.platform === 'win32') {
     const args = app.isPackaged ? ['--uptime-worker'] : [app.getAppPath(), '--uptime-worker'];
@@ -7148,21 +5694,7 @@ app.whenReady().then(async () => {
   await cleanupDeployerXProcesses({ allowElevation: true }).catch(() => {});
   await ensureStore();
 
-  if (isDatabaseManagerPackagedSmokeMode()) {
-    try {
-      await initializeControlDatabase();
-      createWindow({
-        show: false,
-        onReady: async (window) => publishDatabaseManagerPackagedSmoke(await runDatabaseManagerPackagedSmoke(window)),
-        onFailure: (code) => publishDatabaseManagerPackagedSmoke(databaseManagerPackagedSmokeFailure(code))
-      });
-    } catch {
-      publishDatabaseManagerPackagedSmoke(databaseManagerPackagedSmokeFailure('DATABASE_MANAGER_PACKAGED_SMOKE_START_FAILED'));
-    }
-    return;
-  }
-
-  await initializeControlDatabase();
+  initializeLocalWorkspaces(await readSettings());
   await restoreMcpIntegration().catch(() => {});
   desktopStartupReady = true;
   if (!isMcpAutostartMode()) createWindow();
@@ -7185,7 +5717,11 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isAppQuitting = true;
-  if (updateInstallRequested || startupFailureHandled || updateState.status === 'downloaded') {
+  lanHost?.stop();
+  sharedDesktop?.host.close();
+  for (const client of sharedDesktop?.windows.keys() || []) sharedDesktop.release(client);
+  for (const guest of lanWindows.values()) guest.release();
+  if (updateInstallRequested || startupFailureHandled) {
     cleanupDeployerXProcesses({ includeCurrentExecutable: true }).catch(() => {});
   }
   emergencyStop();
@@ -7193,15 +5729,6 @@ app.on('before-quit', () => {
   vncSessionManager?.closeAll().catch(() => {});
   releaseAllVncNetworkSessions().catch(() => {});
   releaseAllWindowsVpnProfiles().catch(() => {});
-  databaseQueryService?.closeAll();
-  databaseResultExportService?.closeAll();
-  databaseDefinitionExecutor?.closeAll();
-  databaseTransferService?.closeAll();
-  databaseSchemaService?.closeAll();
-  databaseAccessCompanionService?.dispose().catch(() => {});
-  disposeDatabaseAccessFallbackWindows();
-  databaseConnectionService?.closeAll().catch(() => {});
-  databaseDriverRuntimeRegistry?.stopAll().catch(() => {});
   for (const entries of mcpSshConnections.values()) {
     for (const entry of entries) {
       clearTimeout(entry.idleTimer);
@@ -7216,10 +5743,7 @@ app.on('before-quit', () => {
   mcpRestartTimer = null;
   if (mcpHealthTimer) clearInterval(mcpHealthTimer);
   mcpHealthTimer = null;
-  if (databaseControlStore) databaseControlStore.close().catch(() => {});
   if (autoUpdateTimer) clearInterval(autoUpdateTimer);
-  if (databaseCloudSyncTimer) clearInterval(databaseCloudSyncTimer);
-  if (workspaceControlSyncTimer) clearInterval(workspaceControlSyncTimer);
 });
 
 ipcMain.handle('app:metadata', async () => ({
@@ -7228,499 +5752,15 @@ ipcMain.handle('app:metadata', async () => ({
   updates: publicUpdateState()
 }));
 
-ipcMain.handle('database-manager:credentials:list', wrapDatabaseManagerIpc(async () => {
-  const { workspaceId } = await databaseManagerContext();
-  return getCredentialStore().list(workspaceId);
-}));
-
-ipcMain.handle('database-manager:profiles:list', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  const accessEntry = databaseAccessFallbackEntryForSender(_event);
-  if (accessEntry) {
-    requireDatabaseAccessFallbackProfile(_event, context, accessEntry.profileId);
-    const profile = await getDatabaseProfileService().get(context.workspaceId, accessEntry.profileId);
-    return profile ? [await databaseProfileForRenderer(context.workspaceId, profile)] : [];
-  }
-  return listDatabaseProfilesForRenderer(context, { limit: Math.min(1000, Math.max(1, Number(payload.limit) || 500)) });
-}));
-
-ipcMain.handle('database-manager:plugins:list', wrapDatabaseManagerIpc(async () => listDatabasePluginsWithHealth()));
-ipcMain.handle('database-manager:plugins:refresh', wrapDatabaseManagerIpc(async () => refreshDatabasePluginCatalog()));
-ipcMain.handle('database-manager:plugins:requirements:refresh', wrapDatabaseManagerIpc(async () => recheckDatabasePluginRuntimeRequirements()));
-
-ipcMain.handle('database-manager:plugins:install', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const installed = await getDatabasePluginRegistry().install(payload.pluginId, payload.version);
-  if (!installed.enabled) return installed;
-  try { await registerDatabasePluginRuntime(installed.pluginId); }
-  catch (error) { await getDatabasePluginRegistry().setEnabled(installed.pluginId, false).catch(() => {}); throw error; }
-  sendDatabaseManagerEvent('device', 'plugin-state', { pluginId: installed.pluginId, state: 'installed' });
-  await checkDatabasePluginHealth(installed.pluginId);
-  return installed;
-}));
-ipcMain.handle('database-manager:plugins:enable', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const enabled = await getDatabasePluginRegistry().setEnabled(payload.pluginId, true);
-  try { await registerDatabasePluginRuntime(enabled.pluginId); }
-  catch (error) { await getDatabasePluginRegistry().setEnabled(enabled.pluginId, false).catch(() => {}); throw error; }
-  sendDatabaseManagerEvent('device', 'plugin-state', { pluginId: enabled.pluginId, state: 'enabled' });
-  await checkDatabasePluginHealth(enabled.pluginId);
-  return enabled;
-}));
-ipcMain.handle('database-manager:plugins:disable', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const closedSessions = await getDatabaseConnectionService().closeDriver(payload.pluginId);
-  for (const session of closedSessions) {
-    sendDatabaseManagerEvent(session.workspaceId, 'connection-status', { profileId: session.profileId, state: 'closed', operation: 'driver-disable' });
-  }
-  await databaseDriverRuntimeRegistry.unregister(payload.pluginId);
-  const disabled = await getDatabasePluginRegistry().setEnabled(payload.pluginId, false);
-  await getDatabasePluginHealthStore().setDisabled(payload.pluginId);
-  sendDatabaseManagerEvent('device', 'plugin-state', { pluginId: disabled.pluginId, state: 'disabled' });
-  return disabled;
-}));
-ipcMain.handle('database-manager:plugins:remove', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const closedSessions = await getDatabaseConnectionService().closeDriver(payload.pluginId);
-  for (const session of closedSessions) {
-    sendDatabaseManagerEvent(session.workspaceId, 'connection-status', { profileId: session.profileId, state: 'closed', operation: 'driver-remove' });
-  }
-  await databaseDriverRuntimeRegistry.unregister(payload.pluginId);
-  const removed = await getDatabasePluginRegistry().remove(payload.pluginId);
-  await getDatabasePluginHealthStore().remove(payload.pluginId);
-  sendDatabaseManagerEvent('device', 'plugin-state', { pluginId: payload.pluginId, state: 'removed' });
-  return removed;
-}));
-ipcMain.handle('database-manager:plugins:health', wrapDatabaseManagerIpc(async (_event, payload = {}) => checkDatabasePluginHealth(payload.pluginId)));
-
-ipcMain.handle('database-manager:profiles:get', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  const profile = await getDatabaseProfileService().get(context.workspaceId, payload.id);
-  return databaseProfileForRenderer(context.workspaceId, profile);
-}));
-
-ipcMain.handle('database-manager:profiles:create', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  const created = await getDatabaseProfileService().create(context.workspaceId, context.actorId, payload);
-  return syncDatabaseProfileMetadata(context, created, payload.cloudRevision ?? 0);
-}));
-
-ipcMain.handle('database-manager:profiles:update', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  closeDatabaseAccessFallbackWindow(context, payload.id);
-  await databaseAccessCompanionService?.close({ ...context, profileId: payload.id }).catch(() => {});
-  const updated = await getDatabaseProfileService().update(context.workspaceId, context.actorId, payload.id, payload.profile || {}, payload.revision);
-  await getDatabaseConnectionService().closeProfile(context.workspaceId, payload.id);
-  return syncDatabaseProfileMetadata(context, updated, payload.cloudRevision ?? null);
-}));
-
-ipcMain.handle('database-manager:profiles:delete', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  closeDatabaseAccessFallbackWindow(context, payload.id);
-  await databaseAccessCompanionService?.close({ ...context, profileId: payload.id }).catch(() => {});
-  const existing = await getDatabaseProfileService().get(context.workspaceId, payload.id);
-  if (!existing) {
-    const sync = await removeDatabaseProfileMetadata(context, payload.id, payload.cloudRevision ?? payload.revision ?? null);
-    return { id: payload.id, cloudOnly: true, deleted: true, ...sync };
-  }
-  const deleted = await getDatabaseProfileService().delete(context.workspaceId, context.actorId, payload.id, payload.revision);
-  await getDatabaseConnectionService().closeProfile(context.workspaceId, payload.id);
-  await getDatabaseLocalResourceStore().remove({ workspaceId: context.workspaceId, profileId: payload.id }).catch(() => {});
-  const sync = await removeDatabaseProfileMetadata(context, payload.id, payload.cloudRevision ?? null);
-  return { ...deleted, ...sync };
-}));
-
-ipcMain.handle('database-manager:profiles:resolve-cloud-conflict', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return resolveDatabaseProfileCloudConflict(context, payload.id, payload.strategy);
-}));
-
-ipcMain.handle('database-manager:connections:test', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  sendDatabaseManagerEvent(context.workspaceId, 'connection-status', { profileId: payload.id, state: 'testing', operation: 'test' });
-  try {
-    const result = await getDatabaseConnectionService().test(context.workspaceId, context.actorId, payload.id);
-    sendDatabaseManagerEvent(context.workspaceId, 'connection-status', {
-      profileId: payload.id,
-      state: result.status === 'success' ? 'tested' : 'failed',
-      operation: 'test',
-      code: result.error?.code
-    });
-    return result;
-  } catch (error) {
-    sendDatabaseManagerEvent(context.workspaceId, 'connection-status', { profileId: payload.id, state: 'failed', operation: 'test', code: error?.code });
-    throw error;
-  }
-}));
-
-ipcMain.handle('database-manager:connections:open', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  sendDatabaseManagerEvent(context.workspaceId, 'connection-status', { profileId: payload.id, state: 'opening', operation: 'open' });
-  try {
-    closeDatabaseAccessFallbackWindow(context, payload.id);
-    await databaseAccessCompanionService?.close({ ...context, profileId: payload.id }).catch(() => {});
-    const result = await getDatabaseConnectionService().open(context.workspaceId, context.actorId, payload.id);
-    sendDatabaseManagerEvent(context.workspaceId, 'connection-status', { profileId: payload.id, state: result.state === 'ready' ? 'ready' : 'failed', operation: 'open', code: result.error?.code });
-    return result;
-  } catch (error) {
-    sendDatabaseManagerEvent(context.workspaceId, 'connection-status', { profileId: payload.id, state: 'failed', operation: 'open', code: error?.code });
-    throw error;
-  }
-}));
-
-ipcMain.handle('database-manager:connections:close', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  sendDatabaseManagerEvent(context.workspaceId, 'connection-status', { profileId: payload.id, state: 'closing', operation: 'close' });
-  closeDatabaseAccessFallbackWindow(context, payload.id);
-  await databaseAccessCompanionService?.close({ ...context, profileId: payload.id }).catch(() => {});
-  const result = await getDatabaseConnectionService().close(context.workspaceId, context.actorId, payload.id);
-  sendDatabaseManagerEvent(context.workspaceId, 'connection-status', { profileId: payload.id, state: 'closed', operation: 'close' });
-  return result;
-}));
-
-ipcMain.handle('database-manager:connections:status', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  const result = await getDatabaseConnectionService().status(context.workspaceId, context.actorId, payload.id);
-  sendDatabaseManagerEvent(context.workspaceId, 'connection-status', { profileId: payload.id, state: result.state, operation: 'status', code: result.code });
-  return result;
-}));
-
-ipcMain.handle('database-manager:connections:list-status', wrapDatabaseManagerIpc(async (_event) => {
-  const context = await databaseManagerContext();
-  const accessEntry = databaseAccessFallbackEntryForSender(_event);
-  if (accessEntry) {
-    requireDatabaseAccessFallbackProfile(_event, context, accessEntry.profileId);
-    return [await getDatabaseConnectionService().status(context.workspaceId, context.actorId, accessEntry.profileId)];
-  }
-  return getDatabaseConnectionService().listStatus(context.workspaceId, context.actorId);
-}));
-
-ipcMain.handle('database-manager:access:open', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  if (databaseAccessContextTransitions > 0) throw databaseAccessContextChangedError();
-  const contextGeneration = databaseAccessContextGeneration;
-  const context = await databaseManagerContext();
-  const profile = await requireReadyDatabaseAccessProfile(context, payload.profileId);
-  if (databaseAccessContextTransitions > 0 || contextGeneration !== databaseAccessContextGeneration) {
-    throw databaseAccessContextChangedError();
-  }
-  const companion = getDatabaseAccessCompanionService();
-  if (companion.isAvailable()) {
-    return companion.open({ ...context, profileId: profile.id });
-  }
-  sendDatabaseManagerEvent(context.workspaceId, 'access-manager-state', {
-    profileId: profile.id,
-    state: 'launching',
-    reason: 'embedded-fallback'
-  });
-  try {
-    return await openDatabaseAccessFallbackWindow(context, profile);
-  } catch (error) {
-    sendDatabaseManagerEvent(context.workspaceId, 'access-manager-state', {
-      profileId: profile.id,
-      state: 'failed',
-      reason: error?.code || 'fallback-open-failed'
-    });
-    throw error;
-  }
-}));
-
-ipcMain.handle('database-manager:queries:execute', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  const accessEntry = requireDatabaseAccessFallbackProfile(_event, context, payload.profileId);
-  if (accessEntry) accessEntry.requestIds.add(String(payload.requestId || ''));
-  sendDatabaseManagerEvent(context.workspaceId, 'query-progress', { requestId: payload.requestId, profileId: payload.profileId, state: 'running' });
-  try {
-    const execution = await getDatabaseQueryService().execute(context.workspaceId, context.actorId, payload);
-    const results = [execution.result, ...(execution.result.additionalResults || [])];
-    const rowCount = results.reduce((total, result) => total + result.rows.length, 0);
-    const completed = { requestId: execution.requestId, profileId: execution.profileId, state: 'succeeded', statementCount: execution.statementCount, rowCount };
-    sendDatabaseManagerEvent(context.workspaceId, 'query-progress', completed);
-    if (execution.statementCount > 1) sendDatabaseManagerEvent(context.workspaceId, 'batch-completion', completed);
-    if (execution.classification !== 'read') {
-      sendDatabaseManagerEvent(context.workspaceId, 'schema-change', {
-        requestId: execution.requestId,
-        profileId: execution.profileId,
-        state: 'changed',
-        operation: 'query'
-      });
-    }
-    return execution;
-  } catch (error) {
-    const state = error?.code === 'DATABASE_MANAGER_DRIVER_REQUEST_CANCELLED' ? 'cancelled' : 'failed';
-    const failed = { requestId: payload.requestId, profileId: payload.profileId, state, code: error?.code };
-    sendDatabaseManagerEvent(context.workspaceId, 'query-progress', failed);
-    if (error?.code === 'DATABASE_MANAGER_CONNECTION_SESSION_CLOSED') {
-      await getDatabaseConnectionService().close(context.workspaceId, context.actorId, payload.profileId);
-      sendDatabaseManagerEvent(context.workspaceId, 'connection-status', { profileId: payload.profileId, state: 'closed', operation: 'expire' });
-    }
-    if (payload.batch === true) sendDatabaseManagerEvent(context.workspaceId, 'batch-completion', failed);
-    throw error;
-  } finally {
-    if (accessEntry) accessEntry.requestIds.delete(String(payload.requestId || ''));
-  }
-}));
-
-ipcMain.handle('database-manager:queries:cancel', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  requireDatabaseAccessFallbackRequest(_event, context, payload.requestId);
-  return getDatabaseQueryService().cancel(context.workspaceId, context.actorId, payload.requestId);
-}));
-
-ipcMain.handle('database-manager:explain:execute', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  const accessEntry = requireDatabaseAccessFallbackProfile(_event, context, payload.profileId);
-  if (accessEntry) accessEntry.requestIds.add(String(payload.requestId || ''));
-  try {
-    return await getDatabaseExplainService().execute(context.workspaceId, context.actorId, payload);
-  } finally {
-    if (accessEntry) accessEntry.requestIds.delete(String(payload.requestId || ''));
-  }
-}));
-
-ipcMain.handle('database-manager:explain:cancel', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  requireDatabaseAccessFallbackRequest(_event, context, payload.requestId);
-  return getDatabaseExplainService().cancel(context.workspaceId, context.actorId, payload.requestId);
-}));
-
-ipcMain.handle('database-manager:transfer:execute', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseTransferService().execute(context.workspaceId, context.actorId, payload);
-}));
-
-ipcMain.handle('database-manager:rows:mutate', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  requireDatabaseAccessFallbackProfile(_event, context, payload.profileId);
-  return getDatabaseRowCrudService().execute(context.workspaceId, context.actorId, payload);
-}));
-
-ipcMain.handle('database-manager:schema:load', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  const accessEntry = requireDatabaseAccessFallbackProfile(_event, context, payload.profileId);
-  if (accessEntry) accessEntry.requestIds.add(String(payload.requestId || ''));
-  sendDatabaseManagerEvent(context.workspaceId, 'schema-change', { requestId: payload.requestId, profileId: payload.profileId, state: 'loading', operation: 'load' });
-  try {
-    const schema = await getDatabaseSchemaService().load(context.workspaceId, context.actorId, payload);
-    sendDatabaseManagerEvent(context.workspaceId, 'schema-change', { requestId: payload.requestId, profileId: payload.profileId, state: 'loaded', operation: 'load' });
-    return schema;
-  } catch (error) {
-    sendDatabaseManagerEvent(context.workspaceId, 'schema-change', {
-      requestId: payload.requestId,
-      profileId: payload.profileId,
-      state: error?.code === 'DATABASE_MANAGER_DRIVER_REQUEST_CANCELLED' ? 'cancelled' : 'failed',
-      operation: 'load',
-      code: error?.code
-    });
-    if (error?.code === 'DATABASE_MANAGER_CONNECTION_SESSION_CLOSED') {
-      await getDatabaseConnectionService().close(context.workspaceId, context.actorId, payload.profileId);
-      sendDatabaseManagerEvent(context.workspaceId, 'connection-status', { profileId: payload.profileId, state: 'closed', operation: 'expire' });
-    }
-    throw error;
-  } finally {
-    if (accessEntry) accessEntry.requestIds.delete(String(payload.requestId || ''));
-  }
-}));
-
-ipcMain.handle('database-manager:schema:cancel', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  requireDatabaseAccessFallbackRequest(_event, context, payload.requestId);
-  return getDatabaseSchemaService().cancel(context.workspaceId, context.actorId, payload.requestId);
-}));
-
-ipcMain.handle('database-manager:schema:capabilities', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseSchemaAdministrationService().capabilities(context.workspaceId, payload.profileId);
-}));
-
-ipcMain.handle('database-manager:schema:execute', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  try {
-    const result = await getDatabaseSchemaAdministrationService().execute(context.workspaceId, context.actorId, payload);
-    sendDatabaseManagerEvent(context.workspaceId, 'schema-change', {
-      requestId: payload.requestId,
-      profileId: payload.profileId,
-      taskId: result.task?.id,
-      state: 'changed',
-      operation: result.action?.action || payload.action
-    });
-    return result;
-  } catch (error) {
-    sendDatabaseManagerEvent(context.workspaceId, 'schema-change', {
-      requestId: payload.requestId,
-      profileId: payload.profileId,
-      state: error?.code === 'DATABASE_MANAGER_DRIVER_REQUEST_CANCELLED' ? 'cancelled' : 'failed',
-      operation: payload.action,
-      code: error?.code
-    });
-    throw error;
-  }
-}));
-
-ipcMain.handle('database-manager:principals:capabilities', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabasePrincipalAdministrationService().capabilities(context.workspaceId, payload.profileId);
-}));
-
-ipcMain.handle('database-manager:principals:list', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabasePrincipalAdministrationService().list(context.workspaceId, context.actorId, payload.profileId);
-}));
-
-ipcMain.handle('database-manager:principals:inspect', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabasePrincipalAdministrationService().inspect(context.workspaceId, context.actorId, payload);
-}));
-
-ipcMain.handle('database-manager:principals:execute', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  const safeOperation = /^[a-z0-9-]{1,60}$/.test(String(payload.action || '')) ? String(payload.action) : 'principal-action';
-  const safeRequestId = /^[A-Za-z0-9_.:-]{1,200}$/.test(String(payload.requestId || '')) ? String(payload.requestId) : null;
-  const safeProfileId = /^[A-Za-z0-9_.:-]{1,200}$/.test(String(payload.profileId || '')) ? String(payload.profileId) : 'unknown-profile';
-  try {
-    const result = await getDatabasePrincipalAdministrationService().execute(context.workspaceId, context.actorId, payload);
-    sendDatabaseManagerEvent(context.workspaceId, 'schema-change', {
-      requestId: safeRequestId,
-      profileId: safeProfileId,
-      taskId: result.task?.id,
-      state: 'changed',
-      operation: result.action?.action || payload.action
-    });
-    return result;
-  } catch (error) {
-    sendDatabaseManagerEvent(context.workspaceId, 'schema-change', {
-      requestId: safeRequestId,
-      profileId: safeProfileId,
-      state: error?.code === 'DATABASE_MANAGER_DRIVER_REQUEST_CANCELLED' ? 'cancelled' : 'failed',
-      operation: safeOperation,
-      code: error?.code
-    });
-    throw error;
-  }
-}));
-
-ipcMain.handle('database-manager:saved-queries:list', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().listSavedQueries(context.workspaceId, payload);
-}));
-
-ipcMain.handle('database-manager:saved-queries:create', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().createSavedQuery(context.workspaceId, context.actorId, payload);
-}));
-
-ipcMain.handle('database-manager:saved-queries:update', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().updateSavedQuery(context.workspaceId, context.actorId, payload.id, payload.savedQuery || {}, payload.revision);
-}));
-
-ipcMain.handle('database-manager:saved-queries:delete', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().deleteSavedQuery(context.workspaceId, context.actorId, payload.id, payload.revision);
-}));
-
-ipcMain.handle('database-manager:history:list', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().listHistory(context.workspaceId, payload);
-}));
-
-ipcMain.handle('database-manager:history:clear', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().clearHistory(context.workspaceId, payload);
-}));
-
-ipcMain.handle('database-manager:notebooks:list', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().listNotebooks(context.workspaceId, payload);
-}));
-
-ipcMain.handle('database-manager:notebooks:get', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().getNotebook(context.workspaceId, payload.id);
-}));
-
-ipcMain.handle('database-manager:notebooks:create', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().createNotebook(context.workspaceId, context.actorId, payload);
-}));
-
-ipcMain.handle('database-manager:notebooks:update', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().updateNotebook(context.workspaceId, context.actorId, payload.id, payload.notebook || {}, payload.revision);
-}));
-
-ipcMain.handle('database-manager:notebooks:delete', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseQueryWorkspaceStore().deleteNotebook(context.workspaceId, context.actorId, payload.id, payload.revision);
-}));
-
-ipcMain.handle('database-manager:tasks:list', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseTaskService().list(context.workspaceId, payload);
-}));
-
-ipcMain.handle('database-manager:tasks:get', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseTaskService().get(context.workspaceId, payload.id);
-}));
-
-ipcMain.handle('database-manager:tasks:cancel', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseTaskService().cancel(context.workspaceId, context.actorId, payload.id);
-}));
-
-ipcMain.handle('database-manager:logs:list', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  return getDatabaseOperationalLogService().list(context.workspaceId, payload);
-}));
-
-ipcMain.handle('database-manager:results:serialize', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  return getDatabaseResultExportService().serialize(payload);
-}));
-
-ipcMain.handle('database-manager:results:export', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  return getDatabaseResultExportService().export(payload);
-}));
-
-ipcMain.handle('database-manager:results:export-query', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  const accessEntry = requireDatabaseAccessFallbackProfile(_event, context, payload.profileId);
-  if (accessEntry) accessEntry.requestIds.add(String(payload.requestId || ''));
-  try {
-    return await getDatabaseResultExportService().exportQuery(context.workspaceId, context.actorId, payload);
-  } finally {
-    if (accessEntry) accessEntry.requestIds.delete(String(payload.requestId || ''));
-  }
-}));
-
-ipcMain.handle('database-manager:results:cancel-export', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  requireDatabaseAccessFallbackRequest(_event, context, payload.requestId);
-  return getDatabaseResultExportService().cancel(context.workspaceId, context.actorId, payload.requestId);
-}));
-
-ipcMain.handle('database-manager:local-resources:bind', wrapDatabaseManagerIpc(async (_event, payload = {}) => {
-  const context = await databaseManagerContext();
-  const profile = await getDatabaseProfileService().get(context.workspaceId, payload.id);
-  if (!profile) throw Object.assign(new Error('Database profile was not found.'), { code: 'DATABASE_MANAGER_PROFILE_NOT_FOUND' });
-  const kind = profile.endpoint?.kind;
-  if (!['file', 'folder'].includes(kind)) throw Object.assign(new Error('This database profile does not use a local resource.'), { code: 'DATABASE_MANAGER_LOCAL_RESOURCE_UNSUPPORTED' });
-  const selection = await dialog.showOpenDialog({
-    title: kind === 'file' ? 'Choose database file' : 'Choose database folder',
-    properties: [kind === 'file' ? 'openFile' : 'openDirectory'],
-    filters: profile.driverId === 'sqlite' ? [
-      { name: 'SQLite databases', extensions: ['sqlite', 'sqlite3', 'db', 'db3'] },
-      { name: 'All files', extensions: ['*'] }
-    ] : undefined
-  });
-  if (selection.canceled || !selection.filePaths[0]) return { profileId: profile.id, kind, displayName: null, bound: false, cancelled: true };
-  return getDatabaseLocalResourceStore().bind({ workspaceId: context.workspaceId, profileId: profile.id, kind, path: selection.filePaths[0] });
-}));
-
-async function startDesktopSession(event, protocol, payload = {}) {
+async function startDesktopSession(event, protocol, payload = {}, stored = null) {
   const manager = protocol === 'vnc' ? vncSessionManager : rdpSessionManager;
   if (!manager || event.sender !== mainWindow?.webContents) throw new Error('Remote desktop is not ready.');
   const generation = ++desktopStartGeneration;
   const projectId = String(payload.projectId || '');
-  const member = await ensureActiveWorkspacePermission('server.terminal.open');
+  const member = stored ? null : await ensureActiveWorkspacePermission('server.terminal.open');
   ensureWorkspaceServerAllowed(member, projectId);
-  const store = projectId ? await readCurrentStore() : null;
-  const project = store?.projects?.find(item => String(item.id || '') === projectId);
+  const store = projectId && !stored ? await readCurrentStore() : null;
+  const project = stored || store?.projects?.find(item => String(item.id || '') === projectId);
   const connection = payload[protocol] || {};
   const endpoint = {
     host: connection.host || project?.[protocol]?.host,
@@ -7758,6 +5798,11 @@ ipcMain.handle('rdp:stop', async (_event, sessionId) => {
 ipcMain.handle('vnc:stop', async (_event, sessionId) => {
   if (vncSessionManager?.session?.id === sessionId) vncKeyboard?.setEnabled(false);
   return await vncSessionManager?.stop(sessionId) || false;
+});
+
+ipcMain.on('rdp:keyboard-focus', (event, enabled) => {
+  if (event.sender !== mainWindow?.webContents || !rdpSessionManager?.session) return;
+  vncKeyboard?.setEnabled(Boolean(enabled && mainWindow.isFocused()));
 });
 
 ipcMain.on('vnc:keyboard-focus', (event, enabled) => {
@@ -7817,7 +5862,7 @@ function restoreServerMonitoringWindowState() {
   }, 120);
 }
 
-ipcMain.handle('vnc:fullscreen', async (_event, payload) => {
+async function setDesktopFullscreen(_event, payload) {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   const request = payload && typeof payload === 'object' ? payload : { enabled: payload };
   const enabled = Boolean(request.enabled);
@@ -7842,7 +5887,9 @@ ipcMain.handle('vnc:fullscreen', async (_event, payload) => {
     restoreVncWindowState();
   }
   return fullscreen;
-});
+}
+ipcMain.handle('vnc:fullscreen', setDesktopFullscreen);
+ipcMain.handle('rdp:fullscreen', setDesktopFullscreen);
 
 ipcMain.handle('server-monitoring:fullscreen', async (_event, payload) => {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
@@ -7873,6 +5920,11 @@ ipcMain.handle('app:update-state', async () => publicUpdateState());
 
 ipcMain.handle('app:update-check', async () => checkForAppUpdates({ manual: true }));
 
+ipcMain.handle('app:update-download', async () => {
+  await appUpdates?.download();
+  return publicUpdateState();
+});
+
 ipcMain.handle('app:update-open-releases', async () => {
   const targetUrl = updateState.releasePageUrl || githubReleaseSource?.releasesUrl || '';
   if (!targetUrl) return false;
@@ -7883,20 +5935,7 @@ ipcMain.handle('app:update-open-releases', async () => {
 const ABOUT_EXTERNAL_URLS = new Set([
   'https://everythingx.in/',
   'mailto:info@everythingx.in',
-  'https://wa.me/917897892129',
-  'https://dev.mysql.com/downloads/installer/',
-  'https://www.postgresql.org/download/windows/',
-  'https://mariadb.com/downloads/community/community-server/',
-  'https://learn.microsoft.com/en-us/sql/tools/sqlcmd/sqlcmd-download-install',
-  'https://www.oracle.com/database/technologies/instant-client/downloads.html',
-  'https://www.mongodb.com/try/download/database-tools',
-  'https://redis.io/docs/latest/operate/oss_and_stack/install/',
-  'https://clickhouse.com/docs/en/install',
-  'https://docs.influxdata.com/influxdb/v2/tools/influx-cli/',
-  'https://www.cockroachlabs.com/docs/stable/install-cockroachdb-windows',
-  'https://neo4j.com/download-center/',
-  'https://www.sqlite.org/download.html',
-  'https://cassandra.apache.org/_/download.html'
+  'https://wa.me/917897892129'
 ]);
 
 ipcMain.handle('app:open-external-url', async (_event, targetUrl) => {
@@ -7906,55 +5945,71 @@ ipcMain.handle('app:open-external-url', async (_event, targetUrl) => {
   return true;
 });
 
+function handleUpdateInstallFailure(error) {
+  updateInstallRequested = false;
+  console.warn('[updates] Installer failed:', error.message);
+  syncUpdateState({ error: 'Could not start the installer. Select Install Now to retry.' });
+}
+
 ipcMain.handle('app:update-install', async () => {
   if (updateState.status !== 'downloaded') {
     throw new Error('There is no downloaded update ready to install yet.');
   }
+  if (updateInstallRequested) return false;
+  updateInstallRequested = true;
   setImmediate(() => {
     prepareForUpdateInstall()
       .then(() => autoUpdater.quitAndInstall(false, true))
-      .catch(handleApplicationStartupFailure);
+      .catch(handleUpdateInstallFailure);
   });
   return true;
 });
+ipcMain.handle('local:enable', () => false);
+for (const operation of ['toggle', 'code', 'link', 'retry', 'forget', 'resend', 'member'])
+  ipcMain.handle('sharing:' + operation, () => { throw new Error('Sign in with a local account first.'); });
+for (const operation of ['open', 'status', 'start', 'stop', 'connect']) ipcMain.handle('lan:' + operation, () => false);
+ipcMain.handle('workspace:preferences:set', () => false);
+ipcMain.handle('teams:composeInvite', () => { throw new Error('Select a local workspace to compose an invitation.'); });
+ipcMain.handle('local:window', () => false);
+ipcMain.handle('local:presence', () => []);
+ipcMain.handle('workspace:commands:run', () => { throw new Error('Choose a local workspace.'); });
 
 ipcMain.handle('setup:get', async () => {
   const settings = await readSettings();
   return {
     setupComplete: settings.setupComplete,
     mode: settings.mode,
-    activeTeamId: settings.activeTeamId,
+    activeTeamId: '',
     firebase: await firebaseConfigStatus(),
     session: publicSession(settings.auth),
-    unlocked: Boolean(settings.activeTeamId)
+    unlocked: false
   };
 });
 
 ipcMain.handle('setup:setMode', async (_event, mode) => {
   if (!['offline', 'cloud'].includes(mode)) throw new Error('Choose Cloud or Offline mode.');
-  return withDatabaseAccessContextTransition(async () => {
-    const current = await readSettings();
-    if (mode === 'offline') {
-      cloudUnlock = { teamId: '', key: null };
-      const settings = await writeSettings({
-        ...current,
-        setupComplete: true,
-        mode: 'offline',
-        activeTeamId: '',
-        activeTeamName: '',
-        activeTeamUid: '',
-        auth: null
-      });
-      return { ...settings, firebase: await firebaseConfigStatus() };
-    }
-    const settings = await writeSettings({ ...current, setupComplete: true, mode: 'cloud' });
+  stopPreviousWorkspace();
+  const current = await readSettings();
+  if (mode === 'offline') {
+    cloudUnlock = { teamId: '', key: null };
+    const settings = await writeSettings({
+      ...current,
+      setupComplete: true,
+      mode: 'offline',
+      activeTeamId: '',
+      activeTeamName: '',
+      activeTeamUid: '',
+      auth: null
+    });
     return { ...settings, firebase: await firebaseConfigStatus() };
-  });
+  }
+  const settings = await writeSettings({ ...current, setupComplete: true, mode: 'cloud' });
+  return { ...settings, firebase: await firebaseConfigStatus() };
 });
 
 ipcMain.handle('setup:select-firebase-config', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Select Firebase Web Config',
+    title: 'Select Firebase web configuration',
     properties: ['openFile'],
     filters: [{ name: 'JSON', extensions: ['json'] }]
   });
@@ -8035,7 +6090,7 @@ ipcMain.handle('auth:forgotPassword', async (_event, payload = {}) => {
 });
 
 ipcMain.handle('auth:resendVerification', async () => {
-  const auth = await requireAuthSession();
+  const auth = await refreshAuthSession(await readSettings());
   await firebaseAuthRequest('accounts:sendOobCode', {
     requestType: 'VERIFY_EMAIL',
     idToken: auth.idToken
@@ -8058,12 +6113,10 @@ ipcMain.handle('auth:google', async () => {
 ipcMain.handle('auth:google-cancel', () => cancelPendingGoogleLogin?.() || false);
 
 ipcMain.handle('auth:logout', async () => {
-  return withDatabaseAccessContextTransition(async () => {
-    const settings = await readSettings();
-    cloudUnlock = { teamId: '', key: null };
-    await writeSettings({ ...settings, auth: null });
-    return true;
-  });
+  const settings = await readSettings();
+  cloudUnlock = { teamId: '', key: null };
+  await writeSettings({ ...settings, auth: null });
+  return true;
 });
 
 ipcMain.handle('mcp-integration:get', async () => {
@@ -8071,13 +6124,37 @@ ipcMain.handle('mcp-integration:get', async () => {
   return publicMcpIntegration(settings.mcpIntegration);
 });
 ipcMain.handle('mcp-integration:start', async (_event, payload = {}) => startMcpIntegration(payload));
-ipcMain.handle('mcp-integration:rotate-token', async () => rotateMcpToken());
+ipcMain.handle('mcp-integration:rotate-token', (_event, scope) => rotateMcpToken(scope));
 ipcMain.handle('mcp-integration:test', async () => testMcpIntegration());
 ipcMain.handle('mcp-integration:clients', async () => listMcpClientsForRenderer());
 ipcMain.handle('mcp-integration:connect-client', async (_event, clientId) => connectMcpClientIntegration(clientId));
 ipcMain.handle('mcp-integration:disconnect-client', async (_event, clientId) => disconnectMcpClientIntegration(clientId));
 ipcMain.handle('mcp-integration:connect-all', async () => connectAllMcpClientsIntegration());
 ipcMain.handle('mcp-integration:disconnect', async () => disconnectMcpIntegration());
+ipcMain.handle('auth:updateProfile', async (_event, { uid, firstName, lastName } = {}) => {
+  firstName = String(firstName || '').trim();
+  lastName = String(lastName || '').trim();
+  if (!firstName || firstName.length > 128 || lastName.length > 128) throw new Error('Enter a valid name.');
+  const displayName = [firstName, lastName].filter(Boolean).join(' ');
+  const auth = await requireAuthSession();
+  if (!uid || auth.uid !== uid) throw new Error('The signed-in account has changed.');
+  const updated = await firebaseAuthRequest('accounts:update', {
+    idToken: auth.idToken, displayName, returnSecureToken: false
+  });
+  const settings = await readSettings();
+  if (settings.mode !== 'cloud' || settings.auth?.uid !== uid) throw new Error('The signed-in account has changed.');
+  const nextAuth = { ...settings.auth, displayName: updated.displayName || displayName };
+  await writeSettings({ ...settings, auth: nextAuth });
+  // Update just the name fields so a concurrent workspace or invite change is preserved.
+  try {
+    await patchDoc(['users', uid], { firstName, lastName, displayName: nextAuth.displayName, updatedAt: nowIso() },
+      { updateMask: ['firstName', 'lastName', 'displayName', 'updatedAt'] });
+  } catch {
+    return { session: publicSession(nextAuth), warning: 'Your account name was saved. Save again to sync your workspace profile.' };
+  }
+  return { session: publicSession(nextAuth) };
+});
+
 ipcMain.handle('auth:changePassword', async (_event, payload = {}) => {
   const currentPassword = String(payload.currentPassword || '');
   const newPassword = String(payload.newPassword || '');
@@ -8124,6 +6201,7 @@ ipcMain.handle('auth:session', async () => {
   } catch (error) {
     return {
       session: publicSession(settings.auth),
+      teams: emptyTeamSnapshot(error.message || 'Could not refresh your cloud session right now.'),
       cloudError: error.message || 'Could not refresh your cloud session right now.',
       stale: true
     };
@@ -8137,16 +6215,31 @@ ipcMain.handle('auth:session', async () => {
 
 ipcMain.handle('teams:list', async () => safeTeamSnapshot());
 
+// Keep ordinary inbox checks lightweight. Reconcile the full workspace list
+// only when a Google assignment arrives for the current verified account.
+ipcMain.handle('teams:incomingInvites', async () => {
+  const auth = await requireAuthSession();
+  if (needsEmailVerification(auth)) return null;
+  const invites = await queryPendingInvites(auth.email);
+  if (!invites) return null;
+  if (verifiedGoogleEmail(auth) && invites.some(invite => invite.accessMethod === 'google')) {
+    const teams = await teamSnapshot({ auth, pendingInvites: invites });
+    return { uid: auth.uid, invites: teams.invites, teams };
+  }
+  return { uid: auth.uid, invites: invites.map(normalizeInviteInboxDocument) };
+});
+
 ipcMain.handle('teams:create', async (_event, payload = {}) => {
   const auth = await requireAuthSession();
-  const name = String(payload.name || '').trim();
-  if (!name) throw new Error('Team name is required.');
+  const { name, avatar } = workspaceIdentity(payload);
 
   const teamId = createId('team');
   const team = {
     id: teamId,
     name,
     ownerUid: auth.uid,
+    ownerEmail: auth.email,
+    avatar,
     secretSeed: crypto.randomBytes(32).toString('base64'),
     createdAt: nowIso(),
     updatedAt: nowIso()
@@ -8169,13 +6262,19 @@ ipcMain.handle('teams:create', async (_event, payload = {}) => {
   await patchDoc(['teams', teamId, 'members', auth.uid], member);
   await updateUserTeamRef(auth.uid, { teamId, name, role: 'owner' });
 
-  return withDatabaseAccessContextTransition(async () => {
-    const settings = await readSettings();
-    cloudUnlock = { teamId, key: deriveWorkspaceKey(team) };
-    await writeSettings({ ...settings, activeTeamId: teamId, activeTeamName: name, activeTeamUid: auth.uid });
-    await syncWorkspaceControlFromCloud(teamId, { force: true }).catch(async (error) => logWorkspaceControlSyncFailure(error, teamId));
-    return teamSnapshot();
-  });
+  const settings = await readSettings();
+  cloudUnlock = { teamId, key: deriveWorkspaceKey(team) };
+  await writeSettings({ ...settings, activeTeamId: teamId, activeTeamName: name, activeTeamUid: auth.uid });
+  return teamSnapshot();
+});
+
+ipcMain.handle('teams:rename', async (_event, payload = {}) => {
+  const settings = await readSettings();
+  if (!payload.teamId || settings.activeTeamId !== payload.teamId) throw new Error('Select this workspace first.');
+  await ensureTeamPermission(payload.teamId, 'workspace.settings.update');
+  const fields = { ...workspaceIdentity(payload), updatedAt: nowIso() };
+  await patchDoc(['teams', payload.teamId], fields, { updateMask: Object.keys(fields), precondition: { exists: true } });
+  return safeTeamSnapshot();
 });
 
 ipcMain.handle('teams:switch', async (_event, teamId) => {
@@ -8184,34 +6283,50 @@ ipcMain.handle('teams:switch', async (_event, teamId) => {
     getDoc(['teams', teamId]),
     getDoc(['teams', teamId, 'members', auth.uid])
   ]);
-  if (!team || !member) throw new Error('You do not have access to this team.');
-  return withDatabaseAccessContextTransition(async () => {
-    const settings = await readSettings();
-    cloudUnlock = { teamId, key: deriveWorkspaceKey(team) };
-    const nextSettings = await writeSettings({
-      ...settings,
-      activeTeamId: teamId,
-      activeTeamName: team.name || 'Workspace',
-      activeTeamUid: auth.uid
-    });
-    queueWorkspaceSwitchMaintenance(String(teamId));
-    return switchedTeamSnapshot(nextSettings, auth, team, member);
+  if (!team || !member || (team.ownerUid !== auth.uid && member.suspended)) throw new Error('You do not have access to this workspace.');
+  const settings = await readSettings();
+  if (settings.mode !== 'cloud' || settings.auth?.uid !== auth.uid) throw new Error('The signed-in account has changed.');
+  cloudUnlock = { teamId, key: deriveWorkspaceKey(team) };
+  const nextSettings = await writeSettings({
+    ...settings,
+    activeTeamId: teamId,
+    activeTeamName: team.name || 'Workspace',
+    activeTeamUid: auth.uid
   });
+  return switchedTeamSnapshot(nextSettings, auth, team, member);
 });
 
 ipcMain.handle('teams:invite', async (_event, payload = {}) => {
   const settings = await readSettings();
   const teamId = String(payload.teamId || settings.activeTeamId || '');
-  const email = emailKey(payload.email);
-  if (!teamId) throw new Error('Select a team first.');
-  if (!email) throw new Error('Invite email is required.');
-  await ensureTeamPermission(teamId, 'members.invite');
+  const email = emailAddress(payload.email);
+  if (!teamId) throw new Error('Select a workspace first.');
+  const auth = await requireAuthSession();
+  const actor = await ensureTeamPermission(teamId, 'members.invite');
+  if (email === emailKey(auth.email)) throw new Error('You already have access to this workspace.');
+  if (payload.role && !['member', 'admin'].includes(payload.role)) throw new Error('Select Member or Admin.');
+  const google = isGmail(email);
+  if (google && (!Array.isArray(payload.serverIds) || !Array.isArray(payload.permissions))) {
+    throw new Error('Choose the permissions and hosts for this Google account.');
+  }
   const access = workspaceAccessForStorage(payload.role, payload.permissions, payload.blockedCommands, payload.visibleModules, payload.serverIds);
   await ensureCanAssignWorkspaceAccess(teamId, access.role, access.permissions, access.visibleModules, access.serverIds, access.blockedCommands);
   const team = await getDoc(['teams', teamId]);
-  const inviteId = createId('invite');
+  if (google && hasWorkspacePermission(actor, 'members.view')) {
+    const [members, existing] = await Promise.all([
+      listCollection(['teams', teamId, 'members']), listCollection(['teams', teamId, 'invites'])
+    ]);
+    if (members.some(member => emailKey(member.emailLower || member.email) === email)) {
+      throw new Error('This account is already a member. Edit their existing access instead.');
+    }
+    if (existing.some(item => item.status === 'pending' && item.emailLower === email)) {
+      throw new Error('An invitation is already pending for this address. Revoke it before changing access.');
+    }
+  }
+  const inviteId = google ? googleGrantId(teamId, email) : createId('invite');
   const invite = {
     id: inviteId,
+    ...(google ? { accessMethod: 'google', invitedBy: auth.uid } : {}),
     teamId,
     teamName: team?.name || 'Team',
     email,
@@ -8221,8 +6336,7 @@ ipcMain.handle('teams:invite', async (_event, payload = {}) => {
     createdAt: nowIso(),
     updatedAt: nowIso()
   };
-  await patchDoc(['teams', teamId, 'invites', inviteId], invite);
-  await syncInviteInboxDocument(invite).catch(() => {});
+  await workspaceInvitations().save(auth, invite);
   await recordWorkspaceAudit(teamId, 'member.invited', { email }, access).catch(() => {});
   return teamSnapshot();
 });
@@ -8285,8 +6399,15 @@ ipcMain.handle('teams:revokeInvite', async (_event, payload = {}) => {
   await ensureTeamPermission(teamId, 'members.invite');
   const invite = await getDoc(['teams', teamId, 'invites', inviteId]);
   if (!invite || invite.status !== 'pending') throw new Error('Invite is no longer pending.');
-  await deleteDoc(['teams', teamId, 'invites', inviteId]);
-  await deleteInviteInboxDocument(invite).catch(() => {});
+  if (invite.accessMethod === 'google') {
+    await commitCloudInvitations(await requireAuthSession(), [
+      { path: ['teams', teamId, 'invites', inviteId], remove: true, condition: { updateTime: invite.__updateTime } },
+      { path: inviteInboxPath(invite.emailLower, inviteId), remove: true }
+    ]);
+  } else {
+    await deleteDoc(['teams', teamId, 'invites', inviteId], { precondition: { updateTime: invite.__updateTime } });
+    await deleteInviteInboxDocument(invite).catch(() => {});
+  }
   await recordWorkspaceAudit(teamId, 'member.invite_revoked', { email: invite.emailLower || invite.email || '' }).catch(() => {});
   return teamSnapshot();
 });
@@ -8296,39 +6417,13 @@ ipcMain.handle('teams:acceptInvite', async (_event, payload = {}) => {
   const teamId = String(payload.teamId || '');
   const inviteId = String(payload.inviteId || payload.id || '');
   if (!teamId || !inviteId) throw new Error('Invite is missing.');
-  const invite = await getDoc(['teams', teamId, 'invites', inviteId]);
-  if (!invite || invite.status !== 'pending') throw new Error('Invite is no longer available.');
-  if (emailKey(invite.emailLower || invite.email) !== emailKey(auth.email)) throw new Error('This invite belongs to another email.');
-
-  const acceptedAt = nowIso();
-  const access = workspaceAccessForStorage(invite.role, invite.permissions, invite.blockedCommands, invite.visibleModules, invite.serverIds);
-  const member = {
-    uid: auth.uid,
-    email: auth.email,
-    emailLower: emailKey(auth.email),
-    displayName: auth.displayName || '',
-    ...access,
-    acceptedInviteId: inviteId,
-    createdAt: acceptedAt,
-    updatedAt: acceptedAt
-  };
-  await patchDoc(['teams', teamId, 'members', auth.uid], member);
-  const team = await getDoc(['teams', teamId]).catch(() => null);
-  await updateUserTeamRef(auth.uid, { teamId, name: team?.name || invite.teamName || 'Team', role: member.role });
-  return withDatabaseAccessContextTransition(async () => {
-    const previousSettings = await readSettings();
-    await writeSettings({
-      ...previousSettings,
-      activeTeamId: teamId,
-      activeTeamName: team?.name || invite.teamName || 'Team',
-      activeTeamUid: auth.uid
-    });
-    if (team) cloudUnlock = { teamId, key: deriveWorkspaceKey(team) };
-    const acceptedInvite = { ...invite, ...access, status: 'accepted', acceptedBy: auth.uid, updatedAt: acceptedAt };
-    await patchDoc(['teams', teamId, 'invites', inviteId], acceptedInvite).catch(() => {});
-    await deleteInviteInboxDocument(acceptedInvite).catch(() => {});
-    return teamSnapshot();
+  const ref = await workspaceInvitations().claim(auth, teamId, inviteId);
+  const previousSettings = await readSettings();
+  if (previousSettings.mode !== 'cloud' || previousSettings.auth?.uid !== auth.uid) throw new Error('The signed-in account has changed.');
+  await writeSettings({
+    ...previousSettings, activeTeamId: teamId, activeTeamName: ref.name, activeTeamUid: auth.uid
   });
+  return teamSnapshot();
 });
 
 ipcMain.handle('teams:updateMember', async (_event, payload = {}) => {
@@ -8371,6 +6466,7 @@ ipcMain.handle('teams:resetMemberPassword', async (_event, payload = {}) => {
   if (actor?.role !== 'owner') throw new Error('Only the workspace owner can reset a user password.');
   const member = await getDoc(['teams', teamId, 'members', uid]);
   if (!member?.email) throw new Error('This user does not have an email address.');
+  if (member.accessMethod === 'google') throw new Error('This member signs in with Google.');
   await firebaseAuthRequest('accounts:sendOobCode', {
     requestType: 'PASSWORD_RESET',
     email: member.email
@@ -8410,51 +6506,40 @@ ipcMain.handle('teams:delete', async (_event, payload = {}) => {
     throw new Error('Only the workspace owner can delete this workspace.');
   }
 
-  const deleteTeam = async () => {
-    await deleteCollectionDocuments(['teams', teamId, 'projects']);
-    await deleteCollectionDocuments(['teams', teamId, 'templates']);
-    await deleteCollectionDocuments(['teams', teamId, WORKSPACE_CONTROL_CLOUD_COLLECTION]);
-    await deleteCollectionDocuments(['teams', teamId, 'invites']);
-    await deleteTeamMemberDocuments(teamId, auth.uid);
-    await deleteDoc(['teams', teamId]);
-    try {
-      await removeUserTeamRef(auth.uid, teamId);
-    } catch (error) {
-      if (!isRecoverableCloudDataError(error)) throw error;
-    }
-
-    if (settings.activeTeamId === teamId) {
-      cloudUnlock = { teamId: '', key: null };
-      await writeSettings({
-        ...settings,
-        activeTeamId: '',
-        activeTeamName: '',
-        activeTeamUid: ''
-      });
-    }
-    return safeTeamSnapshot();
-  };
-
-  return settings.activeTeamId === teamId
-    ? withDatabaseAccessContextTransition(deleteTeam)
-    : deleteTeam();
-});
-
-ipcMain.handle('cloud:import-local', async () => {
-  await ensureActiveTeamUnlocked();
-  const localData = await readStore();
-  if (!localData.projects.length && !localData.templates.length) {
-    return { projectCount: 0, templateCount: 0, projects: [], templates: buildBuiltInTemplates() };
+  if (settings.activeTeamId !== teamId || payload.confirmName !== team.name) throw new Error('Confirm the current workspace name before deleting.');
+  await deleteCollectionDocuments(['teams', teamId, 'projects']);
+  // Remove legacy records only when the owner deletes the entire workspace.
+  await deleteCollectionDocuments(['teams', teamId, 'templates']);
+  await deleteCollectionDocuments(['teams', teamId, 'workspaceControlRecords']);
+  await deleteCollectionDocuments(['teams', teamId, 'invites']);
+  await deleteTeamMemberDocuments(teamId, auth.uid);
+  await deleteDoc(['teams', teamId]);
+  try {
+    await removeUserTeamRef(auth.uid, teamId);
+  } catch (error) {
+    if (!isRecoverableCloudDataError(error)) throw error;
   }
-  await mergeLocalStoreIntoCloud(localData);
-  const cloudData = await readCloudStore();
-  return {
-    projectCount: localData.projects.length,
-    templateCount: localData.templates.length,
-    projects: cloudData.projects,
-    templates: mergeBuiltInTemplates(cloudData.templates)
-  };
+
+  if (settings.activeTeamId === teamId) {
+    cloudUnlock = { teamId: '', key: null };
+    await writeSettings({
+      ...settings,
+      activeTeamId: '',
+      activeTeamName: '',
+      activeTeamUid: ''
+    });
+  }
+  return safeTeamSnapshot();
 });
+
+async function importLocalServers() {
+  const teamId = await ensureActiveTeamUnlocked();
+  const { projects } = await readStore();
+  await writeCloudProjects(teamId, projects);
+  return { projectCount: projects.length };
+}
+
+ipcMain.handle('cloud:import-local', importLocalServers);
 
 ipcMain.handle('projects:list', async () => {
   let data;
@@ -8468,7 +6553,7 @@ ipcMain.handle('projects:list', async () => {
       if (workspaceAccess?.mustChangePassword) throw new Error('Change your temporary password before using this workspace.');
       data = hasWorkspacePermission(workspaceAccess, 'server.view')
         ? await readCloudStoreForMember(workspaceAccess)
-        : { projects: [], templates: [] };
+        : { projects: [] };
     } else {
       data = await readCurrentStore();
     }
@@ -8478,17 +6563,12 @@ ipcMain.handle('projects:list', async () => {
     if (!isRecoverableCloudDataError(error)) throw error;
     return {
       projects: [],
-      templates: mergeBuiltInTemplates([]),
       workspaceAccess,
       cloudError: error.message || 'Cloud data is temporarily unavailable.',
       cloudRetryAt: Number(error.retryAt) || 0
     };
   }
-  return {
-    ...data,
-    workspaceAccess,
-    templates: mergeBuiltInTemplates(data.templates)
-  };
+  return { projects: data.projects, workspaceAccess };
 });
 
 ipcMain.handle('projects:save', async (_event, project) => {
@@ -8529,228 +6609,152 @@ ipcMain.handle('projects:delete', async (_event, id) => {
   return true;
 });
 
-ipcMain.handle('projects:export', async (_event, projectIds) => {
+async function localBackup(client, channel, [ids, groups]) {
+  const version = localService.version;
+  const { session, team } = localService.context(client);
+  team.projects = localService.list(client).projects;
+  const current = () => {
+    const context = localService.context(client);
+    requireAccess(localMode && localService.version === version && context.session === session && context.team?.id === team.id &&
+      context.actor?.role === 'owner' && localService.deviceOwner(client), 'Workspace changed. Restart the backup operation.');
+  };
+  const account = channel.startsWith('account:');
+  const filters = [{ name: 'JSON', extensions: ['json'] }];
+  if (channel.endsWith(':export')) {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: account ? 'Export backup' : 'Export hosts', filters,
+      defaultPath: account ? 'deployerx-account.json' : 'deployerx-servers.json'
+    });
+    if (!result.filePath || result.canceled) return { canceled: true };
+    current();
+    requireAccess(path.resolve(result.filePath).toLowerCase() !== getStorePath().toLowerCase());
+    const projects = team.projects.filter(p => account || !Array.isArray(ids) || ids.includes(p.id))
+      .map(({ group, ...host }) => account || groups !== false ? { ...host, group } : host);
+    await fs.writeFile(result.filePath, JSON.stringify({
+      app: 'DeployerX', type: account ? 'account' : 'projects', exportedAt: nowIso(), projects
+    }, null, 2));
+    return { canceled: false, count: projects.length, projectCount: projects.length };
+  }
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: account ? 'Restore backup' : 'Import hosts', properties: ['openFile'], filters
+  });
+  if (result.canceled || !result.filePaths.length) return { canceled: true };
+  const imported = readProjectImportFile(await fs.readFile(result.filePaths[0], 'utf8'));
+  current();
+  if (!account && !await requestInAppConfirmation({
+    message: 'Import hosts', detail: 'Review these hosts before adding them.', confirmLabel: 'Import hosts',
+    importPreview: { file: path.basename(result.filePaths[0]), groups: new Set(imported.map(p => p.group).filter(Boolean)).size,
+      hosts: imported.map(p => ({ name: p.name, address: p.ssh.host || p.rdp.host || p.vnc.host || p.ftp.host })) }
+  })) return { canceled: true };
+  current();
+  // Never let a file choose an existing host ID. Preserve assignments on a
+  // confirmed replacement by name; generate a fresh ID for each new host.
+  const prepared = imported.map(item => ({ ...item, id: team.projects.find(p => importNameKey(p) === importNameKey(item))?.id || crypto.randomUUID() }));
+  const { items, stats } = await mergeImportsByName(team.projects, prepared);
+  current();
+  session.importProjects(session.authorize('server.create'), team.projects, items);
+  localService.notify(client);
+  const count = stats.added + stats.replaced;
+  return { canceled: false, count, projectCount: count, projects: items,
+    skippedDuplicateCount: stats.skipped, replacedDuplicateCount: stats.replaced,
+    skippedProjectDuplicateCount: stats.skipped, replacedProjectDuplicateCount: stats.replaced };
+}
+
+async function exportServerFile(type, projectIds, includeGroups = true) {
   const member = await ensureActiveWorkspacePermission('server.view');
-  const settings = await readSettings();
-  const data = settings.mode === 'cloud' ? await readCloudStoreForMember(member) : await readCurrentStore();
+  const data = member ? await readCloudStoreForMember(member) : await readStore();
   const selectedIds = Array.isArray(projectIds) ? new Set(projectIds.map(String)) : null;
-  const projects = selectedIds ? (data.projects || []).filter((project) => selectedIds.has(String(project.id))) : data.projects || [];
+  const projects = selectedIds ? data.projects.filter((project) => selectedIds.has(String(project.id))) : data.projects;
+  const account = type === 'account';
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Export Servers',
-    defaultPath: 'deployerx-servers.json',
+    title: account ? 'Export backup' : 'Export hosts',
+    defaultPath: account ? 'deployerx-account.json' : 'deployerx-servers.json',
     filters: [{ name: 'JSON', extensions: ['json'] }]
   });
-
   if (result.canceled || !result.filePath) return { canceled: true };
 
   const payload = {
     app: 'DeployerX',
-    type: 'projects',
+    type,
     exportedAt: nowIso(),
-    projects
+    projects: account || includeGroups !== false ? projects : projects.map(({ group, ...host }) => host)
   };
-
   await fs.writeFile(result.filePath, JSON.stringify(payload, null, 2));
-  return { canceled: false, count: payload.projects.length };
-});
+  return account ? { canceled: false, projectCount: projects.length } : { canceled: false, count: projects.length };
+}
 
-ipcMain.handle('projects:import', async () => {
+async function importServerFile(type) {
   const member = await ensureActiveWorkspacePermission('server.create');
   ensureWorkspaceServerAllowed(member, '', { creating: true });
+  const account = type === 'account';
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Import Servers',
+    title: account ? 'Restore backup' : 'Import hosts',
     properties: ['openFile'],
     filters: [{ name: 'JSON', extensions: ['json'] }]
   });
-
   if (result.canceled || !result.filePaths.length) return { canceled: true };
 
-  const importedProjects = readProjectImportFile(await fs.readFile(result.filePaths[0], 'utf8'));
-  if (!importedProjects.length) throw new Error('No servers were found in that file.');
-
-  const data = await readCurrentStore();
-  const mergedProjects = await mergeImportsByName(
-    Array.isArray(data.projects) ? [...data.projects] : [],
-    importedProjects,
-    'project'
-  );
-  const projects = mergedProjects.items;
-
-  data.projects = projects;
-  await writeCurrentStore(data);
-  return {
-    canceled: false,
-    count: mergedProjects.stats.added + mergedProjects.stats.replaced,
-    skippedDuplicateCount: mergedProjects.stats.skipped,
-    replacedDuplicateCount: mergedProjects.stats.replaced,
-    projects
-  };
-});
-
-ipcMain.handle('account:export', async () => {
-  const data = await readCurrentStore();
-  const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Export Account',
-    defaultPath: 'deployerx-account.json',
-    filters: [{ name: 'JSON', extensions: ['json'] }]
-  });
-
-  if (result.canceled || !result.filePath) return { canceled: true };
-
-  const payload = {
-    app: 'DeployerX',
-    type: 'account',
-    exportedAt: nowIso(),
-    projects: data.projects || [],
-    templates: stripBuiltInTemplates(data.templates || []).map(normalizeStoredTemplate)
-  };
-
-  await fs.writeFile(result.filePath, JSON.stringify(payload, null, 2));
-  return {
-    canceled: false,
-    projectCount: payload.projects.length,
-    templateCount: payload.templates.length
-  };
-});
-
-ipcMain.handle('account:import', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Import Account',
-    properties: ['openFile'],
-    filters: [{ name: 'JSON', extensions: ['json'] }]
-  });
-
-  if (result.canceled || !result.filePaths.length) return { canceled: true };
-
-  const imported = readAccountImportFile(await fs.readFile(result.filePaths[0], 'utf8'));
-  const data = await readCurrentStore();
-  const mergedProjects = await mergeImportsByName(
-    Array.isArray(data.projects) ? [...data.projects] : [],
-    imported.projects,
-    'project'
-  );
-  const mergedTemplates = await mergeImportsByName(
-    stripBuiltInTemplates(Array.isArray(data.templates) ? data.templates.map(normalizeStoredTemplate) : []),
-    imported.templates,
-    'template',
-    normalizeStoredTemplate
-  );
-  const projects = mergedProjects.items;
-  const templates = mergedTemplates.items;
-
-  data.projects = projects;
-  data.templates = templates;
-  await writeCurrentStore(data);
-
-  return {
-    canceled: false,
-    projectCount: mergedProjects.stats.added + mergedProjects.stats.replaced,
-    templateCount: mergedTemplates.stats.added + mergedTemplates.stats.replaced,
-    skippedProjectDuplicateCount: mergedProjects.stats.skipped,
-    skippedTemplateDuplicateCount: mergedTemplates.stats.skipped,
-    replacedProjectDuplicateCount: mergedProjects.stats.replaced,
-    replacedTemplateDuplicateCount: mergedTemplates.stats.replaced,
-    projects,
-    templates
-  };
-});
-
-ipcMain.handle('templates:save', async (_event, template) => {
-  const settings = await readSettings();
-  const incomingId = String(template.id || '');
-  const id = !incomingId || incomingId.startsWith(BUILT_IN_TEMPLATE_PREFIX) ? `${Date.now()}` : incomingId;
-  const category = TEMPLATE_CATEGORIES.includes(String(template.category || '').trim()) ? String(template.category).trim() : '';
-  if (!category) throw new Error('Template category is required.');
-  const normalized = normalizeStoredTemplate({
-    ...template,
-    id,
-    category,
-    builtIn: false,
-    readOnly: false,
-    source: 'user',
-    updatedAt: new Date().toISOString()
-  });
-  if (settings.mode === 'cloud') {
-    const teamId = await ensureActiveTeamUnlocked();
-    await patchDoc(['teams', teamId, 'templates', id], prepareCloudTemplateForSave(normalized));
-    return normalized;
+  const imported = readProjectImportFile(await fs.readFile(result.filePaths[0], 'utf8'));
+  const teamId = member ? await ensureActiveTeamUnlocked() : null;
+  if (!account) {
+    // Only display metadata crosses IPC before confirmation. Secrets stay with the original import.
+    const confirmed = await requestInAppConfirmation({
+      message: 'Import hosts',
+      detail: 'Review these hosts before adding them.',
+      confirmLabel: 'Import hosts',
+      importPreview: {
+        file: path.basename(result.filePaths[0]),
+        groups: new Set(imported.map(item => item.group).filter(Boolean)).size,
+        hosts: imported.map(item => ({
+          name: item.name,
+          address: String(item.ssh?.host || item.rdp?.host || item.vnc?.host || item.ftp?.host || '')
+        }))
+      }
+    });
+    if (!confirmed) return { canceled: true };
+    const currentMember = await ensureActiveWorkspacePermission('server.create');
+    ensureWorkspaceServerAllowed(currentMember, '', { creating: true });
+    if (teamId !== (currentMember ? await ensureActiveTeamUnlocked() : null)) {
+      throw new Error('The workspace changed. Select the file again to import it here.');
+    }
   }
-  const data = await readStore();
-  const index = data.templates.findIndex((item) => item.id === id);
-  if (index >= 0) data.templates[index] = normalized;
-  else data.templates.unshift(normalized);
-  await writeStore(data);
-  return normalized;
-});
-
-ipcMain.handle('templates:delete', async (_event, id) => {
-  if (String(id || '').startsWith(BUILT_IN_TEMPLATE_PREFIX)) {
-    throw new Error('Built-in library templates cannot be deleted. Duplicate one to customize it.');
+  const localData = teamId ? null : await readStore();
+  const existing = teamId
+    ? (await listCollection(['teams', teamId, 'projects'])).map(prepareCloudProjectForRead)
+    : localData.projects;
+  const { items: projects, stats } = await mergeImportsByName(existing, imported);
+  const count = stats.added + stats.replaced;
+  if (count && teamId) {
+    const originals = new Set(existing);
+    await writeCloudProjects(teamId, projects.filter((project) => !originals.has(project)));
+    const nextIds = new Set(projects.map((project) => String(project.id)));
+    for (const project of existing) {
+      if (!nextIds.has(String(project.id))) await deleteDoc(['teams', teamId, 'projects', project.id]);
+    }
+  } else if (count) {
+    await writeStore({ ...localData, projects });
   }
-  await deleteTemplateFromCurrentStore(id);
-  return true;
-});
 
-ipcMain.handle('templates:export', async (_event, templateIds) => {
-  const data = await readCurrentStore();
-  const selectedIds = Array.isArray(templateIds) ? new Set(templateIds.map(String)) : null;
-  const templates = selectedIds
-    ? stripBuiltInTemplates((data.templates || []).filter((template) => selectedIds.has(String(template.id))))
-    : stripBuiltInTemplates(data.templates || []);
-  const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Export Command Templates',
-    defaultPath: 'deployerx-command-templates.json',
-    filters: [{ name: 'JSON', extensions: ['json'] }]
-  });
+  if (account) {
+    return {
+      canceled: false,
+      projectCount: count,
+      skippedProjectDuplicateCount: stats.skipped,
+      replacedProjectDuplicateCount: stats.replaced,
+      projects
+    };
+  }
+  return { canceled: false, count, skippedDuplicateCount: stats.skipped, replacedDuplicateCount: stats.replaced, projects };
+}
 
-  if (result.canceled || !result.filePath) return { canceled: true };
-
-  const payload = {
-    app: 'DeployerX',
-    type: 'command-templates',
-    exportedAt: nowIso(),
-    templates: templates.map(normalizeStoredTemplate)
-  };
-
-  await fs.writeFile(result.filePath, JSON.stringify(payload, null, 2));
-  return { canceled: false, count: payload.templates.length };
-});
-
-ipcMain.handle('templates:import', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Import Command Templates',
-    properties: ['openFile'],
-    filters: [{ name: 'JSON', extensions: ['json'] }]
-  });
-
-  if (result.canceled || !result.filePaths.length) return { canceled: true };
-
-  const importedTemplates = readTemplateImportFile(await fs.readFile(result.filePaths[0], 'utf8'));
-  if (!importedTemplates.length) throw new Error('No command templates were found in that file.');
-
-  const data = await readCurrentStore();
-  const mergedTemplates = await mergeImportsByName(
-    stripBuiltInTemplates(Array.isArray(data.templates) ? data.templates.map(normalizeStoredTemplate) : []),
-    importedTemplates,
-    'template',
-    normalizeStoredTemplate
-  );
-  const templates = mergedTemplates.items;
-
-  data.templates = templates;
-  await writeCurrentStore(data);
-  return {
-    canceled: false,
-    count: mergedTemplates.stats.added + mergedTemplates.stats.replaced,
-    skippedDuplicateCount: mergedTemplates.stats.skipped,
-    replacedDuplicateCount: mergedTemplates.stats.replaced,
-    templates
-  };
-});
+ipcMain.handle('projects:export', (_event, projectIds, includeGroups) => exportServerFile('projects', projectIds, includeGroups));
+ipcMain.handle('projects:import', () => importServerFile('projects'));
+ipcMain.handle('account:export', () => exportServerFile('account'));
+ipcMain.handle('account:import', () => importServerFile('account'));
 
 ipcMain.handle('dialog:select-key', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Select SSH Private Key',
+    title: 'Select SSH private key',
     properties: ['openFile']
   });
 
@@ -8760,7 +6764,7 @@ ipcMain.handle('dialog:select-key', async () => {
 
 ipcMain.handle('dialog:select-upload', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Select File to Upload',
+    title: 'Select file to upload',
     properties: ['openFile']
   });
 
@@ -8770,7 +6774,7 @@ ipcMain.handle('dialog:select-upload', async () => {
 
 ipcMain.handle('dialog:select-ftp-upload', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Select FTP Upload File',
+    title: 'Select file to upload',
     properties: ['openFile']
   });
 
@@ -8780,7 +6784,7 @@ ipcMain.handle('dialog:select-ftp-upload', async () => {
 
 ipcMain.handle('dialog:select-local-folder', async (_event, defaultPath = '') => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Select Local Folder',
+    title: 'Choose local folder',
     defaultPath: String(defaultPath || '').trim() || undefined,
     properties: ['openDirectory', 'createDirectory']
   });
@@ -8791,7 +6795,7 @@ ipcMain.handle('dialog:select-local-folder', async (_event, defaultPath = '') =>
 
 ipcMain.handle('dialog:select-ftp-download', async (_event, defaultName = 'download') => {
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Save FTP Download',
+    title: 'Save download',
     defaultPath: String(defaultName || 'download')
   });
 
@@ -8801,7 +6805,7 @@ ipcMain.handle('dialog:select-ftp-download', async (_event, defaultName = 'downl
 
 ipcMain.handle('dialog:select-terminal-download', async (_event, defaultName = 'download') => {
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Save Server File',
+    title: 'Save remote file',
     defaultPath: String(defaultName || 'download')
   });
 
@@ -8834,7 +6838,7 @@ ipcMain.handle('server-monitoring:start', async (_event, payload = {}) => {
   const member = await ensureActiveWorkspacePermission('server.view');
   const project = payload.project || {};
   ensureWorkspaceServerAllowed(member, project.id);
-  if (['vnc', 'rdp'].includes(project.serverType)) throw new Error('Real-time monitoring currently requires an SSH-capable server.');
+  if (['vnc', 'rdp'].includes(project.serverType)) throw new Error('Live metrics require a host with SSH access.');
   const validationError = validateConnectionProject(project, { requireSsh: true });
   if (validationError) throw new Error(validationError);
   const sessionId = String(payload.sessionId || `${Date.now()}-${crypto.randomUUID()}`);
@@ -8970,13 +6974,20 @@ ipcMain.handle('ftp:connect', async (_event, payload) => {
 
 ipcMain.handle('ftp:list', async (_event, payload) => listFtpDirectory(payload.sessionId, payload.path));
 
-ipcMain.handle('ftp:upload', async (_event, payload) => uploadFtpFile(payload.sessionId, payload.localPath, payload.remoteDirectory));
+ipcMain.handle('ftp:upload', (event, payload) => runFileTransfer(event.sender, payload,
+  (session, transfer) => uploadFtpFile(session, payload.localPath, payload.remoteDirectory, transfer)));
+
+ipcMain.handle('ftp:cancel-transfer', (event, transferId) => {
+  const job = activeFileTransfers.get(transferId);
+  if (!job || job.sender !== event.sender) return false;
+  job.cancel();
+  return true;
+});
 
 ipcMain.handle('ftp:download', async (_event, payload) => downloadFtpFile(payload.sessionId, payload.remotePath, payload.localPath));
 
-ipcMain.handle('ftp:download-to-directory', async (_event, payload) =>
-  downloadFtpEntryToDirectory(payload.sessionId, payload.entry, payload.localDirectory)
-);
+ipcMain.handle('ftp:download-to-directory', (event, payload) => runFileTransfer(event.sender, payload,
+  (session, transfer) => downloadFtpEntryToDirectory(session, payload.entry, payload.localDirectory, transfer)));
 
 ipcMain.handle('ftp:open', async (_event, payload) => openFtpEntry(payload.sessionId, payload.entry));
 

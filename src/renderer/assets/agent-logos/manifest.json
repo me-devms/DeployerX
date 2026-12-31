@@ -1,0 +1,11 @@
+{
+  "codex": "codex.png",
+  "claude": "claude-code.svg",
+  "claude-code": "claude-code.svg",
+  "gemini": "gemini.png",
+  "opencode": "opencode.svg",
+  "cursor": "cursor.svg",
+  "windsurf": "windsurf.svg",
+  "cline": "cline.svg",
+  "vscode": "vscode.svg"
+}

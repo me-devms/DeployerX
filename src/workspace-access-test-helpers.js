@@ -13,7 +13,9 @@ function mainFunction(name) {
 function accessHarness(overrides = {}) {
   const handlers = new Map();
   const context = vm.createContext({
-    ...permissions, URLSearchParams,
+    localMode: false, localService: null, enablingLocal: false, offlineWrites: 0,
+    ...permissions, ...require('./google-workspace-access'), URLSearchParams,
+    emailAddress: require('./local-workspaces').emailAddress,
     nowIso: () => new Date().toISOString(),
     readSettings: async () => ({ mode: 'cloud', activeTeamId: 'workspace' }),
     requireAuthSession: async () => ({ uid: 'owner' }),
@@ -23,12 +25,14 @@ function accessHarness(overrides = {}) {
     ...overrides
   });
   for (const name of ['normalizeWorkspaceRole', 'toFirestoreValue', 'fromFirestoreValue',
+    'emailKey', 'needsEmailVerification', 'inviteInboxPath', 'normalizeInviteInboxDocument', 'queryPendingInvites',
     'toFirestoreDocument', 'fromFirestoreDocument', 'firestorePreconditionQuery', 'patchDoc',
-    'currentMember', 'ensureTeamPermission', 'ensureActiveWorkspacePermission',
+    'currentMember', 'ensureTeamPermission', 'ensureActiveWorkspacePermission', 'ensureCanAssignWorkspaceAccess',
+    'workspaceInvitations', 'commitCloudInvitations',
     'workspaceAccessForStorage', 'ensureWorkspaceServerAllowed', 'ensureWorkspaceCommandsAllowed']) {
     vm.runInContext(mainFunction(name), context);
   }
-  for (const name of ['auth:changePassword', 'teams:updateMember', 'teams:removeMember', 'projects:save', 'projects:delete',
+  for (const name of ['auth:changePassword', 'teams:incomingInvites', 'teams:invite', 'teams:acceptInvite', 'teams:revokeInvite', 'teams:updateMember', 'teams:removeMember', 'projects:list', 'projects:save', 'projects:delete',
     'terminal:start', 'ftp:connect', 'workspace:commands:validate']) {
     const start = source.indexOf(`ipcMain.handle('${name}'`);
     const end = source.indexOf('\n});', start) + 4;

@@ -9,13 +9,12 @@ function stubSource() {
       getSetup: { setupComplete: true, mode: 'offline', firebase: null },
       getAppMetadata: { version: '0.2.4' },
       getUpdateState: {},
-      listProjects: { projects: [], templates: [] }
+      listProjects: { projects: [] }
     };
     const eventMethods = new Set([
       'onAppUpdateEvent', 'onTerminalEvent', 'onMcpTerminalEvent',
       'onServerMonitoringEvent', 'onRdpEvent', 'onVncEvent', 'onVncFullscreenChanged',
-      'onServerMonitoringFullscreenChanged',
-      'onDatabaseManagerEvent'
+      'onServerMonitoringFullscreenChanged'
     ]);
     window.deployerx = new Proxy({}, {
       get(_target, property) {
@@ -35,14 +34,13 @@ function stubSource() {
 
 async function prepareHtml(outputDirectory) {
   let html = await fs.readFile(path.join(__dirname, 'index.html'), 'utf8');
-  html = html.replace('./styles.css', pathToFileURL(path.join(__dirname, 'styles.css')).href);
+  html = html.replace(/(src|href)="\.\/([\w.-]+\.(?:css|js))"/g, (_match, attr, file) =>
+    `${attr}="${pathToFileURL(path.join(__dirname, file)).href}"`);
   html = html.replaceAll('../../assets/deployerx-logo.png', pathToFileURL(path.join(__dirname, '..', '..', 'assets', 'deployerx-logo.png')).href);
   html = html.replaceAll('assets/everythingx-logo-transparent.png', pathToFileURL(path.join(__dirname, 'assets', 'everythingx-logo-transparent.png')).href);
   html = html.replaceAll('../../node_modules/', pathToFileURL(path.join(__dirname, '..', '..', 'node_modules')).href + '/');
-  html = html.replaceAll('../database-manager/', pathToFileURL(path.join(__dirname, '..', 'database-manager')).href + '/');
-  html = html.replace('./renderer.js', pathToFileURL(path.join(__dirname, 'renderer.js')).href);
+  html = html.replace('<script src=', '<script src="./deployerx-test-stub.js"></script><script src=');
   await fs.writeFile(path.join(outputDirectory, 'deployerx-test-stub.js'), stubSource(), 'utf8');
-  html = html.replace('</head>', '<script src="./deployerx-test-stub.js"></script></head>');
   const htmlPath = path.join(outputDirectory, 'settings-runtime.html');
   await fs.writeFile(htmlPath, html, 'utf8');
   return htmlPath;
@@ -66,7 +64,8 @@ async function main() {
     await browserWindow.loadFile(htmlPath);
     await new Promise((resolve) => setTimeout(resolve, 500));
     const result = await browserWindow.webContents.executeJavaScript(`(() => {
-      document.getElementById('teamButton')?.click();
+      document.getElementById('topProfileButton').click();
+      document.getElementById('accountSettings').click();
       const parentChain = (element) => {
         const chain = [];
         for (let current = element; current && chain.length < 8; current = current.parentElement) {
@@ -101,7 +100,7 @@ async function main() {
         };
       };
       return {
-        theme: inspect('theme'),
+        notifications: inspect('notifications'),
         about: inspect('about'),
         contentChildren: [...document.querySelector('.settings-content')?.children || []].map((element) => element.id || element.dataset.settingsPanel || element.className),
         integrationParent: parentChain(document.getElementById('settingsIntegrationsPanel'))

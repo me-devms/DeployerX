@@ -196,6 +196,7 @@ async function connectRdpTransportAttempt(endpoint, x224Request, timeoutMs, sign
     }
     socket = tls.connect({
       socket: tcp, servername: net.isIP(endpoint.host) ? undefined : endpoint.host,
+      // Allow a private CA only after explicit verification in verifyPeer, before CredSSP.
       rejectUnauthorized: false, ...tlsOptions
     });
     await new Promise((resolve, reject) => {
@@ -228,9 +229,28 @@ async function connectRdpTransport(endpoint, x224Request, timeoutMs, signal) {
 }
 
 class RdpSessionManager extends RemoteSessionManager {
-  constructor({ onEvent = () => {}, connectTimeoutMs = 20000 } = {}) {
+  constructor({ onEvent = () => {}, connectTimeoutMs = 20000, verifyCertificate } = {}) {
     super('rdp', onEvent);
     this.connectTimeoutMs = connectTimeoutMs;
+    this.verifyCertificate = verifyCertificate;
+    this.trusted = new Map();
+  }
+
+  async verifyPeer(socket, endpoint, destination, signal) {
+    const cert = socket.getPeerCertificate();
+    const fingerprint = cert.fingerprint256;
+    if (!fingerprint) throw new Error('Missing RDP certificate fingerprint.');
+    const previous = this.trusted.get(destination);
+    if (previous === fingerprint) return;
+    const identityError = tls.checkServerIdentity(endpoint.host, cert);
+    if (!previous && socket.authorized && !identityError) return;
+    const reason = identityError?.message || socket.authorizationError || 'The previously trusted certificate has changed.';
+    if (!await this.verifyCertificate?.({ destination, fingerprint, reason, changed: Boolean(previous) }, signal)) {
+      throw new Error('RDP certificate was not trusted.');
+    }
+    signal.throwIfAborted();
+    if (socket.destroyed) throw new Error('RDP disconnected during certificate verification.');
+    this.trusted.set(destination, fingerprint);
   }
 
   async start({ projectId, rdp } = {}) {
@@ -250,6 +270,7 @@ class RdpSessionManager extends RemoteSessionManager {
             throw new Error('The RDP proxy rejected an unexpected destination.');
           }
           transport = await connectRdpTransport(endpoint, request.x224Request, this.connectTimeoutMs, signal);
+          await this.verifyPeer(transport.tlsSocket, endpoint, destination, signal);
           signal.throwIfAborted();
           client.send(buildRdcCleanPathResponse(destination, transport.x224Response, transport.certificates));
           relayTransport(client, transport.tlsSocket, 'RDP', onError);

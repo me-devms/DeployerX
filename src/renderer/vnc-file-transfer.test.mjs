@@ -95,7 +95,7 @@ test('cancellation finishes the temporary upload without publishing a partial de
   await assert.rejects(transfer.upload('/C:/a.bin', new File([new Uint8Array(CHUNK_SIZE + 1)], 'a.bin'), (done) => {
     if (done) transfer.cancel();
   }), /cancelled.*Incomplete upload/);
-  assert.deepEqual(ids, [6, 8, 10]);
+  assert.deepEqual(ids, [6, 8, 10, 19]);
 });
 
 test('downloads in bounded chunks and waits for disk writes before requesting more', async () => {
@@ -124,4 +124,32 @@ test('unsupported servers and concurrent operations fail without sending unsafe 
   await assert.rejects(transfer.list('/'), /current file operation/);
   receive(reply(3, block(uint32(0))));
   await pending;
+});
+
+test('rejects early EOF and extra bytes before saving a download', async () => {
+  for (const size of [100, 1]) {
+    const { transfer, socket, receive } = setup();
+    let blocks = 0;
+    const written = [];
+    socket.onRequest = data => {
+      const frame = data[3] === 12 ? reply(13) : blocks++ === 0
+        ? reply(15, block(new Uint8Array([1, 2]))) : reply(16, new Uint8Array(9));
+      queueMicrotask(() => receive(frame));
+    };
+    await assert.rejects(transfer.download('/C:/test', size, bytes => written.push(bytes), () => {}), /Incomplete|size changed/);
+    assert.equal(written.length, size === 1 ? 0 : 1);
+  }
+});
+
+test('uses negotiated directory creation and never removes a user destination', async () => {
+  const { transfer, socket, receive } = setup();
+  socket.onRequest = data => queueMicrotask(() => receive(reply(data[3] + 1)));
+  await transfer.mkdir('/C:/test');
+  assert.equal(socket.requests[0][3], 17);
+  transfer.capabilities.delete(0xfc000111);
+  assert.throws(() => transfer.mkdir('/C:/missing'), /folder creation/);
+  await assert.rejects(transfer.upload('/C:/keep.txt', new File(['a'], 'keep.txt'), () => transfer.cancel()), /removed/);
+  const last = socket.requests.at(-1);
+  assert.equal(last[3], 19);
+  assert.match(new TextDecoder().decode(last.slice(8)), /keep\.txt\.deployerx-.*\.part/);
 });

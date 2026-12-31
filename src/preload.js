@@ -1,40 +1,39 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const DATABASE_MANAGER_IPC_VERSION = 1;
-const DATABASE_MANAGER_EVENT_VERSION = 1;
-
-// Sandboxed Electron preloads cannot require local application modules.
-
-function unwrapDatabaseManagerIpc(response) {
-  if (!response || response.databaseManagerIpcVersion !== DATABASE_MANAGER_IPC_VERSION || typeof response.ok !== 'boolean') {
-    const error = new Error('The Database Manager returned an unsupported response.');
-    error.code = 'DATABASE_MANAGER_IPC_RESPONSE_INVALID';
-    throw error;
-  }
-  if (response.ok) return response.value;
-  const error = new Error(String(response.error?.safeMessage || 'The Database Manager operation failed.'));
-  error.code = String(response.error?.code || 'DATABASE_MANAGER_OPERATION_FAILED');
-  error.category = String(response.error?.category || 'database-manager');
-  error.retryable = Boolean(response.error?.retryable);
-  error.details = response.error?.details && typeof response.error.details === 'object' ? response.error.details : {};
-  throw error;
-}
-
-async function invokeDatabaseManager(channel, ...args) {
-  return unwrapDatabaseManagerIpc(await ipcRenderer.invoke(channel, ...args));
-}
-
 contextBridge.exposeInMainWorld('deployerx', {
-  listDatabaseCredentials: () => invokeDatabaseManager('database-manager:credentials:list'),
   getAppMetadata: () => ipcRenderer.invoke('app:metadata'),
   readClipboard: () => ipcRenderer.sendSync('clipboard:read-sync'),
   writeClipboard: (text) => ipcRenderer.sendSync('clipboard:write-sync', String(text ?? '')),
   getUpdateState: () => ipcRenderer.invoke('app:update-state'),
   checkForUpdates: () => ipcRenderer.invoke('app:update-check'),
+  downloadUpdate: () => ipcRenderer.invoke('app:update-download'),
   openReleasesPage: () => ipcRenderer.invoke('app:update-open-releases'),
   openExternalUrl: (url) => ipcRenderer.invoke('app:open-external-url', String(url || '')),
   installUpdate: () => ipcRenderer.invoke('app:update-install'),
   getSetup: () => ipcRenderer.invoke('setup:get'),
+  enableLocalAccounts: payload => ipcRenderer.invoke('local:enable', payload),
+  setWorkspacePreference: payload => ipcRenderer.invoke('workspace:preferences:set', payload),
+  openLocalWindow: () => ipcRenderer.invoke('local:window'),
+  setWorkspaceSharing: payload => ipcRenderer.invoke('sharing:toggle', payload),
+  setMemberEmailAccess: payload => ipcRenderer.invoke('sharing:member', payload),
+  requestWorkspaceCode: origin => ipcRenderer.invoke('sharing:code', { origin }),
+  linkWorkspace: payload => ipcRenderer.invoke('sharing:link', payload),
+  reconnectWorkspaces: () => ipcRenderer.invoke('sharing:retry'),
+  forgetWorkspaceHost: origin => ipcRenderer.invoke('sharing:forget', { origin }),
+  resendWorkspaceInvite: payload => ipcRenderer.invoke('sharing:resend', payload),
+  openLanWindow: () => ipcRenderer.invoke('lan:open'),
+  lanStatus: () => ipcRenderer.invoke('lan:status'),
+  startLan: payload => ipcRenderer.invoke('lan:start', payload),
+  stopLan: () => ipcRenderer.invoke('lan:stop'),
+  connectLan: link => ipcRenderer.invoke('lan:connect', link),
+  onLanChange: callback => { ipcRenderer.on('lan:changed', () => callback()); },
+  localPresence: () => ipcRenderer.invoke('local:presence'),
+  renameTeam: payload => ipcRenderer.invoke('teams:rename', payload),
+  composeTeamInvite: payload => ipcRenderer.invoke('teams:composeInvite', payload),
+  runSavedCommand: payload => ipcRenderer.invoke('workspace:commands:run', payload),
+  onLocalPresence: callback => { ipcRenderer.on('local:presence', (_event, people) => callback(people)); },
+  onLocalChange: callback => { ipcRenderer.on('local:changed', () => callback()); },
+  onLocalSignOut: callback => { ipcRenderer.on('local:signed-out', () => callback()); },
   getTheme: () => ipcRenderer.sendSync('theme:get-sync'),
   setTheme: (themeId) => ipcRenderer.invoke('theme:set', themeId),
   getMcpIntegration: () => ipcRenderer.invoke('mcp-integration:get'),
@@ -53,11 +52,13 @@ contextBridge.exposeInMainWorld('deployerx', {
   loginWithGoogle: () => ipcRenderer.invoke('auth:google'),
   cancelGoogleLogin: () => ipcRenderer.invoke('auth:google-cancel'),
   forgotPassword: (payload) => ipcRenderer.invoke('auth:forgotPassword', payload),
+  updateProfile: (payload) => ipcRenderer.invoke('auth:updateProfile', payload),
   changePassword: (payload) => ipcRenderer.invoke('auth:changePassword', payload),
   resendVerification: () => ipcRenderer.invoke('auth:resendVerification'),
   logout: () => ipcRenderer.invoke('auth:logout'),
   authSession: () => ipcRenderer.invoke('auth:session'),
   listTeams: () => ipcRenderer.invoke('teams:list'),
+  listIncomingInvites: () => ipcRenderer.invoke('teams:incomingInvites'),
   createTeam: (payload) => ipcRenderer.invoke('teams:create', payload),
   switchTeam: (teamId) => ipcRenderer.invoke('teams:switch', teamId),
   inviteTeamMember: (payload) => ipcRenderer.invoke('teams:invite', payload),
@@ -72,15 +73,18 @@ contextBridge.exposeInMainWorld('deployerx', {
   listProjects: () => ipcRenderer.invoke('projects:list'),
   saveProject: (project) => ipcRenderer.invoke('projects:save', project),
   deleteProject: (id) => ipcRenderer.invoke('projects:delete', id),
-  exportProjects: (projectIds) => ipcRenderer.invoke('projects:export', projectIds),
+  exportProjects: (projectIds, includeGroups = true) => ipcRenderer.invoke('projects:export', projectIds, includeGroups),
   importProjects: () => ipcRenderer.invoke('projects:import'),
   listWindowsVpnProfiles: () => ipcRenderer.invoke('network:vpn-profiles:list'),
   startRdp: (payload) => ipcRenderer.invoke('rdp:start', payload),
-  rdpFiles: Object.fromEntries(['local', 'read', 'release', 'version', 'begin', 'append', 'publish', 'cancel'].map(name =>
+  rdpFiles: Object.fromEntries(['local', 'content', 'write-content', 'drag', 'read', 'release', 'version', 'begin', 'append', 'publish', 'cancel'].map(name =>
     [name, (sessionId, ...args) => ipcRenderer.invoke('rdp:files-' + name, sessionId, ...args)])),
   stopRdp: (sessionId) => ipcRenderer.invoke('rdp:stop', sessionId),
+  vncClipboard: Object.fromEntries(['version', 'begin', 'append', 'publish', 'cancel', 'drag'].map(name =>
+    [name, (sessionId, ...args) => ipcRenderer.invoke('vnc:files-' + name, sessionId, ...args)])),
   startVnc: (payload) => ipcRenderer.invoke('vnc:start', payload),
   stopVnc: (sessionId) => ipcRenderer.invoke('vnc:stop', sessionId),
+  setRdpKeyboardFocus: (enabled) => ipcRenderer.send('rdp:keyboard-focus', Boolean(enabled)),
   setVncKeyboardFocus: (enabled) => ipcRenderer.send('vnc:keyboard-focus', Boolean(enabled)),
   openVncDownload: (name) => ipcRenderer.invoke('vnc:download-open', name),
   readVncFile: (id, offset, length) => ipcRenderer.invoke('vnc:file-read', id, offset, length),
@@ -97,68 +101,10 @@ contextBridge.exposeInMainWorld('deployerx', {
     ipcRenderer.on('vnc:keyboard-error', handler);
     return () => ipcRenderer.removeListener('vnc:keyboard-error', handler);
   },
-  setVncFullscreen: (payload) => ipcRenderer.invoke('vnc:fullscreen', payload),
+  setVncFullscreen: (payload) => ipcRenderer.invoke(payload?.protocol === 'rdp' ? 'rdp:fullscreen' : 'vnc:fullscreen', payload),
   setServerMonitoringFullscreen: (payload) => ipcRenderer.invoke('server-monitoring:fullscreen', payload),
   exportAccount: () => ipcRenderer.invoke('account:export'),
   importAccount: () => ipcRenderer.invoke('account:import'),
-  listDatabaseProfiles: (options = {}) => invokeDatabaseManager('database-manager:profiles:list', options),
-  getDatabaseProfile: (id) => invokeDatabaseManager('database-manager:profiles:get', { id }),
-  createDatabaseProfile: (payload) => invokeDatabaseManager('database-manager:profiles:create', payload),
-  updateDatabaseProfile: (id, revision, profile, cloudRevision = null) => invokeDatabaseManager('database-manager:profiles:update', { id, revision, profile, cloudRevision }),
-  deleteDatabaseProfile: (id, revision, cloudRevision = null) => invokeDatabaseManager('database-manager:profiles:delete', { id, revision, cloudRevision }),
-  resolveDatabaseProfileCloudConflict: (id, strategy) => invokeDatabaseManager('database-manager:profiles:resolve-cloud-conflict', { id, strategy }),
-  testDatabaseProfile: (id) => invokeDatabaseManager('database-manager:connections:test', { id }),
-  openDatabaseConnection: (id) => invokeDatabaseManager('database-manager:connections:open', { id }),
-  closeDatabaseConnection: (id) => invokeDatabaseManager('database-manager:connections:close', { id }),
-  openDatabaseAccess: (profileId) => invokeDatabaseManager('database-manager:access:open', { profileId }),
-  getDatabaseConnectionStatus: (id) => invokeDatabaseManager('database-manager:connections:status', { id }),
-  listDatabaseConnectionStatuses: () => invokeDatabaseManager('database-manager:connections:list-status'),
-  bindDatabaseProfileLocalResource: (id) => invokeDatabaseManager('database-manager:local-resources:bind', { id }),
-  executeDatabaseQuery: (payload) => invokeDatabaseManager('database-manager:queries:execute', payload),
-  cancelDatabaseQuery: (requestId) => invokeDatabaseManager('database-manager:queries:cancel', { requestId }),
-  explainDatabaseQuery: (payload) => invokeDatabaseManager('database-manager:explain:execute', payload),
-  cancelDatabaseExplain: (requestId) => invokeDatabaseManager('database-manager:explain:cancel', { requestId }),
-  executeDatabaseTransfer: (payload) => invokeDatabaseManager('database-manager:transfer:execute', payload),
-  mutateDatabaseRows: (payload) => invokeDatabaseManager('database-manager:rows:mutate', payload),
-  loadDatabaseSchema: (payload) => invokeDatabaseManager('database-manager:schema:load', payload),
-  cancelDatabaseSchema: (requestId) => invokeDatabaseManager('database-manager:schema:cancel', { requestId }),
-  getDatabaseSchemaCapabilities: (profileId) => invokeDatabaseManager('database-manager:schema:capabilities', { profileId }),
-  executeDatabaseSchemaAction: (payload) => invokeDatabaseManager('database-manager:schema:execute', payload),
-  getDatabasePrincipalCapabilities: (profileId) => invokeDatabaseManager('database-manager:principals:capabilities', { profileId }),
-  listDatabasePrincipals: (profileId) => invokeDatabaseManager('database-manager:principals:list', { profileId }),
-  inspectDatabasePrincipal: (payload) => invokeDatabaseManager('database-manager:principals:inspect', payload),
-  executeDatabasePrincipalAction: (payload) => invokeDatabaseManager('database-manager:principals:execute', payload),
-  listDatabaseSavedQueries: (options = {}) => invokeDatabaseManager('database-manager:saved-queries:list', options),
-  createDatabaseSavedQuery: (payload) => invokeDatabaseManager('database-manager:saved-queries:create', payload),
-  updateDatabaseSavedQuery: (id, revision, savedQuery) => invokeDatabaseManager('database-manager:saved-queries:update', { id, revision, savedQuery }),
-  deleteDatabaseSavedQuery: (id, revision) => invokeDatabaseManager('database-manager:saved-queries:delete', { id, revision }),
-  listDatabaseQueryHistory: (options = {}) => invokeDatabaseManager('database-manager:history:list', options),
-  clearDatabaseQueryHistory: (options = {}) => invokeDatabaseManager('database-manager:history:clear', options),
-  listDatabaseNotebooks: (options = {}) => invokeDatabaseManager('database-manager:notebooks:list', options),
-  getDatabaseNotebook: (id) => invokeDatabaseManager('database-manager:notebooks:get', { id }),
-  createDatabaseNotebook: (payload) => invokeDatabaseManager('database-manager:notebooks:create', payload),
-  updateDatabaseNotebook: (id, revision, notebook) => invokeDatabaseManager('database-manager:notebooks:update', { id, revision, notebook }),
-  deleteDatabaseNotebook: (id, revision) => invokeDatabaseManager('database-manager:notebooks:delete', { id, revision }),
-  listDatabaseTasks: (options = {}) => invokeDatabaseManager('database-manager:tasks:list', options),
-  getDatabaseTask: (id) => invokeDatabaseManager('database-manager:tasks:get', { id }),
-  cancelDatabaseTask: (id) => invokeDatabaseManager('database-manager:tasks:cancel', { id }),
-  listDatabaseOperationalLogs: (options = {}) => invokeDatabaseManager('database-manager:logs:list', options),
-  serializeDatabaseQueryResults: (payload) => invokeDatabaseManager('database-manager:results:serialize', payload),
-  exportDatabaseQueryResults: (payload) => invokeDatabaseManager('database-manager:results:export', payload),
-  exportDatabaseQuery: (payload) => invokeDatabaseManager('database-manager:results:export-query', payload),
-  cancelDatabaseQueryExport: (requestId) => invokeDatabaseManager('database-manager:results:cancel-export', { requestId }),
-  listDatabasePlugins: () => invokeDatabaseManager('database-manager:plugins:list'),
-  refreshDatabasePlugins: () => invokeDatabaseManager('database-manager:plugins:refresh'),
-  recheckDatabasePluginRequirements: () => invokeDatabaseManager('database-manager:plugins:requirements:refresh'),
-  installDatabasePlugin: (pluginId, version) => invokeDatabaseManager('database-manager:plugins:install', { pluginId, version }),
-  checkDatabasePluginHealth: (pluginId) => invokeDatabaseManager('database-manager:plugins:health', { pluginId }),
-  enableDatabasePlugin: (pluginId) => invokeDatabaseManager('database-manager:plugins:enable', { pluginId }),
-  disableDatabasePlugin: (pluginId) => invokeDatabaseManager('database-manager:plugins:disable', { pluginId }),
-  removeDatabasePlugin: (pluginId) => invokeDatabaseManager('database-manager:plugins:remove', { pluginId }),
-  saveTemplate: (template) => ipcRenderer.invoke('templates:save', template),
-  deleteTemplate: (id) => ipcRenderer.invoke('templates:delete', id),
-  exportTemplates: (templateIds) => ipcRenderer.invoke('templates:export', templateIds),
-  importTemplates: () => ipcRenderer.invoke('templates:import'),
   selectKey: () => ipcRenderer.invoke('dialog:select-key'),
   selectUpload: () => ipcRenderer.invoke('dialog:select-upload'),
   selectFtpUpload: () => ipcRenderer.invoke('dialog:select-ftp-upload'),
@@ -201,6 +147,12 @@ contextBridge.exposeInMainWorld('deployerx', {
   localMkdir: (payload) => ipcRenderer.invoke('local:mkdir', payload),
   localRename: (payload) => ipcRenderer.invoke('local:rename', payload),
   localDelete: (payload) => ipcRenderer.invoke('local:delete', payload),
+  cancelFileTransfer: (transferId) => ipcRenderer.invoke('ftp:cancel-transfer', transferId),
+  onFileTransferProgress: (callback) => {
+    const handler = (_event, message) => callback(message);
+    ipcRenderer.on('ftp:progress', handler);
+    return () => ipcRenderer.removeListener('ftp:progress', handler);
+  },
   ftpConnect: (payload) => ipcRenderer.invoke('ftp:connect', payload),
   ftpList: (payload) => ipcRenderer.invoke('ftp:list', payload),
   ftpUpload: (payload) => ipcRenderer.invoke('ftp:upload', payload),
@@ -214,6 +166,12 @@ contextBridge.exposeInMainWorld('deployerx', {
   ftpDisconnect: (sessionId) => ipcRenderer.invoke('ftp:disconnect', sessionId),
   emergencyStop: () => ipcRenderer.invoke('emergency:stop'),
   resolveConfirmation: (payload) => ipcRenderer.invoke('ui:confirm-response', payload),
+  resolveRdpCertificate: (payload) => ipcRenderer.invoke('rdp:confirm-certificate', payload),
+  onConfirmationExpired: (callback) => {
+    const handler = (_event, id) => callback(id);
+    ipcRenderer.on('ui:confirm-expired', handler);
+    return () => ipcRenderer.removeListener('ui:confirm-expired', handler);
+  },
   onConfirmationRequest: (callback) => {
     const handler = (_event, message) => callback(message);
     ipcRenderer.on('ui:confirm-request', handler);
@@ -263,13 +221,5 @@ contextBridge.exposeInMainWorld('deployerx', {
     const handler = (_event, enabled) => callback(Boolean(enabled));
     ipcRenderer.on('server-monitoring:fullscreen-changed', handler);
     return () => ipcRenderer.removeListener('server-monitoring:fullscreen-changed', handler);
-  },
-  onDatabaseManagerEvent: (callback) => {
-    if (typeof callback !== 'function') throw new TypeError('Database Manager event callback is invalid.');
-    const handler = (_event, message) => {
-      if (message?.databaseManagerEventVersion === DATABASE_MANAGER_EVENT_VERSION) callback(message);
-    };
-    ipcRenderer.on('database-manager:event', handler);
-    return () => ipcRenderer.removeListener('database-manager:event', handler);
-  },
+  }
 });

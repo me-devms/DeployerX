@@ -98,7 +98,8 @@ app.whenReady().then(async () => {
     const restored = await window.webContents.executeJavaScript(`(() => ({
       shellFullscreen: els.appShell.classList.contains('rdp-fullscreen'),
       topbarVisible: getComputedStyle(document.querySelector('.app-topbar')).display !== 'none',
-      sidebarVisible: getComputedStyle(document.querySelector('.sidebar')).display !== 'none',
+      singleWorkspace: !document.querySelector('.sidebar, #sidebarToggleButton')
+        && Math.abs(document.querySelector('.workspace').getBoundingClientRect().width - innerWidth) <= 1,
       projectHeaderVisible: getComputedStyle(els.projectView.querySelector('.view-header')).display !== 'none'
     }))()`);
     const passed = nativeFullscreenEntered
@@ -112,7 +113,7 @@ app.whenReady().then(async () => {
       && !window.isFullScreen()
       && !restored.shellFullscreen
       && restored.topbarVisible
-      && restored.sidebarVisible
+      && restored.singleWorkspace
       && restored.projectHeaderVisible;
 
     process.stdout.write(`${JSON.stringify({ ok: passed, nativeFullscreenEntered, layout, restored, lightPixelRatio })}\n`);

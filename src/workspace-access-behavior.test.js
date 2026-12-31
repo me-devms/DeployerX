@@ -68,7 +68,7 @@ test('each granted server operation works only on assigned servers', async () =>
   for (const [channel,payload] of [
     ['projects:delete','server-b'], ['terminal:start',{project:{id:'server-b'}}],
     ['workspace:commands:validate',{projectId:'server-b',commands:['uptime']}]
-  ]) await assert.rejects(() => f.call(channel,payload), /access to this server/);
+  ]) await assert.rejects(() => f.call(channel,payload), /access to this host/);
   assert.equal((await f.call('ftp:connect',{project:{id:'server-b'}})).ok,false);
   assert.equal(f.effects.length,count);
 });
@@ -106,14 +106,20 @@ test('saved-command restrictions reject exact blocked commands and allow permitt
 test('MCP command execution checks server scope before opening a connection', async () => {
   const f = fixture({permissions:['server.view','server.command.execute']});
   const reachedConnection = new Error('Authorized connection boundary reached');
+  const project = {id:'server-a'};
   Object.assign(f.context, {
     validateConnectionProject: () => '',
     isMcpAutostartMode: () => false,
+    requireAccess: require('./local-access').requireAccess,
+    mcpWorkspaceGeneration: 1,
+    mcpProjectScopes: new WeakMap([[project, 1]]),
     managedMcpSshConnection: async () => { throw reachedConnection; }
   });
   vm.runInContext(mainFunction('executeManagedMcpSshCommand'),f.context);
-  await assert.rejects(() => f.context.executeManagedMcpSshCommand({id:'server-a'},'uptime',1000), error => error === reachedConnection);
-  await assert.rejects(() => f.context.executeManagedMcpSshCommand({id:'server-b'},'uptime',1000), /access to this server/);
+  await assert.rejects(() => f.context.executeManagedMcpSshCommand(project,'uptime',1000), error => error === reachedConnection);
+  f.context.mcpWorkspaceGeneration++;
+  await assert.rejects(() => f.context.executeManagedMcpSshCommand(project,'uptime',1000), /workspace changed/);
+  await assert.rejects(() => f.context.executeManagedMcpSshCommand({id:'server-b'},'uptime',1000), /access to this host/);
 });
 
 test('delegated managers cannot expand permission, module, server, or command access', async () => {
@@ -199,9 +205,8 @@ test('scoped server catalog fetches only assigned IDs, including explicit empty 
   const context=vm.createContext({
     ensureActiveTeamUnlocked:async ()=>'workspace',
     getDoc:async segments=>{calls.push(segments.at(-1));return {id:segments.at(-1)};},
-    listCollection:async segments=>{assert.equal(segments.at(-1),'templates');return [];},
+    listCollection:async ()=>assert.fail('A scoped read must not list collections'),
     prepareCloudProjectForRead:project=>project,
-    prepareCloudTemplateForRead:template=>template,
     canReadWorkspaceProjectSecrets:()=>true,
     readCloudStore:async ()=>{throw new Error('Unexpected unscoped read');}
   });

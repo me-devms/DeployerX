@@ -208,7 +208,9 @@ Reuse existing semantic CSS variables instead of copying screenshot colors:
 | Status | `--success`, `--warning`, `--danger` |
 | Fonts and layout | `--font-sans`, `--font-mono` where available, `--app-header-height` |
 
-The application uses DM Sans. Preserve its existing typography hierarchy and SVG icon system. Reuse `.button`, `.icon-button`, `.field`, `.field-note`, `.modal`, and `.modal-card` before adding feature-specific rules.
+The desktop app uses Figtree. Preserve its typography hierarchy and SVG icons. Reuse `.button`, `.icon-button`, `.field`, and `.field-note` for controls.
+
+Use `confirmDangerousAction` for confirmation prompts. For a compact form or status dialog, set `data-prompt` on its card and supply a heading, optional details, fields, and action buttons. The shared component in `src/renderer/action-prompt.js` arranges the illustration, content and footer. Keep multi-step editors and history panels in their existing layouts. Run `node --test src/renderer/confirm-dialog.test.js` to check both themes.
 
 Common reference measurements: 8px action gaps; 12px scope/card gaps; 16px field gaps; 8px control/fieldset corners; 12px editor and selection-card corners. These are existing component values, not a requirement to rebuild the token architecture.
 
@@ -262,21 +264,22 @@ Do not run Python, development servers, or build commands for this workflow. Use
 
 ### Settings rollout reference
 
-The nine additional settings pages now opt into shared styling through `.settings-guide` in `index.html` and the shared settings section at the end of `styles.css`.
+The following settings pages use shared styling through `.settings-guide` in `index.html` and the shared settings section at the end of `styles.css`.
 
 | Page | Applied pattern |
 | --- | --- |
 | Groups | Full-height list card with saved server groups and a create action |
 | Workspace | Page-level create action, aligned details grid, separate danger section |
 | Backup & Restore | Grouped operation rows; account history opens in a dialog |
-| Templates | Compact list/editor headings, bounded scrolling, persistent editor footer |
 | Integrations | Consistent connection sections and expandable documentation |
-| Theme | Separate page header, compact Appearance heading, responsive selection cards |
+| Notifications | In-app notification controls and category preferences |
 | About | Consistent product, update, and company sections |
 
 `src/renderer/settings-ui.js` contains only presentation behavior for group tabs and history dialogs. Existing data operations stay in `renderer.js`. `scripts/check-settings-ui.cjs` renders current markup/styles with synthetic data in hidden, isolated Electron windows. It does not start the application backend or make network requests.
 
-Run `node scripts/check-settings-ui.cjs all` for the complete UI check, or replace `all` with a page key from the table (`backup` for Backup & Restore). Screenshots are written under the system temporary directory in `deployerx-settings-ui-preview`. The check covers three viewport widths, two themes, original control IDs, server groups, account history, form layouts, and theme selection. It is not an end-to-end test of live account actions.
+Run `node scripts/check-settings-ui.cjs all` for the complete UI check, or replace `all` with a page key from the table (`backup` for Backup & Restore). Screenshots are written under the system temporary directory in `deployerx-settings-ui-preview`. The check covers three viewport widths, both themes, settings control IDs, server groups, account history, and form layouts.
+
+The title bar switches between DeployerX Light and Dark. Connected SSH terminals show the font family and size controls in the terminal toolbar. Host layout is available in the Hosts view options.
 
 ### Reusable implementation request
 

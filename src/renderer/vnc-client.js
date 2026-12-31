@@ -1,3 +1,4 @@
+import { desktopPreferences, chordEvents, pasteChord } from './desktop-controls.mjs';
 import RFB from './vendor/novnc/core/rfb.js';
 import { resolveVncDisplays } from './vnc-display-layout.mjs';
 import { attachVncFiles } from './vnc-files-ui.mjs';
@@ -17,8 +18,12 @@ function securityFailureMessage(event) {
 }
 
 class VncClient {
-  constructor({ target, readClipboard, writeClipboard, onConnected, onEnded, onEscape, onDisplaysChanged, verifyServer, isActive = () => true }) {
+  constructor({ target, allowFiles = true, fileIO, preferencesKey, readClipboard, writeClipboard, onConnected, onEnded, onEscape, onDisplaysChanged, verifyServer, isActive = () => true }) {
     this.target = target;
+    this.allowFiles = allowFiles;
+    this.io = fileIO;
+    this.preferences = desktopPreferences(preferencesKey);
+    this.focusGeneration = 0;
     this.isActive = isActive;
     this.verifyServer = verifyServer;
     this.readClipboard = readClipboard;
@@ -84,7 +89,9 @@ class VncClient {
       }
     });
     rfb.addEventListener('clipboard', (event) => {
-      if (this.rfb !== rfb) return;
+      if (this.rfb !== rfb || !this.focused() || !this.preferences.receive) return;
+      this.focusGeneration++;
+      this.delivery = null;
       try {
         const text = event.detail?.text || '';
         this.lastClipboardText = text;
@@ -113,9 +120,8 @@ class VncClient {
       this.clearConnectionTimer();
       this.filePanel = attachVncFiles(this);
       this.connected = true;
-      this.syncKeyboardFocus();
-      this.syncLocalClipboard();
       this.onConnected?.();
+      this.syncKeyboardFocus();
     });
     rfb.addEventListener('disconnect', (event) => {
       if (this.rfb !== rfb) return;
@@ -137,10 +143,11 @@ class VncClient {
     this.visibilityObserver = new ResizeObserver(this.syncKeyboardFocus);
     this.visibilityObserver.observe(this.target);
     this.removeNativeKeyListener = window.deployerx?.onVncKey?.((key) => {
-      if (!this.rfb || (key.down && (!this.keyboardFocused || !this.isActive()))) return;
+      if (!this.rfb || (key.down && (!this.capture || !this.focused()))) return;
+      if (!key.down && !this.nativeKeys.has(key.code)) return;
       if (key.down) this.nativeKeys.set(key.code, key.keysym);
       else this.nativeKeys.delete(key.code);
-      this.rfb.sendKey(key.keysym, key.code, key.down);
+      this.rfb.sendNativeKey(key.keysym, key.code, key.down);
     });
     this.target.addEventListener('paste', this.handlePaste);
     this.target.addEventListener('mousedown', this.handleMouseDown, true);
@@ -154,67 +161,120 @@ class VncClient {
     }, VNC_HANDSHAKE_TIMEOUT_MS);
   }
 
-  handleKeyDown(event) {
-    const remoteFocused = this.isActive() && (this.target === document.activeElement || this.target.contains(document.activeElement));
-    const pasteShortcut = event.code === 'KeyV' && !event.altKey && !event.shiftKey &&
-      (event.ctrlKey || (event.metaKey && /Mac/.test(navigator.platform)));
-    if (remoteFocused && pasteShortcut) {
-      if (this.filePanel) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (!event.repeat && !this.pastePending) {
-          this.pastePending = true;
-          const rfb = this.rfb;
-          this.filePanel.pasteClipboard().then((handled) => {
-            if (handled || this.rfb !== rfb) return;
-            this.syncLocalClipboard();
-            rfb.sendPaste();
-          }).catch((error) => this.filePanel?.report(error)).finally(() => { this.pastePending = false; });
-        }
-        return;
-      }
-      this.syncLocalClipboard();
+  focused() {
+    return this.isActive() && document.hasFocus() &&
+      (this.target === document.activeElement || this.target.contains(document.activeElement));
+  }
+
+  settingsChanged() {
+    this.focusGeneration++;
+    this.rfb?.cancelClipboard();
+    this.delivery = null;
+    this.hasSyncedLocalClipboard = false;
+    this.filePanel?.settingsChanged();
+    this.syncKeyboardFocus();
+  }
+
+  sendChord(codes) {
+    if (!this.rfb) return;
+    const keys = {
+      ControlLeft: 0xffe3, ControlRight: 0xffe4, ShiftLeft: 0xffe1, ShiftRight: 0xffe2,
+      AltLeft: 0xffe9, AltRight: 0xffea, MetaLeft: 0xffeb, MetaRight: 0xffec,
+      Escape: 0xff1b, Delete: 0xffff, Insert: 0xff63, Tab: 0xff09, F4: 0xffc1, PrintScreen: 0xff61
+    };
+    const held = new Set([...this.rfb.heldKeys, ...this.nativeKeys.keys()]);
+    for (const [code, down] of chordEvents(codes, held)) {
+      const symbol = keys[code] || code.slice(3).toLowerCase().charCodeAt(0);
+      this.rfb.sendKey(symbol, code, down);
     }
-    if (!remoteFocused || event.key !== 'F12' || !event.ctrlKey || !event.altKey || !event.shiftKey || !this.onEscape?.()) return;
-    this.rfb?.releaseKeys();
+  }
+
+  handleKeyDown(event) {
+    if (!this.rfb || !this.isActive() || !this.target.contains(document.activeElement)) return;
+    const paste = pasteChord(event);
+    const exit = event.key === 'F12' && event.ctrlKey && event.altKey && event.shiftKey;
+    const secure = event.code === 'End' && event.ctrlKey && event.altKey;
+    const command = /Mac/.test(navigator.platform) && event.metaKey && !event.altKey && !event.shiftKey &&
+      ['KeyC', 'KeyX', 'KeyA', 'KeyZ', 'KeyF', 'KeyS'].includes(event.code);
+    if (!paste && !exit && !secure && !command) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (event.repeat) return;
+    if (exit) {
+      this.rfb.releaseKeys();
+      this.onEscape?.();
+    } else if (secure) this.sendChord(['ControlLeft', 'AltLeft', 'Delete']);
+    else if (command) this.sendChord(['ControlLeft', event.code]);
+    else if (!this.pastePending && this.filePanel) {
+      const generation = this.focusGeneration;
+      const rfb = this.rfb;
+      const valid = () => this.rfb === rfb && this.focused() && generation === this.focusGeneration;
+      this.pastePending = (async () => {
+        if (this.preferences.send) {
+          if (this.allowFiles && await this.filePanel.pasteClipboard(valid)) return;
+          if (!valid()) return;
+          if (!await this.syncLocalClipboard() || !valid()) {
+            if (valid() && !rfb.extendedClipboardText) throw new Error('This VNC server only accepts Latin-1. Use Type clipboard text for single-line Unicode input.');
+            if (valid()) throw new Error('VNC did not request the clipboard text. Check server clipboard settings and try again.');
+            return;
+          }
+        }
+        if (valid()) this.sendChord(paste);
+      })().catch(error => { if (valid()) this.filePanel?.report(error); })
+        .finally(() => { this.pastePending = null; });
+    }
   }
 
   syncKeyboardFocus() {
     const visible = this.isActive() && this.target.getClientRects().length > 0;
     this.filePanel?.setVisible(visible);
-    const focused = Boolean(this.connected && this.rfb && visible && document.hasFocus() &&
-      (this.target === document.activeElement || this.target.contains(document.activeElement)));
+    const focused = Boolean(this.connected && this.rfb && visible && this.focused());
     if (!focused && this.keyboardFocused) {
+      this.focusGeneration++;
       this.rfb?.releaseKeys();
+      this.rfb?.cancelClipboard();
+      this.delivery = null;
+      this.hasSyncedLocalClipboard = false;
       for (const [code, keysym] of this.nativeKeys) this.rfb?.sendKey(keysym, code, false);
       this.nativeKeys.clear();
     }
-    if (focused !== this.keyboardFocused) {
-      this.keyboardFocused = focused;
-      window.deployerx?.setVncKeyboardFocus?.(focused);
+    const capture = focused && this.preferences.capture;
+    if (this.capture !== capture) {
+      this.capture = capture;
+      window.deployerx?.setVncKeyboardFocus?.(capture);
     }
+    const entering = focused && !this.keyboardFocused;
+    this.keyboardFocused = focused;
+    if (entering) this.syncLocalClipboard();
   }
 
   syncLocalClipboard() {
-    if (!this.rfb || typeof this.readClipboard !== 'function') return;
+    if (!this.rfb || !this.focused() || !this.preferences.send || !this.readClipboard) return false;
     let text;
-    try { text = this.readClipboard(); } catch { return; }
-    if (typeof text !== 'string') return;
-    if (this.hasSyncedLocalClipboard && text === this.lastClipboardText) return;
+    try { text = this.readClipboard(); } catch { return false; }
+    if (typeof text !== 'string') return false;
+    if (!text) return true;
+    if (this.hasSyncedLocalClipboard && text === this.lastClipboardText) return this.delivery ?? true;
+    if (!this.rfb.extendedClipboardText && /[^\x00-\xff]/.test(text)) {
+      this.filePanel?.offerTyping(text);
+      return false;
+    }
     this.lastClipboardText = text;
     this.hasSyncedLocalClipboard = true;
-    this.rfb.clipboardPasteFrom(text);
+    const delivery = Promise.resolve(this.rfb.clipboardPasteFrom(text));
+    this.delivery = delivery;
+    delivery.then(ok => {
+      if (this.delivery !== delivery) return;
+      this.delivery = null;
+      if (!ok) this.hasSyncedLocalClipboard = false;
+    });
+    return delivery;
   }
 
   handlePaste(event) {
-    const text = event.clipboardData?.getData('text/plain') || '';
-    if (!text || !this.rfb) return;
-    if (this.hasSyncedLocalClipboard && text === this.lastClipboardText) return;
-    this.lastClipboardText = text;
-    this.hasSyncedLocalClipboard = true;
-    this.rfb.clipboardPasteFrom(text);
+    if (!this.focused()) return;
+    event.preventDefault();
+    this.syncLocalClipboard();
   }
 
   handleMouseDown(event) {
@@ -270,10 +330,14 @@ class VncClient {
   focus() {
     if (this.rfb) this.rfb.focus({ preventScroll: true });
     else this.target.focus({ preventScroll: true });
+    this.syncKeyboardFocus();
   }
 
   removeInputListeners() {
     this.connected = false;
+    this.focusGeneration++;
+    this.capture = false;
+    this.delivery = null;
     this.filePanel?.dispose();
     this.filePanel = null;
     this.visibilityObserver?.disconnect();

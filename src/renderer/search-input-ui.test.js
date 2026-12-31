@@ -5,7 +5,6 @@ const path = require('node:path');
 
 const rendererRoot = __dirname;
 const html = fs.readFileSync(path.join(rendererRoot, 'index.html'), 'utf8');
-const renderer = fs.readFileSync(path.join(rendererRoot, 'renderer.js'), 'utf8');
 const styles = fs.readFileSync(path.join(rendererRoot, 'styles.css'), 'utf8');
 
 const voidElements = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
@@ -36,9 +35,12 @@ function staticSearchInputs(source) {
 
 test('uses the shared search component for every renderer search input', () => {
   const inputs = staticSearchInputs(html);
-  assert.equal(inputs.length, 11);
+  assert.equal(inputs.length, 9);
+  assert.equal(inputs.filter(({ id }) => id === 'workspaceSearchInput').length, 1);
+  assert.ok(!inputs.some(({ id }) => id === 'serverSearch'));
+  assert.ok(inputs.some(({ id }) => id === 'workspaceMemberSearch'));
+  assert.ok(inputs.some(({ id }) => id === 'hostPickerSearch'));
   assert.deepEqual(inputs.filter((input) => !input.hasSharedWrapper), []);
-  assert.match(renderer, /class="database-plugin-search app-search"[^>]*>[\s\S]*?<input type="search"/);
 });
 
 test('keeps search visuals centralized and theme-safe', () => {

@@ -1,8 +1,10 @@
 const CHUNK = 65536;
 
 export class RdpFileClipboard {
-  constructor(io, invoke, report, notify) {
+  constructor(io, invoke, report, notify, canReceive = () => true, progress = () => {}) {
     this.io = io;
+    this.canReceive = canReceive;
+    this.progress = progress;
     this.invoke = invoke;
     this.report = report;
     this.notify = notify;
@@ -23,6 +25,7 @@ export class RdpFileClipboard {
       else pending.resolve(new Uint8Array(reply.data));
     });
     add('files_available_callback', (files, clipId) => {
+      if (!this.canReceive()) return;
       this.invalidate();
       const revision = this.revision;
       this.receiving = revision;
@@ -52,7 +55,8 @@ export class RdpFileClipboard {
 
   release(files) {
     if (files.length && files !== this.local && !Array.from(this.locks.values()).includes(files)) {
-      this.io.release(files.map(file => file.id)).catch(() => {});
+      const ids = files.filter(file => file.id).map(file => file.id);
+      if (ids.length) this.io.release(ids).catch(() => {});
     }
   }
 
@@ -62,13 +66,23 @@ export class RdpFileClipboard {
     if (files) this.release(files);
   }
 
-  async offer() {
+  cancel() {
+    this.invalidate();
+    const previous = this.local;
+    const held = new Set(this.locks.values());
+    this.locks.clear();
+    this.local = [];
+    held.add(previous);
+    for (const files of held) this.release(files);
+  }
+
+  async offer(dropped, valid = () => true) {
     const revision = this.revision;
-    if (this.receiving === revision) return true;
-    const { files = [], remote } = await this.io.local();
-    if (this.closed || this.revision !== revision) {
+    if (this.receiving === revision && !dropped) throw new Error('Wait for the remote clipboard download to finish.');
+    const { files = [], remote } = dropped ? { files: dropped } : await this.io.local();
+    if (this.closed || this.revision !== revision || !valid()) {
       this.release(files);
-      return true;
+      throw new Error('Clipboard changed during paste.');
     }
     if (remote) return true;
     const previous = this.local;
@@ -76,7 +90,16 @@ export class RdpFileClipboard {
     this.release(previous);
     if (!files.length) return false;
     this.invalidate();
-    await this.invoke('initiate_file_copy', files.map(({ name, size, lastModified }) => ({ name, size, lastModified })));
+    try {
+      await this.invoke('initiate_file_copy', files.map(({ name, size, lastModified, path, isDirectory }) =>
+        ({ name, size, lastModified, ...(path ? { path } : {}), ...(isDirectory ? { isDirectory: true } : {}) })));
+    } catch (error) {
+      if (this.local === files) {
+        this.local = [];
+        this.release(files);
+      }
+      throw error;
+    }
     return true;
   }
 
@@ -85,7 +108,7 @@ export class RdpFileClipboard {
     let failed = false;
     try {
       const file = (dataId == null ? this.local : this.locks.get(dataId))?.[index];
-      if (!file) throw new Error('Clipboard file is no longer available.');
+      if (!file || file.isDirectory) throw new Error('Clipboard file is no longer available.');
       if (flags === 1) {
         data = new Uint8Array(8);
         new DataView(data.buffer).setBigUint64(0, BigInt(file.size), true);
@@ -97,11 +120,17 @@ export class RdpFileClipboard {
         if (length > 16 * 1024 * 1024) throw new Error('Clipboard range exceeds the transport limit.');
         data = new Uint8Array(length);
         for (let offset = 0; offset < length;) {
-          const bytes = await this.io.read(file.id, position + offset, Math.min(CHUNK, length - offset));
+          const start = position + offset;
+          const count = Math.min(CHUNK, length - offset);
+          const bytes = file.file
+            ? new Uint8Array(await file.file.slice(start, start + count).arrayBuffer())
+            : await this.io.read(file.id, start, count);
+          if (this.closed || (dataId == null ? this.local : this.locks.get(dataId))?.[index] !== file) throw new Error('Transfer cancelled.');
           if (!bytes.length) throw new Error('Local clipboard file changed during transfer.');
           data.set(bytes, offset);
           offset += bytes.length;
         }
+        this.progress('Sending', file.name, position + length, file.size);
       }
     } catch { failed = true; data = new Uint8Array(0); }
     if (!this.closed) this.invoke('submit_file_contents', { stream_id: streamId, is_error: failed, data });
@@ -126,17 +155,21 @@ export class RdpFileClipboard {
 
   async receive(files, clipId, revision) {
     if (!files.length || this.closed) return;
-    if (files.length > 100 || files.some(f => f.isDirectory)) throw new Error('Copy up to 100 individual files at a time.');
+    if (files.length > 1000) throw new Error('Copy up to 1,000 items at a time.');
     const check = () => {
-      if (revision !== this.revision || this.closed) throw new Error('Clipboard changed.');
+      if (revision !== this.revision || this.closed || !this.canReceive(true)) throw new Error('Clipboard changed.');
     };
     const version = await this.io.version();
     const descriptors = [];
     for (const [index, file] of files.entries()) {
       check();
+      if (file.isDirectory) {
+        descriptors.push({ name: file.name, path: file.path, size: 0, isDirectory: true });
+        continue;
+      }
       const bytes = await this.request(index, 1, 0, 8, clipId);
       if (bytes.length !== 8) throw new Error('Invalid clipboard file size response.');
-      descriptors.push({ name: file.name, size: Number(new DataView(bytes.buffer, bytes.byteOffset).getBigUint64(0, true)) });
+      descriptors.push({ name: file.name, path: file.path, size: Number(new DataView(bytes.buffer, bytes.byteOffset).getBigUint64(0, true)) });
     }
     check();
     const batch = await this.io.begin(descriptors, version);
@@ -152,10 +185,12 @@ export class RdpFileClipboard {
           if (!bytes.length || bytes.length > length) throw new Error('Incomplete remote clipboard file.');
           await this.io.append(batch, index, offset, bytes);
           offset += bytes.length;
+          this.progress('Receiving', file.name, offset, file.size);
         }
       }
       check();
       await this.io.publish(batch);
+      if (!this.closed && revision === this.revision) this.onReady?.(files.length === 1 ? files[0].name : files.length + ' items');
     } catch (error) {
       await this.io.cancel(batch).catch(() => {});
       throw error;

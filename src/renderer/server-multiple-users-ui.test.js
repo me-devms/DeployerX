@@ -182,26 +182,32 @@ test('wires the responsive SSH user editor and validation controls', async () =>
   assert.match(renderer, /const connectionProject = terminalConnectionProject\(project, selectedUser\)/);
   assert.match(styles, /\.ssh-user-tabs\s*\{/);
   assert.match(styles, /\.terminal-user-option\s*\{/);
-  assert.match(styles, /\.server-type-switcher \.workspace-switcher-menu\s*\{\s*max-height: min\(184px, var\(--server-type-menu-space, 184px\)\);/);
   assert.match(styles, /@media \(max-width: 560px\)[\s\S]*\.ssh-user-editor-heading/);
   assert.match(main, /if \(defaultUser\) defaultUser\[field\] = ssh\[field\]/);
 });
 
-test('keeps the Add Server command template menu inside the modal', async () => {
-  const [renderer, styles] = await Promise.all([
+test('the app omits the command template UI and its renderer API, including hidden dialogs', async () => {
+  const [html, renderer, styles, preload] = await Promise.all([
+    fs.readFile(path.join(__dirname, 'index.html'), 'utf8'),
     fs.readFile(path.join(__dirname, 'renderer.js'), 'utf8'),
-    fs.readFile(path.join(__dirname, 'styles.css'), 'utf8')
+    fs.readFile(path.join(__dirname, 'styles.css'), 'utf8'),
+    fs.readFile(path.join(__dirname, '..', 'preload.js'), 'utf8')
   ]);
+  assert.doesNotMatch(html, /templates?\b|template(?:View|Modal|Page|Editor|List|Search)/i);
+  assert.doesNotMatch(renderer, /\btemplates?\b|(?:modal|render|save|delete|duplicate|select|refreshProjectsAnd)Template/i);
+  assert.doesNotMatch(styles, /\.template-|#templatesView|--template-menu-space/);
+  assert.doesNotMatch(preload, /templates:|(?:save|delete|import|export)Template/i);
+});
 
-  assert.match(renderer, /function dropdownVerticalSpace\(trigger[\s\S]*trigger\.closest\('\.modal-body'\)[\s\S]*spaceBelow[\s\S]*spaceAbove/);
-  assert.match(renderer, /function openModalTemplateMenu\(\)[\s\S]*dropdownVerticalSpace\(els\.modalTemplateButton\)[\s\S]*classList\.toggle\('opens-up', opensUp\)/);
-  assert.match(renderer, /function openModalServerTypeMenu\(\)[\s\S]*dropdownVerticalSpace\(els\.modalServerTypeButton\)[\s\S]*classList\.toggle\('opens-up', opensUp\)/);
-  assert.match(renderer, /function positionModalProjectGroupMenu\(\)[\s\S]*desiredMenuHeight[\s\S]*spaceBelow < desiredMenuHeight && spaceAbove > spaceBelow[\s\S]*classList\.toggle\('opens-up', opensUp\)/);
-  assert.match(renderer, /--template-menu-space/);
-  assert.match(styles, /\.modal-template-switcher \.workspace-switcher-menu\.opens-up\s*\{[\s\S]*bottom: calc\(100% \+ 6px\)/);
-  assert.match(styles, /\.group-switcher \.workspace-switcher-menu\.opens-up\s*\{[\s\S]*bottom: calc\(100% \+ 6px\)/);
-  assert.match(styles, /\.group-switcher \.group-option-list\s*\{[\s\S]*max-height: 102px;[\s\S]*overflow-y: auto;/);
-  assert.match(styles, /max-height: min\(280px, var\(--template-menu-space, 280px\)\)/);
+test('server details use the shared group and system dropdowns', async () => {
+  const [html, renderer] = await Promise.all([
+    fs.readFile(path.join(__dirname, 'index.html'), 'utf8'),
+    fs.readFile(path.join(__dirname, 'renderer.js'), 'utf8')
+  ]);
+  const form = html.slice(html.indexOf('id="projectModalForm"'), html.indexOf('id="projectModalSaveButton"'));
+  assert.match(form, /id="modalProjectName"[\s\S]*<select id="modalProjectGroup"[\s\S]*<select id="modalServerType"/);
+  assert.doesNotMatch(form, /aria-haspopup="listbox"/);
+  assert.match(renderer, /initializeDropdowns\(icon, \{[\s\S]*?modalProjectGroup:[\s\S]*?modalServerType:/);
 });
 
 test('keeps optional Proxy and FTP steps after SSH and allows saving from SSH', async () => {
@@ -219,9 +225,9 @@ test('keeps optional Proxy and FTP steps after SSH and allows saving from SSH', 
   assert.ok(serverStep < sshStep && sshStep < proxyStep && proxyStep < ftpStep);
   assert.match(html, /projectStepButtonSsh[^>]+data-project-step-button="1"/);
   assert.match(html, /projectStepButtonProxy[^>]+data-project-step-button="2"/);
-  assert.match(html, /<strong>Proxy<\/strong>\s*<small>Optional<\/small>/);
+  assert.match(html, /<strong>Proxy &amp; VPN<\/strong>\s*<small>Optional<\/small>/);
   assert.match(html, /<strong>FTP<\/strong>\s*<small>Optional<\/small>/);
-  assert.match(html, /<h3>SSH Connection <small class="field-optional">Optional<\/small><\/h3>/);
+  assert.match(html, /<h3>SSH connection <small class="field-optional">Optional<\/small><\/h3>/);
   assert.doesNotMatch(html, /id="modalSshHost"[^>]+required/);
   assert.doesNotMatch(html, /id="modalSshUsername"[^>]+required/);
   for (const id of ['modalFtpUserTabs', 'modalAddFtpUserButton', 'modalRemoveFtpUserButton', 'modalDefaultFtpUserButton']) {
@@ -237,9 +243,9 @@ test('keeps optional Proxy and FTP steps after SSH and allows saving from SSH', 
   assert.match(renderer, /const allowsImplicitSshUser = hasSsh && state\.modalFtpUsers\.length === 1/);
   assert.match(renderer, /function modalFtpUserLabel\(user, index, \{ hasSsh = modalHasSshDetails\(\) \} = \{\}\)/);
   assert.match(renderer, /return hasSsh \? 'Use SSH user' : `FTP user \$\{index \+ 1\}`/);
-  assert.match(html, /placeholder="FTP host \/ IP"/);
+  assert.match(html, /placeholder="Reuse host address"/);
   assert.match(html, /id="modalFtpPort"[^>]+value="21"/);
-  assert.match(html, /placeholder="FTP username"/);
+  assert.match(html, /placeholder="FTP user"/);
   assert.doesNotMatch(html, /id="modalFtpAuthType"/);
   assert.doesNotMatch(html, /id="modalFtpKeyFields"/);
   assert.match(html, /id="modalFtpPort"[^>]+type="text"[^>]+inputmode="numeric"/);
@@ -252,8 +258,8 @@ test('keeps optional Proxy and FTP steps after SSH and allows saving from SSH', 
   assert.match(renderer, /state\.activeProjectTab = normalizedProject\.ftp\?\.host && !normalizedProject\.ssh\?\.host \? 'ftp' : 'ssh'/);
   assert.match(renderer, /if \(state\.activeProjectTab === 'ftp'\)[\s\S]*els\.connectFtpButton\.focus\(\)/);
   assert.match(main, /validateConnectionProject\(project, \{ requireSsh: true \}\)/);
-  assert.match(main, /if \(!hasSsh && !hasFtp\) return 'Configure an SSH or FTP connection for the server\.'/);
-  assert.match(html, />\s*Save Server\s*</);
+  assert.match(main, /if \(!hasSsh && !hasFtp\) return 'Configure an SSH or FTP connection for the host\.'/);
+  assert.match(html, />\s*Save host\s*</);
   assert.match(html, /<div class="server-modal-top">[\s\S]*?<header class="modal-header">[\s\S]*?<ol class="server-wizard-progress"[\s\S]*?<\/div>/);
   assert.match(html, /class="field-grid windows-credentials-grid"[\s\S]*?id="modalRdpUsername"[\s\S]*?id="modalRdpPassword"[\s\S]*?<\/div>\s*<\/div>/);
   assert.match(renderer, /panels\[nextStep\]\?\.id === 'projectStepPanelSsh' \|\| nextStep === panels\.length - 1/);
@@ -290,10 +296,10 @@ test('supports RDP and VNC for Windows server profiles and remote control', asyn
 
   assert.match(html, /<option value="vnc">Windows<\/option>/);
   assert.match(html, /id="modalRdpPort"[^>]+value="5900"/);
-  assert.match(html, /data-windows-protocol="rdp">RDP<\/button>/);
+  assert.match(html, /data-windows-protocol="rdp">Remote Desktop<\/button>/);
   assert.match(html, /data-windows-protocol="vnc">VNC<\/button>/);
-  assert.match(html, /VNC Server \/ IP/);
-  assert.match(html, /VNC Password/);
+  assert.match(html, /id="modalWindowsHostLabel">Host or IP address</);
+  assert.match(html, /id="modalWindowsPasswordLabel">Password</);
   assert.match(html, /id="modalRdpDomain"/);
   assert.match(html, /Windows Remote Desktop session/);
   assert.match(renderer, /import\(protocol === 'rdp' \? '\.\/rdp-client\.js' : '\.\/vnc-client\.js'\)/);

@@ -1,0 +1,133 @@
+/* Local workspace controls use the same theme as the account and host editors. */
+#sharingDialog [hidden], #sharedJoinChoice[hidden], #sharedJoinSettings[hidden], #sharedHostSettings[hidden] { display: none !important; }
+.shared-link { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+#sharingDialog .prompt-body > form, #sharedLinks { display: grid; gap: 14px; }
+#sharingDialog:has(#sharingConfig:not([hidden])) { width: min(520px, calc(100vw - 32px)); }
+#sharingDialog p, .shared-link span, #sharingEdit { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 0; overflow-wrap: anywhere; }
+#sharingDialog .field { gap: 6px; min-width: 0; }
+#sharingDialog .field input { height: 38px; min-width: 0; width: 100%; padding-inline: 10px; }
+#sharingConfig { display: grid; grid-template-columns: minmax(0, 1fr) 95px; border: 0; padding: 0; margin: 0; gap: 12px; min-width: 0; }
+#sharingConfig p, .sharing-wide { grid-column: 1 / -1; }
+#sharedLinks:empty { display: none; }
+.shared-link { padding-top: 10px; border-top: 1px solid var(--line); }
+#sharingDialog #sharingMessage { margin-top: 14px; color: var(--primary); }
+#sharingDialog #sharingMessage.error { color: var(--danger, #e65b54); }
+.team-row:has([data-resend-invite]) { grid-template-columns: minmax(0,1fr); }
+#setupModal .workspace-auth-card { max-height: 92vh; overflow-y: auto; }
+#localAccountPanel [hidden], #localMemberInfo[hidden], #openLocalWindow[hidden], #localCloudSignIn[hidden],
+#sshPresence[hidden], #hostAssignment[hidden], #hostCommandEditor[hidden],
+.settings-login-gate button[hidden], .backup-operation-row[hidden], [data-settings-tab][hidden] {
+  display: none !important;
+}
+.settings-locked .settings-login-gate { align-content: center; gap: 12px; }
+.settings-login-gate .local-setup { min-width: 180px; }
+.settings-login-gate:has(.local-setup:not([hidden])) .settings-login-button {
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+}
+#localAccountPanel .cloud-auth-card { padding: 24px 32px; gap: 16px; max-height: 92vh; overflow: auto; }
+#localAccountPanel .cloud-auth-brand {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  justify-items: start;
+  align-items: center;
+  text-align: left;
+}
+#localAccountPanel .cloud-auth-title { margin: 0; font-size: 22px; }
+#localAccountPanel .cloud-auth-brand p { grid-column: 1 / -1; }
+#localAccountSwitch { color: var(--primary); }
+.team-row:has([data-join-code], [data-compose-invite]) { grid-template-columns: minmax(0, 1fr); }
+.team-row:has([data-join-code], [data-compose-invite]) .team-row-actions { flex-wrap: wrap; }
+.team-row-actions [data-join-code] { flex: 1; min-width: 130px; height: 34px; }
+.team-row-actions [data-compose-invite] { margin-right: auto; }
+#localAccountPanel .cloud-auth-brand svg { width: 28px; height: 28px; color: var(--primary); }
+#localAccountPanel .cloud-auth-form { display: grid; gap: 12px; }
+#localAccountPanel .field { gap: 5px; }
+#localAccountPanel input { height: 38px; padding-inline: 12px; }
+#localAccountPanel p, #collaborationDialog p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+#localAccountError { color: var(--danger, #e65b54); font-size: 13px; }
+#localMemberInfo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 14px; }
+#localAccessSummary { color: var(--muted); font-size: 13px; }
+#hostAssignment, #hostCommandEditor {
+  min-width: 0; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px;
+}
+#hostAssignment legend, #hostCommandEditor summary { font-size: 13px; font-weight: 650; color: var(--ink); }
+#hostCommandEditor summary { cursor: pointer; }
+#hostCommandEditor label { margin-top: 10px; }
+#hostCommands { width: 100%; resize: vertical; font-family: monospace; }
+#hostAssignmentList { max-height: 148px; overflow-y: auto; }
+#hostAssignmentList label, .collab-user {
+  min-width: 0; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink); padding: 6px 0;
+}
+#hostAssignmentList input { flex: none; width: 16px; height: 16px; accent-color: var(--primary); }
+#hostAssignmentList small, .collab-user small { margin-left: auto; color: var(--muted); white-space: nowrap; font-size: 12px; }
+#hostAssignment .field-note { display: block; margin-top: 6px; }
+#projectModalForm.metadata-only :is(.server-wizard-progress, [data-project-step-panel]:not(:first-child)),
+#projectModalForm:has(#modalServerType option[value="vnc"]:checked) #hostCommandEditor { display: none; }
+#projectModalForm.metadata-only [data-project-step-panel="0"] { display: grid; }
+#sshPresence, .host-access { display: inline-flex; align-items: center; flex: none; gap: 8px; background: transparent; color: var(--ink); border: 0; border-radius: 20px; cursor: pointer; }
+#sshPresence { anchor-name: --connected-users; padding: 3px 10px 3px 4px; max-width: min(24vw, 240px); font: inherit; font-size: 12px; }
+#projectGrid .host-access { width: auto; height: 28px; padding: 1px 4px; }
+#sshPresence:hover, #projectGrid .host-access:hover { background: var(--hover); }
+.collab-stack { display: inline-flex; align-items: center; }
+.collab-stack .collab-avatar + .collab-avatar { margin-left: -6px; }
+.collab-avatar {
+  flex: none; position: relative; width: 29px; height: 29px; display: inline-grid; place-items: center;
+  background: var(--surface-subtle); border: 2px solid var(--surface); border-radius: 50%;
+  color: var(--muted); font: 700 11px/1 var(--font-sans);
+}
+.host-access .collab-avatar { width: 24px; height: 24px; font-size: 10px; }
+.collab-avatar.color-0 { color: #ffe2ac; background: #764721; }
+.collab-avatar.color-1 { color: #d7f6fa; background: #23616a; }
+.collab-avatar.color-2 { color: #e4eaff; background: #3b5598; }
+.collab-avatar.color-3 { color: #f1e2ff; background: #695190; }
+.collab-avatar.color-4 { color: #ffdee7; background: #8a455c; }
+.collab-avatar.is-live::after {
+  content: ""; position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px;
+  border: 1px solid var(--surface); background: #39c189; border-radius: 50%;
+}
+.collab-avatar.is-busy::after { background: #ffb34d; }
+#sshPresenceList {
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 14px; box-shadow: 0 14px 44px #0003; font-size: 14px; overflow: auto;
+}
+#sshPresenceList { position: fixed; position-anchor: --connected-users; inset: auto; top: calc(anchor(bottom) + 6px); right: anchor(right); margin: 0; padding: 16px; width: 320px; max-height: 45vh; }
+#sshPresenceList > strong { display: block; margin-bottom: 10px; overflow-wrap: anywhere; }
+.collab-user strong { overflow-wrap: anywhere; }
+#collaborationDialog[data-prompt="terminal"] { width: min(560px, calc(100vw - 32px)); }
+#collaborationDialog h3 { margin: 12px 0 4px; color: var(--muted); font-size: 12px; }
+#collaborationDetail :is(code,pre) { display: block; margin: 14px 0; padding: 12px; background: var(--surface-subtle); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
+/* Sharing and joining are separate windows. A LAN window never has a local file pane. */
+#lanPanel [hidden], #lanDialog [hidden], #lanIndicator[hidden], #lanShare[hidden],
+.lan-guest :is([data-join-lan], .lan-join, #openLocalWindow, #memberWindow, #profileSwitchWorkspace,
+  #accountSwitchWorkspace, #topWorkspaceSwitcher, .workspace-switch, #draftLocalInvite, [data-compose-invite],
+  #ftpDownloadButton, #ftpWorkspace .ftp-pane:not(.ftp-remote-pane)) { display: none !important; }
+body.lan-guest #ftpWorkspace .ftp-split-panel { grid-template-columns: 100%; grid-template-rows: minmax(0,1fr); }
+#localAccessSummary { flex: 1 1 auto; }
+#lanIndicator { gap: 7px; white-space: nowrap; font-size: 12px; -webkit-app-region: no-drag; }
+#lanIndicator::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #39bd84; }
+#lanPanel .cloud-auth-card { gap: 18px; padding: 30px; }
+#lanPanel .cloud-auth-brand {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); justify-items: start;
+  align-items: center; text-align: left; gap: 8px 12px;
+}
+#lanPanel .cloud-auth-brand p { grid-column: 1 / -1; }
+#lanPanel .cloud-auth-brand svg { width: 32px; height: 32px; color: var(--primary); }
+#lanPanel .cloud-auth-title { margin: 0; }
+#lanPanel .cloud-auth-form { display: grid; gap: 14px; }
+#lanPanel input, #lanDialog input, #lanDialog select { min-width: 0; height: 38px; width: 100%; padding-inline: 10px; }
+#lanDialog .lan-controls, #lanPeers li { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+#lanDialog h3 { margin: 0; font-size: 13px; }
+#lanPanel p, #lanDialog .prompt-body p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0; overflow-wrap: anywhere; }
+#lanDialog #lanHostError, #lanJoinError { color: var(--danger, #e65b54); font-size: 13px; margin-top: 10px; }
+#lanStartForm, #lanActive { display: grid; gap: 16px; }
+.lan-fields { display: grid; grid-template-columns: minmax(0,1fr) 108px; gap: 12px; }
+.lan-fields label { min-width: 0; }
+#lanDialog .lan-controls { border: 1px solid var(--line); padding: 10px; border-radius: 9px; background: var(--surface-subtle); }
+#lanAddress { font: 13px monospace; user-select: text; }
+#lanPeers { margin: -8px 0 0; padding: 0; }
+#lanPeers:empty { display: none; }
+#lanPeers li { padding-block: 6px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#lanPeers small { color: var(--muted); white-space: nowrap; }
+#welcomePanel .cloud-auth-card { max-height: 94vh; overflow-y: auto; }

@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
-const pages = ['groups', 'workspace', 'backup', 'templates', 'integrations', 'theme', 'about'];
+const pages = ['groups', 'workspace', 'backup', 'integrations', 'notifications', 'about'];
 const selected = process.argv[2] || 'all';
 assert.ok(selected === 'all' || pages.includes(selected), 'Unknown settings page');
 
@@ -53,7 +53,7 @@ app.whenReady().then(async () => {
   win.webContents.session.webRequest.onBeforeRequest((details, callback) => callback({ cancel: /^https?:/.test(details.url) }));
   try {
     const fixture = path.join(temporary, 'index.html');
-    await fs.writeFile(fixture, `<!doctype html><html data-theme="termius-dark"><head><base href="${pathToFileURL(path.join(root, 'src/renderer') + path.sep).href}"><link rel="stylesheet" href="styles.css"></head><body style="display:block;overflow:auto"><div style="height:72px;border-bottom:1px solid var(--line);padding:24px;color:var(--muted)">DeployerX · Settings preview (isolated test data)</div><div id="fixture" class="settings-view"></div></body></html>`);
+    await fs.writeFile(fixture, `<!doctype html><html data-theme="deployerx-dark"><head><base href="${pathToFileURL(path.join(root, 'src/renderer') + path.sep).href}"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="workspace.css"></head><body style="display:block;overflow:auto"><div style="height:72px;border-bottom:1px solid var(--line);padding:24px;color:var(--muted)">DeployerX · Settings preview (isolated test data)</div><div id="teamView" class="settings-view"><div id="fixture"></div></div></body></html>`);
     await win.loadFile(fixture);
     const setup = await win.webContents.executeJavaScript(`(() => {
       const parsed = new DOMParser().parseFromString(${JSON.stringify(html)}, 'text/html');
@@ -72,6 +72,7 @@ app.whenReady().then(async () => {
     assert.ok(setup.duplicateDetected, 'ID check must reject a known duplicate');
     assert.equal(setup.panels, pages.length);
     await win.webContents.executeJavaScript(ui);
+    await win.webContents.executeJavaScript(await fs.readFile(path.join(root, 'src/renderer/themes.js'), 'utf8'));
     // Use actual list-rendering functions with synthetic data; never initialize the application.
     function definition(name) {
       const start = renderer.indexOf(`function ${name}(`);
@@ -86,11 +87,9 @@ app.whenReady().then(async () => {
       const normalizeServerGroupName = name => String(name || '').trim();
       const icon = name => '<svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-' + name + '"></use></svg>';
       const formatDateTime = () => '15 Sep 2026, 14:30';
-      els.themeOptions=[...document.querySelectorAll('[data-theme-option]')];
-      const THEMES=Object.fromEntries(els.themeOptions.map(button=>[button.dataset.themeOption,{label:button.querySelector('strong').textContent,terminal:{}}]));
-      const DEFAULT_THEME_ID='deployerx-light';
-      let activeThemeId=DEFAULT_THEME_ID;
-      const terminal={options:{}};
+      els.themeToggle = document.createElement('button');
+      els.themeToggle.innerHTML = '<svg><use></use></svg>';
+      const terminalPanes = new Map();
       ${['escapeHtml', 'renderServerGroupsSettings', 'applyTheme'].map(definition).join('\n')}
       window.fillSettingsFixture = count => {
         testGroups = Array.from({length:count}, (_,i) => i === 0 ? 'Production infrastructure and application services' : 'Server group ' + (i+1));
@@ -108,7 +107,7 @@ app.whenReady().then(async () => {
         document.querySelectorAll('[data-settings-panel]').forEach(panel => panel.classList.toggle('active', panel.dataset.settingsPanel === '${page}'));
         document.querySelectorAll('[data-settings-tab]').forEach(tab => tab.classList.toggle('active', tab.dataset.settingsTab === '${page}'));
       `);
-      for (const [width, height, theme] of [[1600,950,'termius-dark'],[1200,800,'deployerx-light'],[700,800,'termius-dark']]) {
+      for (const [width, height, theme] of [[1600,950,'deployerx-dark'],[1200,800,'deployerx-light'],[700,800,'deployerx-dark']]) {
         await resize(width, height);
         await win.webContents.executeJavaScript(`applyTheme('${theme}',{persist:false,announce:false});window.scrollTo(0,0);new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
         const layout = await win.webContents.executeJavaScript(`(() => {
@@ -179,28 +178,11 @@ app.whenReady().then(async () => {
         const closed = await win.webContents.executeJavaScript(`!document.getElementById('${id}').open && document.activeElement.dataset.settingsDialog==='${id}'`);
         assert.ok(closed, 'Escape closes dialog and returns focus');
       }
-      if (page === 'templates') {
-        const editor = await win.webContents.executeJavaScript(`(() => {
-          document.getElementById('templateEditorEmptyState').classList.add('hidden');
-          const form=document.getElementById('templatePageForm');form.classList.remove('hidden');
-          const body=form.querySelector('.template-editor'),footer=form.querySelector('footer');
-          return {scroll:getComputedStyle(body).overflowY,form:form.clientHeight,footer:footer.clientHeight,save:document.getElementById('templatePageSaveButton').form===form};
-        })()`);
-        assert.equal(editor.scroll,'auto'); assert.ok(editor.form>editor.footer && editor.save);
-        await win.webContents.executeJavaScript(`document.getElementById('templatePageForm').classList.add('hidden');document.getElementById('templateEditorEmptyState').classList.remove('hidden')`);
-      }
-      if (page === 'theme') {
-        const themes=await win.webContents.executeJavaScript(`els.themeOptions.map(button=>button.dataset.themeOption)`);
-        for (const theme of themes) {
-          const active=await win.webContents.executeJavaScript(`(() => {applyTheme('${theme}',{persist:false,announce:false});return els.themeOptions.filter(button=>button.getAttribute('aria-pressed')==='true').map(button=>button.dataset.themeOption);})()`);
-          assert.deepEqual(active,[theme],'Exactly one theme must be selected');
-        }
-      }
       if (page === 'integrations') {
         const expanded=await win.webContents.executeJavaScript(`(() => {
           const details=document.querySelector('.mcp-documentation-card');details.open=true;
           document.getElementById('mcpIntegrationUrl').textContent='http://127.0.0.1:43821/mcp';
-          const fields=[...details.querySelectorAll('.field')].filter(el=>el.getClientRects().length);
+          const fields=[...document.querySelectorAll('#settingsIntegrationsPanel .field')].filter(el=>el.getClientRects().length);
           return {fields:fields.length,aligned:fields.every(el=>getComputedStyle(el).alignContent==='start'),overflow:document.documentElement.scrollWidth>innerWidth+1,form:document.getElementById('mcpIntegrationStartButton').form?.id};
         })()`);
         assert.ok(expanded.fields>0 && expanded.aligned && !expanded.overflow,'Expanded integration settings must fit and align');

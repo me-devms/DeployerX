@@ -103,7 +103,7 @@ export class VncFileTransfer {
       if (length > 32768) throw new Error('Oversized file transfer error.');
       body = 4 + length;
     } else if (id === 16) body = 9;
-    else if (![7, 9, 11, 13, 22].includes(id)) throw new Error('Unexpected file transfer reply.');
+    else if (![7, 9, 11, 13, 18, 20, 22].includes(id)) throw new Error('Unexpected file transfer reply.');
     if (sock.rQwait('file reply', 3 + body, 1)) return false;
     sock.rQskipBytes(3);
     const data = sock.rQshiftBytes(body);
@@ -130,6 +130,11 @@ export class VncFileTransfer {
   list(path) {
     return this.run(async () => parseFileList((await this.request(2, [new Uint8Array([0]), ...utf8(path)])).data));
   }
+  get canCreateFolder() { return this.capabilities.has(BASE + 17) && this.capabilities.has(BASE + 18); }
+  mkdir(path) {
+    if (!this.canCreateFolder) throw new Error('This server does not support folder creation.');
+    return this.run(() => this.request(17, utf8(path)));
+  }
   upload(path, file, progress) {
     return this.run(async () => {
       const temporary = `${path}.deployerx-${crypto.randomUUID()}.part`;
@@ -140,7 +145,7 @@ export class VncFileTransfer {
         for (let offset = 0; offset < file.size;) {
           this.checkCancelled();
           const data = new Uint8Array(await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer());
-          if (!data.length || data.length > CHUNK_SIZE) throw new Error('Local file changed during upload.');
+          if (!data.length || data.length > CHUNK_SIZE || offset + data.length > file.size) throw new Error('Local file changed during upload.');
           this.checkCancelled();
           await this.request(8, [new Uint8Array([0]), uint32(data.length), uint32(data.length), data]);
           offset += data.length;
@@ -153,6 +158,11 @@ export class VncFileTransfer {
         await this.request(21, [...utf8(temporary), ...utf8(path)]);
       } catch (error) {
         if (!ended && !this.closed) await this.request(10, [new Uint8Array(2), uint64(Date.now())]).catch(() => {});
+        if (!this.closed && this.capabilities.has(BASE + 19) && this.capabilities.has(BASE + 20)) {
+          // Only delete this upload's randomly named temporary file.
+          const removed = await this.request(19, utf8(temporary)).then(() => true, () => false);
+          if (removed) throw new Error(error.message + ' Incomplete upload removed.');
+        }
         throw new Error(`${error.message} Incomplete upload retained as ${temporary}`);
       }
     });
@@ -166,7 +176,11 @@ export class VncFileTransfer {
         this.checkCancelled();
         const reply = await this.request(14, [new Uint8Array([0]), uint32(CHUNK_SIZE)], [15, 16]);
         this.checkCancelled();
-        if (reply.id === 16) return received;
+        if (reply.id === 16) {
+          if (received !== size) throw new Error('Incomplete download. Expected ' + size + ' bytes, received ' + received + '.');
+          return received;
+        }
+        if (received + reply.data.length > size) throw new Error('Remote file size changed during download.');
         if (!reply.data.length) throw new Error('Server returned an empty download chunk.');
         await write(reply.data);
         received += reply.data.length;

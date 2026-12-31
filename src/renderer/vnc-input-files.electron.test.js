@@ -22,6 +22,10 @@ app.whenReady().then(async () => {
   let window;
   let selectedSecurity;
   const keys = [];
+  const events = [];
+  const destinations = [];
+  let downloading = false;
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   const uploaded = [];
   const fileMessages = [];
   server.on('connection', (socket) => {
@@ -53,7 +57,7 @@ app.whenReady().then(async () => {
           else if (type === 3) length = 10;
           else if (type === 4) length = 8;
           else if (type === 5) length = 6;
-          else if (type === 6) { if (input.length < 8) return; length = 8 + input.readUInt32BE(4); }
+          else if (type === 6) { if (input.length < 8) return; length = 8 + Math.abs(input.readInt32BE(4)); }
           else if (type === 252) {
             if (input.length < 9) return;
             const id = input[3];
@@ -61,6 +65,8 @@ app.whenReady().then(async () => {
             else if (id === 6) length = 17 + input.readUInt32BE(4);
             else if (id === 8) { if (input.length < 13) return; length = 13 + input.readUInt32BE(5); }
             else if (id === 10) length = 14;
+            else if (id === 12) length = 16 + input.readUInt32BE(4);
+            else if (id === 14) length = 9;
             else if (id === 21) {
               const second = 8 + input.readUInt32BE(4);
               if (input.length < second + 4) return;
@@ -68,11 +74,24 @@ app.whenReady().then(async () => {
             } else throw new Error(`Unexpected file message ${id}`);
           } else throw new Error(`Unexpected client message ${type}`);
           if (input.length < length) return;
+          if (type === 6) {
+            if (input.readInt32BE(4) > 0) events.push(input.subarray(8, length).toString('latin1'));
+            else if (input[8] === 8) {
+              events.push('notify');
+              setTimeout(() => socket.send(join(Buffer.from([3, 0, 0, 0]), u32(0xfffffffc), u32(0x02000001))), 40);
+            } else if (input[8] === 16) events.push('provide');
+          }
+          if (type === 4 && input[1] === 1 && input.readUInt32BE(4) === 118) events.push('paste');
           if (type === 4) keys.push({ down: input[1], key: input.readUInt32BE(4) });
           if (type === 252 && input[3] !== 2) {
             fileMessages.push(input[3]);
             if (input[3] === 8) uploaded.push(Buffer.from(input.subarray(13, length)));
-            socket.send(fileReply(input[3] + 1));
+            if (input[3] === 21) destinations.push(input.subarray(12 + input.readUInt32BE(4), length - 1).toString());
+            if (input[3] === 12) downloading = true;
+            if (input[3] === 14) {
+              socket.send(downloading ? fileReply(15, block(Buffer.alloc(2048, 42))) : fileReply(16, Buffer.alloc(9)));
+              downloading = false;
+            } else socket.send(fileReply(input[3] + 1));
           } else if (type === 252) {
             const name = Buffer.from('example.txt\0');
             const metadata = Buffer.alloc(22); metadata.writeBigUInt64BE(2048n); metadata.writeUInt32BE(name.length, 18);
@@ -91,13 +110,20 @@ app.whenReady().then(async () => {
     await window.loadFile(path.join(__dirname, 'vnc-input-files.fixture.html'));
     const port = server.address().port;
     await window.webContents.executeJavaScript(`(async () => {
+      document.hasFocus = () => true; // offscreen fixture
       window.deployerx = { setVncKeyboardFocus() {}, onVncKey(callback) { window.nativeKey = callback; return () => {}; }, readVncClipboardFiles: async () => ({ files: [] }) };
       const { createVncClient } = await import('./vnc-client.js');
+      window.staged = [];
+      const fileIO = { version: async () => 1, begin: async () => 'staging',
+        append: async (_id, _idx, _offset, bytes) => window.staged.push(bytes.byteLength),
+        publish: async () => window.staged.push('published'), drag: async () => window.staged.push('dragged') };
       await new Promise((resolve, reject) => {
-        window.client = createVncClient({ target: document.querySelector('#remote'), onConnected: resolve, onEnded: reject, onEscape: () => { window.escaped = true; return true; } });
+        window.client = createVncClient({ fileIO, target: document.querySelector('#remote'), onConnected: resolve, onEnded: reject, onEscape: () => { window.escaped = true; return true; } });
         window.client.connect({ proxyUrl: 'ws://127.0.0.1:${port}' });
       });
-      document.querySelector('.vnc-file-controls button').click();
+      const toggle = document.querySelector('.vnc-file-controls button');
+      if (!toggle.getClientRects().length) throw new Error('Files & keys is not reachable');
+      toggle.click();
     })()`);
     assert.equal(selectedSecurity, 16);
     await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
@@ -116,7 +142,7 @@ app.whenReady().then(async () => {
       canvas.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', bubbles: true }));
       const plainEscapeStayedRemote = !window.escaped;
       canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'F12', code: 'F12', ctrlKey: true, altKey: true, shiftKey: true, bubbles: true }));
-      window.client.keyboardFocused = true;
+      window.client.syncKeyboardFocus();
       window.nativeKey({ keysym: 0xffeb, code: 'MetaLeft', down: true });
       window.nativeKey({ keysym: 0xffeb, code: 'MetaLeft', down: false });
       return { supported: window.client.rfb.fileTransfer.supported, plainEscapeStayedRemote, exitShortcutWorks: window.escaped,
@@ -125,6 +151,49 @@ app.whenReady().then(async () => {
         progressAccessible: Boolean(panel.querySelector('progress[aria-label]')) };
     })()`);
     assert.deepEqual(result, { supported: true, plainEscapeStayedRemote: true, exitShortcutWorks: true, filename: 'example.txt', fits: true, progressAccessible: true });
+    const run = source => window.webContents.executeJavaScript(source);
+    await run(`
+      window.canvas = document.querySelector('#remote canvas');
+      window.copy = 'local text';
+      window.client.readClipboard = () => window.copy;
+      window.client.writeClipboard = text => { window.received = text; };
+      window.ctrl = async (letter, shiftKey = false) => {
+        for (const [type, key, code] of [['keydown','Control','ControlLeft'],['keydown',letter,'Key'+letter.toUpperCase()],
+            ['keyup',letter,'Key'+letter.toUpperCase()],['keyup','Control','ControlLeft']]) {
+          canvas.dispatchEvent(new KeyboardEvent(type,{key,code,bubbles:true,cancelable:true,shiftKey,ctrlKey: type === 'keydown' || key !== 'Control'}));
+        }
+        await window.client.pastePending;
+      };
+      (async () => { for (const key of 'acxzsyrftwv') await window.ctrl(key); })()
+    `);
+    await delay(60);
+    assert.deepEqual(events, ['local text', 'paste']);
+    for (const letter of 'acxzsyrftwv') {
+      assert.ok(keys.some(key => key.down && key.key === letter.charCodeAt(0)), letter);
+      assert.ok(keys.some(key => !key.down && key.key === letter.charCodeAt(0)), letter);
+    }
+    const peer = [...server.clients][0];
+    peer.send(join(Buffer.from([3, 0, 0, 0]), u32(6), Buffer.from('remote')));
+    await delay(60);
+    assert.equal(await run('window.received'), 'remote');
+    peer.send(join(Buffer.from([3, 0, 0, 0]), u32(0xfffffff8), u32(0x1f000001), u32(0)));
+    await delay(60);
+    await run("window.copy = 'Unicode 🌍'; window.ctrl('v', true)");
+    await delay(60);
+    assert.deepEqual(events.slice(-3), ['notify', 'provide', 'paste']);
+    await run(`(async () => {
+      const original = window.deployerx.readVncClipboardFiles;
+      window.deployerx.readVncClipboardFiles = async () => {
+        await new Promise(resolve => setTimeout(resolve, 50)); return { files: [] };
+      };
+      window.copy = 'must not paste';
+      const pending = window.ctrl('v');
+      document.querySelector('[data-role=path]').focus();
+      await pending;
+      window.deployerx.readVncClipboardFiles = original;
+    })()`);
+    await delay(60);
+    assert.equal(events.filter(value => value === 'paste').length, 2);
     const uploadResult = await window.webContents.executeJavaScript(`(async () => {
       document.querySelector('[data-role="path"]').value = '/C:';
       document.querySelector('[data-action="browse"]').click();
@@ -139,6 +208,40 @@ app.whenReady().then(async () => {
     assert.match(uploadResult.message, /uploaded to \/C:/);
     assert.deepEqual(fileMessages, [6, 8, 10, 21]);
     assert.deepEqual([...Buffer.concat(uploaded)], [137, 80, 78, 71]);
+    await run(`(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['dragged bytes'], 'example.txt'));
+      canvas.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+    })()`);
+    const waitFor = async expression => {
+      const deadline = Date.now() + 3000;
+      while (!await run(expression)) {
+        if (Date.now() > deadline) throw new Error('Timed out waiting for ' + expression);
+        await delay(20);
+      }
+    };
+    await waitFor("document.querySelector('[data-action=cancel]').hidden && document.querySelector('[data-role=status]').textContent.includes('uploaded')");
+    assert.equal(uploaded[1]?.toString(), 'dragged bytes');
+    assert.equal(destinations[1], '/C:/example (2).txt');
+    await run("document.querySelector('.vnc-file-row button:last-child').click()");
+    await waitFor("window.staged.includes('published')");
+    await run("document.querySelector('[draggable=true]').dispatchEvent(new DragEvent('dragstart',{cancelable:true}))");
+    assert.deepEqual(await run('window.staged'), [2048, 'published', 'dragged']);
+    await run("document.querySelector('[data-action=up]').click()");
+    await waitFor("document.querySelector('[data-role=path]').value === '/' && document.querySelector('[data-action=cancel]').hidden");
+    await run(`(() => {
+      const t = new DataTransfer();
+      t.items.add(new File(['queued data'], 'queue.txt'));
+      canvas.dispatchEvent(new DragEvent('drop', { dataTransfer: t, bubbles: true, cancelable: true }));
+    })()`);
+    await waitFor("!document.querySelector('[data-role=queued]').hidden && document.querySelector('[data-action=cancel]').hidden");
+    assert.equal(uploaded.length, 2);
+    await run("document.querySelector('[data-role=path]').value = '/C:/next'; document.querySelector('[data-action=browse]').click()");
+    await waitFor("!document.querySelector('[data-action=send]').disabled");
+    await run("document.querySelector('[data-action=send]').click()");
+    await waitFor("document.querySelector('[data-action=cancel]').hidden");
+    assert.equal(uploaded[2]?.toString(), 'queued data');
+    assert.equal(destinations[2], '/C:/next/queue.txt');
     assert.equal(await window.webContents.executeJavaScript("getComputedStyle(document.querySelector('[data-action=cancel]')).display"), 'none');
     assert.equal(await window.webContents.executeJavaScript(`(() => {
       window.client.isActive = () => false;

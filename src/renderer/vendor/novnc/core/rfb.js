@@ -534,49 +534,47 @@ export default class RFB extends EventTargetMixin {
         this._keyboard._allKeysUp();
     }
 
-    sendPaste() {
+    get extendedClipboardText() {
+        return Boolean(this._clipboardServerCapabilitiesFormats[extendedClipboardFormatText] &&
+            this._clipboardServerCapabilitiesActions[extendedClipboardActionNotify] &&
+            this._clipboardServerCapabilitiesActions[extendedClipboardActionProvide]);
+    }
+
+    sendNativeKey(keysym, code, down) {
         this._keyboard._interruptAltGrSequence();
-        const held = this._keyboard._keyDownList;
-        const controlHeld = 'ControlLeft' in held || 'ControlRight' in held;
-        if (!controlHeld) this.sendKey(KeyTable.XK_Control_L, 'ControlLeft', true);
-        this.sendKey(0x76, 'KeyV');
-        if (!controlHeld) this.sendKey(KeyTable.XK_Control_L, 'ControlLeft', false);
+        this.sendKey(keysym, code, down);
+    }
+
+    get heldKeys() {
+        this._keyboard._interruptAltGrSequence();
+        return Object.keys(this._keyboard._keyDownList);
+    }
+
+    cancelClipboard() {
+        this._clipboardDelivery?.(false);
+        this._clipboardText = null;
     }
 
     clipboardPasteFrom(text) {
-        if (this._rfbConnectionState !== 'connected' || this._viewOnly) { return; }
-
-        if (this._clipboardServerCapabilitiesFormats[extendedClipboardFormatText] &&
-            this._clipboardServerCapabilitiesActions[extendedClipboardActionNotify]) {
-
+        if (this._rfbConnectionState !== 'connected' || this._viewOnly) return false;
+        this.cancelClipboard();
+        if (this.extendedClipboardText) {
             this._clipboardText = text;
+            const delivered = new Promise(resolve => {
+                const timer = setTimeout(() => this.cancelClipboard(), 5000);
+                this._clipboardDelivery = success => {
+                    clearTimeout(timer);
+                    this._clipboardDelivery = null;
+                    resolve(success);
+                };
+            });
             RFB.messages.extendedClipboardNotify(this._sock, [extendedClipboardFormatText]);
-        } else {
-            let length, i;
-            let data;
-
-            length = 0;
-            // eslint-disable-next-line no-unused-vars
-            for (let codePoint of text) {
-                length++;
-            }
-
-            data = new Uint8Array(length);
-
-            i = 0;
-            for (let codePoint of text) {
-                let code = codePoint.codePointAt(0);
-
-                /* Only ISO 8859-1 is supported */
-                if (code > 0xff) {
-                    code = 0x3f; // '?'
-                }
-
-                data[i++] = code;
-            }
-
-            RFB.messages.clientCutText(this._sock, data);
+            return delivered;
         }
+        // Classic RFB only carries Latin-1. Never silently replace text with '?'.
+        if (/[^\x00-\xff]/.test(text)) return false;
+        RFB.messages.clientCutText(this._sock, Uint8Array.from(text, ch => ch.charCodeAt(0)));
+        return true;
     }
 
     getImageData() {
@@ -658,6 +656,7 @@ export default class RFB extends EventTargetMixin {
     }
 
     _disconnect() {
+        this.cancelClipboard();
         this.fileTransfer?.close();
         Log.Debug(">> RFB.disconnect");
         this._cursor.detach();
@@ -2403,6 +2402,7 @@ export default class RFB extends EventTargetMixin {
 
         if (length >= 0) {
             //Standard msg
+            this.cancelClipboard();
             const text = this._sock.rQshiftStr(length);
             if (this._viewOnly) {
                 return true;
@@ -2465,6 +2465,7 @@ export default class RFB extends EventTargetMixin {
 
                     if (formats & extendedClipboardFormatText) {
                         RFB.messages.extendedClipboardProvide(this._sock, [extendedClipboardFormatText], [this._clipboardText]);
+                        this._clipboardDelivery?.(true);
                     }
                 }
 
@@ -2503,7 +2504,7 @@ export default class RFB extends EventTargetMixin {
                     return true;
                 }
                 // Ignore what we had in our clipboard client side.
-                this._clipboardText = null;
+                this.cancelClipboard();
 
                 // FIXME: Should probably verify that this data was actually requested
                 let zlibStream = this._sock.rQshiftBytes(length - 4);

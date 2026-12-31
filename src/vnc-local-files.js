@@ -1,13 +1,37 @@
 const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
-const { promisify } = require('util');
-const run = promisify(execFile);
+const { nativeFileList } = require('./desktop-clipboard');
 const CHUNK_SIZE = 64 * 1024;
 
 class VncLocalFiles {
   constructor() { this.files = new Map(); }
+  async openSelection(paths, sessionId, signal) {
+    const result = [];
+    const visit = async (source, parent = '') => {
+      signal?.throwIfAborted();
+      if (result.length >= 1000 || parent.split('\\').length > 64) throw new Error('Selection exceeds 1,000 entries or 64 levels.');
+      const stat = await fs.lstat(source);
+      const name = path.basename(source);
+      if (!name || /[\\/:]/.test(name) || stat.isSymbolicLink()) throw new Error('Unsupported name or symbolic link in selection.');
+      if (stat.isDirectory()) {
+        result.push({ name, path: parent, isDirectory: true, size: 0, lastModified: Math.floor(stat.mtimeMs) });
+        const next = parent ? parent + '\\' + name : name;
+        for (const entry of await fs.readdir(source)) await visit(path.join(source, entry), next);
+      } else {
+        if (!stat.isFile()) throw new Error('Unsupported clipboard item.');
+        result.push({ ...await this.openUpload(source, sessionId), path: parent });
+      }
+    };
+    try {
+      for (const source of paths) await visit(source);
+      signal?.throwIfAborted();
+      return result;
+    } catch (error) {
+      await Promise.allSettled(result.filter(f => f.id).map(f => this.finish(f.id, sessionId)));
+      throw error;
+    }
+  }
   async openUpload(filePath, sessionId) {
     const handle = await fs.open(filePath, 'r');
     try {
@@ -15,7 +39,7 @@ class VncLocalFiles {
       if (!stat.isFile()) throw new Error('Select files, not folders.');
       const id = crypto.randomUUID();
       this.files.set(id, { handle, sessionId, mode: 'read' });
-      return { id, name: path.basename(filePath), size: stat.size, lastModified: stat.mtimeMs };
+      return { id, name: path.basename(filePath), size: stat.size, lastModified: Math.floor(stat.mtimeMs) };
     } catch (error) { await handle.close(); throw error; }
   }
   async openDownload(destination, sessionId) {
@@ -90,24 +114,13 @@ function registerVncFileIpc({ ipcMain, dialog, clipboard, getWindow, getSession 
   ipcMain.handle('vnc:clipboard-files', async (event) => {
     const id = session(event);
     const image = clipboard.readImage();
-    const mayContainFiles = clipboard.availableFormats().some((format) => /FileName|FileDrop|CF_HDROP/i.test(format)) ||
+    const mayContainFiles = clipboard.availableFormats().some(format => /FileName|FileDrop|CF_HDROP|uri-list|file-url/i.test(format)) ||
       (image.isEmpty() && !clipboard.readText());
-    if (process.platform === 'win32' && mayContainFiles) {
-      const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command',
-        '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Add-Type -AssemblyName System.Windows.Forms; ConvertTo-Json -Compress -InputObject @([System.Windows.Forms.Clipboard]::GetFileDropList())'],
-      { windowsHide: true, timeout: 10000, maxBuffer: 1024 * 1024 });
-      const paths = JSON.parse(stdout.trim() || '[]');
+    if (mayContainFiles) {
+      const signal = getSession()?.controller?.signal;
+      const paths = await nativeFileList(clipboard, null, signal);
       if (session(event) !== id) throw new Error('VNC session changed.');
-      if (paths.length > 100) throw new Error('Paste up to 100 files at a time.');
-      const opened = [];
-      try {
-        for (const filePath of paths) opened.push(await files.openUpload(filePath, id));
-        if (getSession()?.id !== id) throw new Error('VNC session changed.');
-        if (opened.length) return { files: opened };
-      } catch (error) {
-        await Promise.allSettled(opened.map((file) => files.finish(file.id, id)));
-        throw error;
-      }
+      if (paths.length) return { files: await files.openSelection(paths, id, signal) };
     }
     if (!image.isEmpty()) {
       const png = image.toPNG();

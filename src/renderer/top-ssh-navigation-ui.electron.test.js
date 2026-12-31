@@ -11,7 +11,7 @@ app.whenReady().then(async () => {
     show: false,
     width: 1600,
     height: 900,
-    backgroundColor: '#11111b',
+    backgroundColor: '#1a1a1a',
     webPreferences: { contextIsolation: true, nodeIntegration: false }
   });
   let exitCode = 0;
@@ -19,14 +19,14 @@ app.whenReady().then(async () => {
   try {
     await window.loadFile(path.join(__dirname, 'index.html'));
     await new Promise((resolve) => setTimeout(resolve, 180));
-    const result = await window.webContents.executeJavaScript(`(() => {
+    const result = await window.webContents.executeJavaScript(`(async () => {
       document.querySelectorAll('.modal').forEach((modal) => modal.classList.add('hidden'));
       document.getElementById('setupModal')?.classList.add('hidden');
       document.getElementById('startupLoader')?.remove();
       document.querySelector('.app-shell')?.classList.remove('hidden');
       document.querySelector('.app-shell')?.style.setProperty('display', 'grid', 'important');
-      document.documentElement.dataset.theme = 'catppuccin-mocha';
-      activeThemeId = 'catppuccin-mocha';
+      document.documentElement.dataset.theme = 'deployerx-dark';
+      activeThemeId = 'deployerx-dark';
       state.setup.mode = 'offline';
       state.setup.complete = true;
       state.projects = [
@@ -36,11 +36,12 @@ app.whenReady().then(async () => {
       state.activeProject = null;
       showView('dashboard');
       renderProjects();
-      document.getElementById('topSshButton').click();
+      els.serversButton.click();
+      await openProject('ssh-server');
       document.querySelectorAll('.toast').forEach((toast) => toast.classList.add('hidden'));
       return {
-        buttonText: document.getElementById('topSshButton').innerText.trim(),
-        buttonActive: document.getElementById('topSshButton').classList.contains('active'),
+        noAccountShortcut: !document.getElementById('topSshButton'),
+        filesInactive: document.getElementById('sftpButton').getAttribute('aria-pressed') === 'false',
         currentView: state.currentView,
         activeProjectId: state.activeProject?.id,
         activeProjectTab: state.activeProjectTab,
@@ -56,8 +57,7 @@ app.whenReady().then(async () => {
     const screenshotPath = path.join(captureRoot, 'top-ssh-terminal.png');
     await fs.writeFile(screenshotPath, (await window.webContents.capturePage()).toPNG());
 
-    const valid = result.buttonText === 'SSH'
-      && result.buttonActive
+    const valid = result.noAccountShortcut && result.filesInactive
       && result.currentView === 'project'
       && result.activeProjectId === 'ssh-server'
       && result.activeProjectTab === 'ssh'

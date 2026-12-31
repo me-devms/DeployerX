@@ -1,60 +1,30 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { pathToFileURL, fileURLToPath } = require('node:url');
-const { execFile } = require('node:child_process');
-const run = require('node:util').promisify(execFile);
+const { nativeFileList, clipboardVersion } = require('./desktop-clipboard');
 const { VncLocalFiles } = require('./vnc-local-files');
 
-const readSequence = "Add-Type -Namespace DX -Name Clip -MemberDefinition '[System.Runtime.InteropServices.DllImport(\"user32.dll\")] public static extern uint GetClipboardSequenceNumber();'; ";
-async function clipboardVersion(clipboard, signal) {
-  const options = { windowsHide: true, timeout: 10000, signal };
-  if (process.platform === 'win32') {
-    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', readSequence + '[DX.Clip]::GetClipboardSequenceNumber()'], options);
-    return stdout.trim();
-  }
-  if (process.platform === 'darwin') {
-    const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "ObjC.import('AppKit'); $.NSPasteboard.generalPasteboard.changeCount"], options);
-    return stdout.trim();
-  }
-  return JSON.stringify([clipboard.availableFormats(), clipboard.readText(), clipboard.readBuffer('text/uri-list').toString()]);
-}
-
-async function nativeFileList(clipboard, paths, signal, version) {
-  const options = { windowsHide: true, timeout: 10000, signal,
-    env: { ...process.env, RDP_FILE_LIST: JSON.stringify(paths || []), RDP_CLIP_VERSION: String(version ?? '') } };
-  if (process.platform === 'win32') {
-    const command = paths
-      ? readSequence + 'if ([DX.Clip]::GetClipboardSequenceNumber() -ne [uint32]$env:RDP_CLIP_VERSION) {throw "Local clipboard changed during transfer."}; $f = New-Object Collections.Specialized.StringCollection; $f.AddRange([string[]](ConvertFrom-Json $env:RDP_FILE_LIST)); [Windows.Forms.Clipboard]::SetFileDropList($f)'
-      : 'ConvertTo-Json -Compress -InputObject @([Windows.Forms.Clipboard]::GetFileDropList())';
-    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command',
-      "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); Add-Type -AssemblyName System.Windows.Forms; " + command], options);
-    return paths || JSON.parse(stdout.trim() || '[]');
-  }
-  if (process.platform === 'darwin') {
-    const script = paths
-      ? "const files=JSON.parse(ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('RDP_FILE_LIST'))); const p=$.NSPasteboard.generalPasteboard; if (String(p.changeCount) !== ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey('RDP_CLIP_VERSION'))) throw Error('Local clipboard changed during transfer.'); p.clearContents; if (!p.writeObjects($(files.map(f=>$.NSURL.fileURLWithPath(f))))) throw Error('Could not publish clipboard files')"
-      : "const urls=$.NSPasteboard.generalPasteboard.readObjectsForClassesOptions($([$.NSURL]), $({NSPasteboardURLReadingFileURLsOnlyKey:true})); const paths=[]; for (let i=0; urls && i<urls.count; i++) paths.push(ObjC.unwrap(urls.objectAtIndex(i).path)); JSON.stringify(paths)";
-    const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "ObjC.import('AppKit'); " + script], options);
-    return paths || JSON.parse(stdout.trim() || '[]');
-  }
-  if (paths) {
-    if (await clipboardVersion(clipboard, signal) !== version) throw new Error('Local clipboard changed during transfer.');
-    clipboard.writeBuffer('text/uri-list', Buffer.from(paths.map(p => pathToFileURL(p).href).join('\r\n')));
-    return paths;
-  }
-  return clipboard.readBuffer('text/uri-list').toString().split(/\r?\n/).filter(u => /^file:\/\//i.test(u)).map(u => fileURLToPath(u));
+function relativeParts(file) {
+  const parts = file.path ? file.path.split('\\') : [];
+  if (parts.length > 64) throw new Error('Clipboard folder nesting too deep.');
+  return [...parts, file.name];
 }
 
 function checkDescriptors(files) {
-  if (!Array.isArray(files) || !files.length || files.length > 100) throw new Error('Copy between 1 and 100 files at a time.');
+  if (!Array.isArray(files) || !files.length || files.length > 1000) throw new Error('Copy between 1 and 1,000 items at a time.');
   const names = new Set();
   let total = 0;
-  for (const { name, size, isDirectory } of files) {
-    if (isDirectory) throw new Error('Copy the files inside the folder.');
-    if (typeof name !== 'string' || !name || name.length > 240 || /[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(name) ||
-        /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(\.|$)/i.test(name)) throw new Error('Unsupported clipboard file name.');
-    const key = name.normalize('NFC').toLowerCase();
+  const directories = new Set();
+  for (const file of files) {
+    const { size, isDirectory } = file;
+    const parts = relativeParts(file);
+    for (const name of parts) {
+      if (typeof name !== 'string' || !name || name.length > 240 || /[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(name) ||
+          /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(\.|$)/i.test(name)) throw new Error('Unsupported clipboard file name.');
+    }
+    if (parts.length > 1 && !directories.has(file.path)) throw new Error('Missing clipboard parent folder.');
+    if (isDirectory) directories.add(parts.join('\\'));
+    const key = parts.join('\\').normalize('NFC').toLowerCase();
     if (names.has(key)) throw new Error('The clipboard contains duplicate file names.');
     names.add(key);
     if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid clipboard file size.');
@@ -65,7 +35,7 @@ function checkDescriptors(files) {
 }
 
 // Each session owns its open file handles. Only completed, published paths outlive it.
-function registerRdpClipboard({ ipcMain, clipboard, getWindow, getSession, getCacheDirectory, fileList = nativeFileList, version = clipboardVersion }) {
+function registerRdpClipboard({ ipcMain, clipboard, protocol = 'rdp', dragIcon, getWindow, getSession, getCacheDirectory, fileList = nativeFileList, version = clipboardVersion }) {
   const uploads = new VncLocalFiles();
   const batches = new Map();
   let published;
@@ -89,9 +59,9 @@ function registerRdpClipboard({ ipcMain, clipboard, getWindow, getSession, getCa
       await Promise.allSettled(expired.filter(p => !inUse.has(p)).map(p => fs.rm(p, { recursive: true, force: true })));
     }
   }
-  const handle = (name, fn) => ipcMain.handle('rdp:files-' + name, async (event, sessionId, ...args) => {
+  const handle = (name, fn) => ipcMain.handle(protocol + ':files-' + name, async (event, sessionId, ...args) => {
     const session = getSession();
-    if (!session || session.id !== sessionId || event.sender !== getWindow()?.webContents) throw new Error('RDP session changed.');
+    if (!session || session.id !== sessionId || event.sender !== getWindow()?.webContents) throw new Error('Desktop session changed.');
     return fn(session, ...args);
   });
   async function discard(batch) {
@@ -106,6 +76,31 @@ function registerRdpClipboard({ ipcMain, clipboard, getWindow, getSession, getCa
     if (!batch || batch.sessionId !== session.id) throw new Error('RDP clipboard transfer ended.');
     return batch;
   }
+  handle('drag', session => {
+    const window = getWindow();
+    if (!window?.isFocused() || !dragIcon || published?.sessionId !== session.id || !published.paths.length) return false;
+    window.webContents.startDrag({ file: published.paths[0], files: published.paths, icon: dragIcon });
+    return true;
+  });
+  handle('content', () => {
+    const image = clipboard.readImage();
+    const png = image.isEmpty() ? null : image.toPNG();
+    if (png?.length > 32 * 1024 * 1024) throw new Error('Clipboard image exceeds 32 MB.');
+    return { text: clipboard.readText(), html: clipboard.readHTML(), png };
+  });
+  handle('write-content', (_session, { text, html, png }) => {
+    if (!getWindow()?.isFocused()) return false;
+    const content = {};
+    if (typeof text === 'string') content.text = text;
+    if (typeof html === 'string' && html) content.html = html;
+    if (png instanceof Uint8Array && png.length && png.length <= 32 * 1024 * 1024) {
+      const image = require('electron').nativeImage.createFromBuffer(Buffer.from(png));
+      if (!image.isEmpty()) content.image = image;
+    }
+    if (!Object.keys(content).length) return false;
+    clipboard.write(content);
+    return true;
+  });
   handle('local', async (session) => {
     const signal = session.controller.signal;
     const formats = clipboard.availableFormats();
@@ -113,18 +108,13 @@ function registerRdpClipboard({ ipcMain, clipboard, getWindow, getSession, getCa
     const paths = await fileList(clipboard, null, signal);
     signal.throwIfAborted();
     if (published?.sessionId === session.id && JSON.stringify(paths) === JSON.stringify(published.paths)) return { remote: true };
-    if (paths.length > 100) throw new Error('Copy up to 100 files at a time.');
-    const files = [];
-    try {
-      for (const p of paths) {
-        files.push(await uploads.openUpload(p, session.id));
-        signal.throwIfAborted();
-      }
-      return { files };
-    } catch (error) {
-      await Promise.allSettled(files.map(f => uploads.finish(f.id, session.id)));
+    const files = await uploads.openSelection(paths, session.id, signal);
+    try { if (files.length) checkDescriptors(files); }
+    catch (error) {
+      await Promise.allSettled(files.filter(f => f.id).map(f => uploads.finish(f.id, session.id)));
       throw error;
     }
+    return { files };
   });
   handle('read', (s, id, offset, length) => uploads.read(id, s.id, offset, length));
   handle('release', (s, ids) => Promise.allSettled(ids.map(id => uploads.finish(id, s.id))));
@@ -138,10 +128,12 @@ function registerRdpClipboard({ ipcMain, clipboard, getWindow, getSession, getCa
     const directory = await fs.mkdtemp(path.join(getCacheDirectory(), 'batch-'));
     const batch = { id: randomUUID(), sessionId: s.id, directory, files: [], controller: new AbortController(), expectedVersion };
     try {
-      for (const { name, size } of descriptors) {
-        const destination = path.join(directory, name);
-        const handle = await fs.open(destination, 'wx', 0o600);
-        batch.files.push({ destination, size, handle, written: 0 });
+      for (const descriptor of descriptors) {
+        const destination = path.join(directory, ...relativeParts(descriptor));
+        const file = { destination, root: !descriptor.path, size: descriptor.size, written: 0 };
+        if (descriptor.isDirectory) await fs.mkdir(destination, { mode: 0o700 });
+        else file.handle = await fs.open(destination, 'wx', 0o600);
+        batch.files.push(file);
       }
       s.controller.signal.throwIfAborted();
       batches.set(batch.id, batch);
@@ -150,7 +142,7 @@ function registerRdpClipboard({ ipcMain, clipboard, getWindow, getSession, getCa
   });
   handle('append', async (s, id, index, offset, bytes) => {
     const file = current(id, s).files[index];
-    if (!file || file.busy || file.written !== offset || !(bytes instanceof Uint8Array) ||
+    if (!file?.handle || file.busy || file.written !== offset || !(bytes instanceof Uint8Array) ||
         !bytes.length || bytes.length > 65536 || offset + bytes.length > file.size) throw new Error('Invalid clipboard file chunk.');
     file.busy = true;
     try {
@@ -161,9 +153,10 @@ function registerRdpClipboard({ ipcMain, clipboard, getWindow, getSession, getCa
   handle('cancel', (s, id) => discard(current(id, s)));
   handle('publish', async (s, id) => {
     const batch = current(id, s);
+    if (getWindow()?.isFocused?.() === false) throw new Error('Desktop window lost focus.');
     if (batch.files.some(f => f.busy || f.written !== f.size)) throw new Error('Incomplete clipboard file transfer.');
-    await Promise.all(batch.files.map(file => file.handle.close()));
-    const paths = batch.files.map(file => file.destination);
+    await Promise.all(batch.files.map(file => file.handle?.close()));
+    const paths = batch.files.filter(file => file.root).map(file => file.destination);
     s.controller.signal.throwIfAborted();
     const signal = AbortSignal.any([s.controller.signal, batch.controller.signal]);
     await fileList(clipboard, paths, signal, batch.expectedVersion);

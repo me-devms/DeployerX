@@ -101,7 +101,9 @@ test('persists custom terminal tab names and edits them inline', async () => {
   ]);
 
   assert.equal(source.includes("TERMINAL_TAB_NAMES_STORAGE_KEY = 'deployerx.terminal-tab-names.v1'"), true, 'terminal names use a stable storage key');
-  assert.match(source, /function saveTerminalTabNames\([\s\S]*?localStorage\.setItem\(TERMINAL_TAB_NAMES_STORAGE_KEY/, 'custom names are written to local storage');
+  assert.match(source, /function terminalTabNamesKey\(\)[^}]*'offline' \? TERMINAL_TAB_NAMES_STORAGE_KEY\s*: TERMINAL_TAB_NAMES_STORAGE_KEY \+ ':' \+ workspaceStorageScope\(\)/, 'offline names remain available and workspace names stay separate');
+  assert.match(source, /localStorage\.getItem\(terminalTabNamesKey\(\)\)/, 'custom names use the current workspace');
+  assert.match(source, /function saveTerminalTabNames\([\s\S]*?localStorage\.setItem\(terminalTabNamesKey\(\)/, 'custom names are written to local storage');
   assert.match(source, /function startTerminalTabRename\([\s\S]*?state\.terminalTabRename = \{ projectId, tabId \}/, 'renaming opens an inline edit state');
   assert.match(source, /function finishTerminalTabRename\([\s\S]*?saveTerminalTabNames\(projectId\)/, 'inline rename saves custom names');
   assert.equal(source.includes("window.prompt('Rename terminal'"), false, 'terminal renaming does not use Electron-unsupported native prompts');
@@ -127,6 +129,22 @@ test('keeps the terminal shell fixed while xterm owns output scrolling', async (
   assert.match(styles, /body\.project-view-active \.app-shell \{\s+height: 100dvh;\s+min-height: 0;\s+overflow: hidden;/, 'app shell stays locked to the viewport');
   assert.match(styles, /body\.project-view-active #projectView:not\(\.hidden\) \{\s+display: grid;\s+grid-template-rows: auto minmax\(0, 1fr\);/, 'project header and terminal use fixed grid rows');
   assert.match(styles, /\.main-terminal-output \.xterm-scrollable-element > \.scrollbar > \.slider[\s\S]*?background: transparent !important;/, 'xterm scrollbar slider stays hidden without disabling terminal scrolling');
+});
+
+test('offers Files and Live metrics in the SSH side panel and keeps the directory controls', async () => {
+  const html = await fs.readFile(path.join(rendererDirectory, 'index.html'), 'utf8');
+  const rail = html.match(/<aside id="directoryRail"[\s\S]*?<\/aside>/)?.[0];
+  assert.ok(rail, 'directory panel exists');
+  assert.match(rail, /aria-label="Connected host tools"/);
+  assert.match(rail, /id="showFiles"[^>]*>[\s\S]*?Files<\/button>/);
+  assert.match(rail, /id="showMetrics"[^>]*>[\s\S]*?Live metrics<\/button>/);
+  assert.match(rail, /id="metricsDock"/);
+  assert.match(rail, /id="sshDirectoryPanel"[^>]+aria-labelledby="showFiles"/);
+  assert.match(rail, /id="metricsDock"[^>]+aria-labelledby="showMetrics"/);
+  assert.doesNotMatch(rail, /role="tab(list|panel)?"|Scripts|Run script/);
+  for (const id of ['sshDirectoryPath', 'sshDirectoryRefreshButton', 'sshDirectoryList', 'sshUploadButton', 'sshDirectoryDownloadButton']) {
+    assert.ok(rail.includes(`id="${id}"`), id);
+  }
 });
 
 test('prevents native text highlighting in the SSH directory browser', async () => {

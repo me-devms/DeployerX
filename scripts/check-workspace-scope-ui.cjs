@@ -34,7 +34,7 @@ app.whenReady().then(async () => {
   win.webContents.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']}, (_, done) => done({cancel:true}));
   try {
     await fs.mkdir(output, {recursive:true});
-    await fs.writeFile(file, `<!doctype html><html data-theme="termius-dark"><head><base href="${pathToFileURL(path.join(root,'src/renderer')+path.sep).href}"><link rel="stylesheet" href="styles.css"></head><body></body></html>`);
+    await fs.writeFile(file, `<!doctype html><html data-theme="deployerx-dark"><head><base href="${pathToFileURL(path.join(root,'src/renderer')+path.sep).href}"><link rel="stylesheet" href="styles.css"></head><body></body></html>`);
     await win.loadFile(file);
     await win.webContents.executeJavaScript(`
       const original=new DOMParser().parseFromString(${JSON.stringify(html)},'text/html');

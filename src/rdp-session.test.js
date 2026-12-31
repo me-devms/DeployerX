@@ -77,7 +77,7 @@ const tls = require('node:tls');
 const fs = require('node:fs');
 const { once } = require('node:events');
 
-async function openTestProxy(t, accept, timeout = 1500) {
+async function openTestProxy(t, accept, timeout = 1500, verifyCertificate) {
   const peers = new Set();
   const server = net.createServer(socket => {
     peers.add(socket);
@@ -88,7 +88,7 @@ async function openTestProxy(t, accept, timeout = 1500) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const errors = [];
-  const manager = new RdpSessionManager({ connectTimeoutMs: timeout,
+  const manager = new RdpSessionManager({ connectTimeoutMs: timeout, verifyCertificate,
     onEvent: event => { if (event.type === 'proxy-error') errors.push(event.message); } });
   const session = await manager.start({ rdp: { host: '127.0.0.1', port: server.address().port } });
   const socket = new WebSocket(session.proxyUrl);
@@ -107,6 +107,7 @@ const confirm = Buffer.from('030000130ed000000000000200080002000000', 'hex');
 test('assembles split X.224 headers, negotiates TLS and relays a multi-frame desktop stream', { timeout: 5000 }, async t => {
   const fixture = name => fs.readFileSync(require.resolve('ssh2/test/fixtures/https_' + name + '.pem'));
   const context = tls.createSecureContext({ cert: fixture('cert'), key: fixture('key') });
+  let trusted = 0;
   const proxy = await openTestProxy(t, socket => {
     socket.write(confirm.subarray(0, 2));
     setTimeout(() => {
@@ -115,7 +116,7 @@ test('assembles split X.224 headers, negotiates TLS and relays a multi-frame des
       secure.on('error', () => {});
       secure.pipe(secure);
     }, 10);
-  });
+  }, 1500, ({ fingerprint }) => { assert.match(fingerprint, /^[A-F0-9:]{95}$/); trusted++; return true; });
   const reply = once(proxy.socket, 'message');
   proxy.start();
   assert.ok((await reply)[0].includes(confirm));
@@ -139,6 +140,7 @@ test('assembles split X.224 headers, negotiates TLS and relays a multi-frame des
   });
   proxy.socket.send(payload);
   assert.deepEqual(await result, payload);
+  assert.equal(trusted, 1);
   assert.deepEqual(proxy.errors, []);
 });
 
@@ -168,4 +170,23 @@ test('stopping a proxy while TLS is pending closes its upstream socket', { timeo
   await proxy.manager.closeAll();
   await closed;
   assert.deepEqual(proxy.errors, []);
+});
+
+test('rejects untrusted certificates by default and checks changed fingerprints again', async () => {
+  const peer = fingerprint256 => ({
+    authorized: false, authorizationError: 'self signed certificate',
+    getPeerCertificate: () => ({ subject: { CN: 'server' }, fingerprint256 })
+  });
+  const endpoint = { host: 'server' };
+  const verify = (manager, hash) => manager.verifyPeer(peer(hash), endpoint, 'server:3389', new AbortController().signal);
+  await assert.rejects(verify(new RdpSessionManager(), 'one'), /not trusted/);
+  const decisions = [];
+  const manager = new RdpSessionManager({ verifyCertificate: request => {
+    decisions.push(request.changed);
+    return !request.changed;
+  } });
+  await verify(manager, 'one');
+  await verify(manager, 'one');
+  await assert.rejects(verify(manager, 'two'), /not trusted/);
+  assert.deepEqual(decisions, [false, true]);
 });

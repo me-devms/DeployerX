@@ -1,6 +1,5 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow } = require('electron');
 
 const VIEWPORTS = [
@@ -9,32 +8,22 @@ const VIEWPORTS = [
   { name: 'wrapped', width: 880, height: 760 }
 ];
 
-async function prepareHtml(outputDirectory) {
-  let html = await fs.readFile(path.join(__dirname, 'index.html'), 'utf8');
-  html = html.replace('./styles.css', pathToFileURL(path.join(__dirname, 'styles.css')).href);
-  html = html.replaceAll('../../assets/deployerx-logo.png', pathToFileURL(path.join(__dirname, '..', '..', 'assets', 'deployerx-logo.png')).href);
-  html = html.replace(/\s*<script[^>]+src="[^"]+"[^>]*><\/script>/g, '');
-  const htmlPath = path.join(outputDirectory, 'app-update-header.html');
-  await fs.writeFile(htmlPath, html, 'utf8');
-  return htmlPath;
+async function prepareHeader(name) {
+  while (document.querySelector('.app-shell').classList.contains('hidden')) await new Promise(requestAnimationFrame);
+  applyTheme(name === 'laptop' ? 'deployerx-light' : 'deployerx-dark', { persist: false, announce: false });
+  const status = { desktop: 'available', laptop: 'downloading', wrapped: 'downloaded' }[name];
+  applyAppUpdateState({ status, availableVersion: '1.2.3', downloadPercent: 64, canInstall: status === 'downloaded' });
+  if (name === 'wrapped') {
+    setSettingsTab('about');
+    showView('team');
+  }
+  document.getElementById('topNotificationsButton').click();
+  await document.fonts.ready;
+  await new Promise(requestAnimationFrame);
 }
-
-function prepareHeaderScript() {
-  return `(() => {
-    document.documentElement.dataset.theme = 'light';
-    document.getElementById('startupLoader')?.remove();
-    document.querySelector('.app-shell')?.classList.remove('hidden');
-    const update = document.getElementById('topUpdateButton');
-    update?.classList.remove('hidden');
-    if (update) update.dataset.status = 'downloaded';
-    const label = document.getElementById('topUpdateButtonLabel');
-    if (label) label.textContent = 'Update now';
-  })()`;
-}
-
 function measurementScript(name) {
   return `(() => {
-    const ids = ['topUpdateButton', 'emergencyStopButton', 'topWorkspaceSwitcher', 'topNotificationsButton', 'teamButton'];
+    const ids = ['workspaceSearch', 'themeToggle', 'topUpdateButton', 'topWorkspaceSwitcher', 'topNotificationsButton', 'topProfileButton', 'serversButton', 'sftpButton'];
     const controls = ids.map((id) => document.getElementById(id)).filter(Boolean);
     const rects = controls.map((element) => element.getBoundingClientRect());
     const overlaps = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1
@@ -42,7 +31,10 @@ function measurementScript(name) {
     return {
       name: '${name}',
       viewport: { width: innerWidth, height: innerHeight },
-      updateVisible: Boolean(document.getElementById('topUpdateButton')?.getClientRects().length),
+      updateVisible: document.getElementById('topUpdateButtonLabel').offsetWidth > 30,
+      label: document.getElementById('topUpdateButtonLabel').innerText,
+      inbox: document.querySelector('.notification-update-action')?.innerText,
+      besideSearch: rects[0].right <= rects[2].left && rects[2].right <= rects[4].left,
       controlsInsideViewport: rects.every((rect) => rect.left >= -1 && rect.right <= innerWidth + 1),
       controlsOverlap: rects.some((rect, index) => rects.slice(index + 1).some((other) => overlaps(rect, other))),
       documentOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
@@ -53,20 +45,29 @@ function measurementScript(name) {
 async function main() {
   const outputDirectory = process.argv[2];
   if (!outputDirectory) throw new Error('Update header fixture requires an output directory.');
+  app.disableHardwareAcceleration();
+  app.setPath('userData', outputDirectory);
   await fs.mkdir(outputDirectory, { recursive: true });
-  const htmlPath = await prepareHtml(outputDirectory);
   await app.whenReady();
-
-  const window = new BrowserWindow({ show: false, width: 1440, height: 800, backgroundColor: '#f8f9fb' });
+  const window = new BrowserWindow({
+    show: false, frame: false, enableLargerThanScreen: true, width: 1440, height: 800,
+    webPreferences: { preload: path.join(__dirname, 'offline-ui-preload.js'), partition: 'update-test', backgroundThrottling: false }
+  });
   try {
     const results = [];
     for (const viewport of VIEWPORTS) {
       window.setContentSize(viewport.width, viewport.height);
-      await window.loadFile(htmlPath);
-      await window.webContents.executeJavaScript(prepareHeaderScript());
+      await window.loadFile(path.join(__dirname, 'index.html'));
+      await window.webContents.executeJavaScript('(' + prepareHeader.toString() + ')(' + JSON.stringify(viewport.name) + ')');
       await new Promise((resolve) => setTimeout(resolve, 60));
       const measurement = await window.webContents.executeJavaScript(measurementScript(viewport.name));
-      const image = await window.webContents.capturePage();
+      const image = await window.webContents.capturePage().catch(async (error) => {
+        // A hidden window can lose its first compositor frame immediately after a resize.
+        if (!error.message.includes('UnknownVizError')) throw error;
+        window.webContents.invalidate();
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return window.webContents.capturePage();
+      });
       const outputPath = path.join(outputDirectory, `app-update-header-${viewport.name}.png`);
       const bytes = image.toPNG();
       await fs.writeFile(outputPath, bytes);

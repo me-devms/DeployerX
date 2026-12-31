@@ -47,7 +47,7 @@ test('wires workspace user management and server permission enforcement end to e
   assert.match(renderer, /applyTeamSnapshot\(snapshot\);\s+resetWorkspaceData\(\);\s+await enterCloudWorkspace\(\)/);
   assert.match(renderer, /Promise\.all\(projectIds\.map\(\(projectId\) => disconnectProjectConnections\(projectId\)\)\)/);
   assert.match(main, /return switchedTeamSnapshot\(nextSettings, auth, team, member\)/);
-  assert.match(main, /queueWorkspaceSwitchMaintenance\(String\(teamId\)\)/);
+  assert.match(rules, /match \/workspaceControlRecords\/\{recordId\} \{\s+allow list, delete: if isTeamOwner\(teamId\);\s+\}/);
   assert.match(preload, /workspace:commands:validate/);
   assert.match(rules, /allow delete: if hasTeamPermission\(teamId, 'server\.delete'\)/);
   assert.match(rules, /hasServerAccess\(teamId, projectId\)/);

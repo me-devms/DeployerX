@@ -1,166 +1,118 @@
 <p align="center">
-  <img src="assets/deployerx-logo.png" alt="DeployerX" width="96" />
+  <img src="assets/deployerx-logo.png" alt="" width="80">
 </p>
 
 <h1 align="center">DeployerX</h1>
 
 <p align="center">
-  <strong>Operations, deployment, and observability for the servers you control.</strong>
+  Manage Linux and Windows servers from one desktop app.<br>
+  Open SSH terminals, transfer files, connect over RDP or VNC, and inspect live metrics.
 </p>
 
 <p align="center">
-  A local-first Windows workspace for SSH, SFTP, real-time server monitoring, and remote server administration.
-</p>
-
-<p align="center">
-  <a href="https://github.com/me-devms/DeployerX/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/me-devms/DeployerX?display_name=tag&style=flat-square&color=2ecfa6" /></a>
-  <a href="https://github.com/me-devms/DeployerX/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/me-devms/DeployerX/total?style=flat-square&color=4ea1ff" /></a>
-  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows" />
-  <img alt="Electron" src="https://img.shields.io/badge/Electron-43-47848F?style=flat-square&logo=electron" />
-  <a href="https://github.com/me-devms/DeployerX/issues"><img alt="Issues" src="https://img.shields.io/github/issues/me-devms/DeployerX?style=flat-square" /></a>
+  <a href="https://github.com/me-devms/DeployerX/releases/latest"><img src="https://img.shields.io/github/v/release/me-devms/DeployerX?display_name=tag&amp;style=flat-square&amp;color=087969" alt="Latest release"></a>
+  <a href="https://github.com/me-devms/DeployerX/releases"><img src="https://img.shields.io/github/downloads/me-devms/DeployerX/total?style=flat-square&amp;color=376ba1" alt="Total downloads"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/me-devms/DeployerX/releases/latest"><strong>Download DeployerX</strong></a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://github.com/me-devms/DeployerX/issues">Report an issue</a>
+  &nbsp;·&nbsp; <a href="#connect-to-your-first-host">Quick start</a>
+  &nbsp;·&nbsp; <a href="#run-from-source">Run from source</a>
+  &nbsp;·&nbsp; <a href="https://github.com/me-devms/DeployerX/issues">Report an issue</a>
 </p>
 
-<p align="center">
-  <img src="assets/screenshots/deployerx-command-center.png" alt="DeployerX Command Center showing server inventory and fleet health" width="100%" />
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hosts-dark.png">
+  <img src="docs/images/hosts-light.png" alt="DeployerX Hosts view with favorites, groups and two connected servers in the tab bar" width="100%">
+</picture>
 
-<p align="center"><sub>The DeployerX Command Center with sample infrastructure data.</sub></p>
-
-## One workspace for infrastructure work
-
-Register a host once to connect over SSH, browse files, run saved commands, and review live server metrics.
-
-| Workspace | What it gives you |
-| --- | --- |
-| **Command Center** | Fleet health, active SSH sessions, server groups, and quick navigation |
-| **Hosts** | Searchable server inventory, groups, favorites, connection details, and saved commands |
-| **SSH & SFTP** | Multi-tab terminals, per-user sessions, file browsing, transfers, folders, rename, and delete |
-| **Real-Time Monitor** | Live CPU, memory, disk, network, process, and service visibility |
-
-## Built for daily operations
-
-- Open an SSH terminal directly from the top navigation.
-- Keep simultaneous terminal sessions clearly labeled by sequence and username.
-- Save commands per server and stream their output as they run.
-- Browse remote files over SFTP without exposing plain FTP.
-- Organize Linux and Windows hosts into groups and favorites.
-- Connect to compatible Windows hosts through the embedded VNC workspace.
-- Work locally without an account, or configure an optional Firebase workspace for team sync.
-- Expose bounded SSH, SFTP, and live metrics tools to trusted AI clients through a loopback-only MCP endpoint.
-- Choose from light and dark themes designed for long operational sessions.
-
-## What's new in v0.2.13
-
-- Adds file copy and paste between the local computer and a connected RDP session.
-- Pauses requests to a Firestore database when it reaches its quota and retries after a cooldown.
-- Removes Backup Manager, Uptime Monitor, and AI Deployment. The Windows installer stops the legacy uptime worker during upgrades.
-
-Read the complete changes on the [v0.2.13 release page](https://github.com/me-devms/DeployerX/releases/tag/v0.2.13).
-
-## What's new in v0.2.2
-
-- Detects supported local MCP clients, including Codex, Claude Code, and OpenCode, and configures or disconnects them from Settings.
-- Starts MCP automatically for connected clients, recovers encrypted credentials when the local key changes, and falls back to a nearby port when the preferred port is busy.
-- Adds clearer MCP reachability, connection, and credential error states with bundled agent logos and a more responsive connection guide.
-- Bundles DM Sans fonts for consistent desktop and printable Uptime report rendering.
-
-> [!NOTE]
-> The hosted Windows artifacts for v0.2.2 intentionally exclude the local-only DeployerX DB Access Manager payload.
+*The screenshots show the current source build with sample hosts. The [latest published release](https://github.com/me-devms/DeployerX/releases/latest) may have a different interface.*
 
 ## Download
 
-DeployerX is distributed for 64-bit Windows and Linux, plus Intel and Apple Silicon Macs.
+Open [GitHub Releases](https://github.com/me-devms/DeployerX/releases/latest), expand **Assets**, and choose the package for your computer.
 
-| Platform | Package | Download |
-| --- | --- | --- |
-| **Windows x64** | Setup | [DeployerX-0.2.13-Setup-x64.exe](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-Setup-x64.exe) |
-| **Windows x64** | Portable | [DeployerX-0.2.13-Portable-x64.exe](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-Portable-x64.exe) |
-| **Linux x64** | AppImage | [DeployerX-0.2.13-x86_64.AppImage](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x86_64.AppImage) |
-| **Linux x64** | Debian/Ubuntu | [DeployerX-0.2.13-amd64.deb](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-amd64.deb) |
-| **Linux x64** | Fedora/RHEL | [DeployerX-0.2.13-x86_64.rpm](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x86_64.rpm) |
-| **macOS Intel** | DMG | [DeployerX-0.2.13-x64.dmg](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x64.dmg) |
-| **macOS Intel** | ZIP | [DeployerX-0.2.13-x64.zip](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-x64.zip) |
-| **macOS Apple Silicon** | DMG | [DeployerX-0.2.13-arm64.dmg](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-arm64.dmg) |
-| **macOS Apple Silicon** | ZIP | [DeployerX-0.2.13-arm64.zip](https://github.com/me-devms/DeployerX/releases/download/v0.2.13/DeployerX-0.2.13-arm64.zip) |
+| Platform | Package |
+| --- | --- |
+| Windows x64 | **Setup** for installation and in-app updates, or **Portable** to run without installing |
+| macOS | **DMG** or **ZIP** for Apple Silicon (`arm64`) or Intel (`x64`) |
+| Linux x64 | **AppImage**, **DEB** for Debian or Ubuntu, or **RPM** for Fedora or RHEL |
 
-Windows may show a SmartScreen warning and macOS may require manual approval because the current release artifacts are unsigned. Confirm that every file came from this repository's release page before running it.
+Windows and macOS may display a warning for unsigned packages. Check that your download came from this repository’s release page.
+
+## Connect to your first host
+
+1. Choose **Continue locally** to try DeployerX without creating an account. Choose **Set up local workspaces** if you need separate users and permissions.
+2. Open **Hosts**, select **+**, then **New host**. Give the host a name and choose its system and connection method.
+3. Enter the address, port, and credentials. Save the host and select **Connect**. If you saved multiple SSH users, choose the account for this session.
+4. Open another host with **+** or return to **Hosts** and choose **Resume**. Press `/` in the host library to search.
+
+## Inside the workspace
+
+| Area | What you can do |
+| --- | --- |
+| **Hosts** | Pin favorites, organize hosts into groups, and switch between connected servers in the tab bar. |
+| **SSH** | Open multiple terminals per host, split the view, run saved commands, and customize fonts and colors. |
+| **Files** | Browse files beside a terminal, edit remote text, or open the SFTP workspace for transfers and transfer history. |
+| **Remote desktop** | Connect through RDP or VNC, switch displays, and send keyboard shortcuts to the remote computer. |
+| **Live metrics** | Check CPU, memory, disk, network, and uptime on supported hosts. |
+| **Notifications** | Review invitations, connection events, transfers, backups, and pending app updates. |
+
+![Two connected server tabs with an SSH terminal and the remote Files panel open](docs/images/terminal.png)
+
+### Install updates when your work is finished
+
+The Windows **Setup** build checks GitHub shortly after launch and every minute while running. When a newer release is available, choose **Update Now** beside Search or in Notifications. Both show download progress.
+
+Once the download is verified, choose **Install Now** to restart DeployerX or **Later** to keep your sessions running. The update stays pinned even after **Clear all**. Quitting the app does not install a deferred update. Portable, macOS, and Linux users can download the next version from [Releases](https://github.com/me-devms/DeployerX/releases).
+
+## Accounts and sharing
+
+You can keep hosts on one computer, share selected hosts with teammates, or configure cloud workspaces. Switching workspaces closes the previous workspace’s connections in that window.
+
+| Goal | Where to start |
+| --- | --- |
+| Work alone | Choose **Continue locally**. Firebase is optional. |
+| Manage local users or share over a private network | Follow [Local accounts and LAN sharing](LOCAL_COLLABORATION.md). The first account owns the installation. |
+| Invite users on other computers by email | Configure HTTPS and SMTP using [Cross-device sharing](WORKSPACE_SHARING.md). The hosting computer must stay online. |
+| Use cloud workspaces | Review [Google sign-in and workspace access](GOOGLE_WORKSPACE_ACCESS.md) before configuring Firebase or granting access. |
+
+**AI client integration.** Open **Settings → Integrations** to connect a supported client to the local Model Context Protocol (MCP) server. The server listens on `127.0.0.1` by default. Its token is scoped to one workspace. Switching workspaces does not move that token. Only connect trusted clients and review the hosts they can access.
 
 ## Run from source
 
-Requirements:
+Use Git, Node.js 22.13 or newer, and npm. From a terminal, run
 
-- Windows, Linux, or macOS
-- Node.js LTS and npm
-- Git
-
-```powershell
+```sh
 git clone https://github.com/me-devms/DeployerX.git
 cd DeployerX
-npm install
+npm ci
 npm start
 ```
 
-Choose **Local Workspace** on first launch to use DeployerX without a hosted backend. Firebase configuration is optional and only required for cloud workspace features.
+Use `npm run dev` to restart Electron when source files change. For cloud development, copy [firebase.config.example.json](firebase.config.example.json) to `firebase.config.json` and supply your own project settings. Keep credentials and local configuration out of Git.
 
-## Build release packages
+### Test and build
 
-Windows setup and portable executables can be built locally with `build-exe.bat`.
-To build every supported package from Windows, commit and push the repository, sign in with the GitHub CLI, and run:
+Run the focused desktop checks from the repository root.
 
-```powershell
-build-all.bat 1.2.3
+```sh
+node --test src/app-updates.test.js src/renderer/confirm-dialog.test.js src/renderer/workspace-ui.test.js
 ```
 
-The command starts native GitHub-hosted builds for Windows x64, Linux x64, macOS Intel, and macOS Apple Silicon, waits for them, and downloads the packages into `dist`. Add `--release` to also create or update the matching `v1.2.3` GitHub release. The hosted Windows package excludes the local-only DB Access Manager companion; use `build-exe.bat` when that payload is required. The macOS packages are unsigned until Apple signing and notarization credentials are configured in the repository.
+The UI tests open hidden Electron windows with sample data. The Firestore rules test uses a local emulator and requires Java and `FIRESTORE_EMULATOR_JAR`.
 
-## Local-first by default
+For a local Windows package, configure `firebase.config.json` and run `npm run package:win:app`. The output goes into `dist/`.
 
-Server profiles, templates, settings, and operational data can remain on the current Windows user profile. DeployerX does not require a hosted service for local mode.
+The [multi-platform workflow](.github/workflows/build-all.yml) builds Windows, macOS, and Linux packages. Maintainers can run it manually with **Build all platforms** or use [build-all.bat](build-all.bat) with the GitHub CLI. The workflow requires the `FIREBASE_CONFIG_JSON_BASE64` repository secret.
 
-Optional cloud workspaces support team membership and synchronized workspace data. Sensitive SSH values are encrypted before cloud storage using a key derived from the team passphrase. Keep that passphrase in a separate password manager because DeployerX cannot recover it.
+- **Build only** — Run `build-all.bat 1.2.3` to build and download packages for the specified version.
+- **Publish** — Add `--release` or push a stable version tag such as `v1.2.3`. The workflow checks the Windows installer, blockmap, and update manifest before publication. An ordinary branch push leaves the published desktop release unchanged.
 
-## Security model
+## Contributing and attribution
 
-- SSH and MCP credentials are resolved inside the desktop main process, not exposed as browser state.
-- The MCP integration listens on `127.0.0.1` by default and requires bearer authentication.
-- Cloud workspace secrets use authenticated encryption before synchronization.
-- Emergency Stop provides one place to interrupt active operations.
+For a bug report, include your operating system, app version, and steps to reproduce it in [GitHub Issues](https://github.com/me-devms/DeployerX/issues). Redact credentials, host addresses, and private terminal output. For UI contributions, see the [settings and shared prompt guide](SETTINGS_UI_GUIDE.md).
 
-Use least-privilege accounts, prefer SSH keys, verify host keys, and review saved commands before executing them.
+See [third-party notices](THIRD_PARTY_NOTICES.md) and [bundled licenses](third_party_licenses/) for dependency attribution. This repository does not include a top-level project license.
 
-## Technology
-
-DeployerX is built with Electron and Node.js. Its operational stack includes xterm.js, `ssh2`, SQLite, noVNC, Monaco, and provider SDKs for supported storage and workspace integrations.
-
-```text
-DeployerX/
-|-- assets/                  Brand assets and product screenshots
-|-- src/
-|   |-- renderer/            Desktop interface, terminal, SFTP, and VNC views
-|   |-- main.js              Electron lifecycle and IPC composition
-|   |-- mcp-server.js        Authenticated local MCP endpoint
-|   `-- preload.js           Sandboxed renderer bridge
-|-- third_party_licenses/    Bundled dependency licenses
-|-- package.json             Runtime and packaging configuration
-`-- THIRD_PARTY_NOTICES.md   Third-party attribution
-```
-
-## Contributing
-
-Focused bug reports and feature requests are welcome in [GitHub Issues](https://github.com/me-devms/DeployerX/issues). For code changes, create a branch, add relevant tests, run the focused checks for the affected module, and open a pull request describing the behavior and verification performed.
-
-## License and attribution
-
-Third-party software notices are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with license texts under `third_party_licenses/`.
-
-This repository does not currently contain a top-level project license. Source availability should not be interpreted as permission to redistribute or create derivative works until the maintainer adds one.
-
-<p align="center">
-  Created and maintained by <a href="https://everythingx.in/">EverythingX</a>.
-</p>
+<p align="center">Maintained by <a href="https://everythingx.in/">EverythingX</a></p>

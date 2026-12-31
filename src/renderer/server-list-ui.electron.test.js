@@ -11,7 +11,7 @@ app.whenReady().then(async () => {
     show: false,
     width: 1343,
     height: 760,
-    backgroundColor: '#1d2021',
+    backgroundColor: '#1a1a1a',
     webPreferences: { contextIsolation: true, nodeIntegration: false }
   });
   let exitCode = 0;
@@ -25,11 +25,11 @@ app.whenReady().then(async () => {
       document.getElementById('startupLoader')?.remove();
       document.querySelector('.app-shell')?.classList.remove('hidden');
       document.querySelector('.app-shell')?.style.setProperty('display', 'grid', 'important');
-      document.documentElement.dataset.theme = 'gruvbox-dark';
-      activeThemeId = 'gruvbox-dark';
+      document.documentElement.dataset.theme = 'deployerx-dark';
+      activeThemeId = 'deployerx-dark';
       state.setup.mode = 'offline';
       state.setup.complete = true;
-      state.projects = Array.from({ length: 18 }, (_, index) => ({
+      state.projects = Array.from({ length: 36 }, (_, index) => ({
         id: 'server-' + index,
         name: 'Server ' + String(index + 1).padStart(2, '0'),
         group: index < 9 ? 'Production' : 'Internal',
@@ -46,21 +46,27 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 220));
     await window.webContents.executeJavaScript(`document.querySelectorAll('.toast').forEach((toast) => toast.classList.add('hidden'));`);
 
-    const topState = await window.webContents.executeJavaScript(`(() => {
+    const topState = await window.webContents.executeJavaScript(`(async () => {
       const view = document.getElementById('serversView');
-      const header = document.querySelector('.servers-view-header');
-      const search = document.querySelector('.server-toolbar-search');
-      const input = document.getElementById('serversFilterSearch');
-      const headerStyle = getComputedStyle(header);
+      const header = document.querySelector('.app-topbar');
+      const search = document.querySelector('#workspaceSearch .app-search');
+      const input = document.getElementById('workspaceSearchInput');
+      const searchToggle = document.getElementById('workspaceSearchToggle');
+      searchToggle.click();
+      await new Promise(resolve => setTimeout(resolve, 240));
       const searchStyle = getComputedStyle(search);
       const inputStyle = getComputedStyle(input);
       return {
         viewWidth: view.clientWidth,
-        headerPosition: headerStyle.position,
+        headerAbsent: !view.querySelector('header'),
         headerScrollTop: view.scrollTop,
         headerHeight: header.getBoundingClientRect().height,
-        actionsInsideView: document.getElementById('dashboardCreateButton').getBoundingClientRect().right <= view.getBoundingClientRect().right + 1,
+        actionsInsideView: search.getBoundingClientRect().right <= document.getElementById('topNotificationsButton').getBoundingClientRect().left,
         searchBackground: searchStyle.backgroundColor,
+        iconBackground: getComputedStyle(searchToggle).backgroundColor,
+        iconGap: input.getBoundingClientRect().left - searchToggle.querySelector('svg').getBoundingClientRect().right,
+        searchBorder: searchStyle.borderColor,
+        searchShadow: searchStyle.boxShadow,
         inputBackground: inputStyle.backgroundColor,
         inputBorderWidth: inputStyle.borderTopWidth,
         inputBoxShadow: inputStyle.boxShadow,
@@ -76,17 +82,20 @@ app.whenReady().then(async () => {
     await fs.writeFile(topPath, (await window.webContents.capturePage()).toPNG());
 
     const scrolledState = await window.webContents.executeJavaScript(`(async () => {
-      const view = document.getElementById('serversView');
+      const view = document.getElementById('hostCards');
+      const navigation = document.getElementById('hostNavigation');
+      const before = navigation.getBoundingClientRect().top;
       view.scrollTop = 360;
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const headerRect = document.querySelector('.servers-view-header').getBoundingClientRect();
-      const addRect = document.getElementById('dashboardCreateButton').getBoundingClientRect();
+      const headerRect = document.querySelector('.app-topbar').getBoundingClientRect();
+      const addRect = document.getElementById('hostPickerButton').getBoundingClientRect();
       const favorites = [...document.querySelectorAll('.server-inventory-favorite')]
         .map((button) => button.getBoundingClientRect())
-        .filter((rect) => rect.bottom > 58 && rect.top < innerHeight);
+        .filter((rect) => rect.bottom > headerRect.bottom && rect.top < innerHeight);
       const intersects = (left, right) => left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top;
       return {
         scrollTop: view.scrollTop,
+        groupsStayVisible: navigation.getBoundingClientRect().top === before && !navigation.scrollTop,
         headerBottom: headerRect.bottom,
         addButtonBottom: addRect.bottom,
         visibleFavorites: favorites.length,
@@ -102,16 +111,21 @@ app.whenReady().then(async () => {
     const scrolledPath = path.join(captureRoot, 'servers-scrolled.png');
     await fs.writeFile(scrolledPath, (await window.webContents.capturePage()).toPNG());
 
-    const valid = topState.headerPosition === 'relative'
+    const valid = topState.headerAbsent
       && topState.actionsInsideView
       && topState.searchBackground !== 'rgba(0, 0, 0, 0)'
+      && topState.iconBackground === 'rgba(0, 0, 0, 0)'
+      && topState.iconGap >= 12
+      && topState.searchBorder === 'rgba(0, 0, 0, 0)'
+      && topState.searchShadow === 'none'
       && topState.inputBackground === 'rgba(0, 0, 0, 0)'
       && topState.inputBorderWidth === '0px'
       && topState.inputBoxShadow === 'none'
       && topState.searchHeight - topState.inputHeight === 2
       && scrolledState.scrollTop >= 300
-      && scrolledState.headerBottom < 58
-      && scrolledState.addButtonBottom < 58
+      && scrolledState.groupsStayVisible
+      && scrolledState.headerBottom === topState.headerHeight
+      && scrolledState.addButtonBottom <= scrolledState.headerBottom
       && scrolledState.visibleFavorites > 0
       && !scrolledState.addOverlapsFavorite;
 

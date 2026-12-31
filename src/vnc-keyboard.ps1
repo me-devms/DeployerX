@@ -30,7 +30,11 @@ public static class VncKeyboard {
         bool down = message.ToInt64() == 0x100 || message.ToInt64() == 0x104;
         bool active = GetForegroundWindow() == window && DateTime.UtcNow.Ticks < Interlocked.Read(ref lease);
         if (!active) return CallNextHookEx(hook, code, message, data);
-        if (captured.Contains(key) || (down && ShouldCapture(key, Held(0x12), Held(0x11)))) {
+        // Dispatch these Win shortcuts on the same ordered channel as the
+        // captured modifier. Ordinary text remains with the focused canvas.
+        bool windowsShortcut = (captured.Contains(0x5b) || captured.Contains(0x5c)) &&
+            (key == 0x44 || key == 0x45 || key == 0x52 || key == 9);
+        if (captured.Contains(key) || (down && (windowsShortcut || ShouldCapture(key, Held(0x12), Held(0x11))))) {
             if (down) captured.Add(key); else captured.Remove(key);
             Console.WriteLine(key + ":" + (down ? "1" : "0"));
             return new IntPtr(1);

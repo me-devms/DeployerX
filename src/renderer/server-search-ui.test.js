@@ -3,62 +3,49 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const test = require('node:test');
 
-test('renders the server search as one bordered control', async () => {
+test('renders workspace search as one bordered control', async () => {
   const [html, styles] = await Promise.all([
     fs.readFile(path.join(__dirname, 'index.html'), 'utf8'),
     fs.readFile(path.join(__dirname, 'styles.css'), 'utf8')
   ]);
 
-  assert.match(html, /class="server-toolbar-search server-filter-input app-search"[\s\S]*?id="serversFilterSearch"/);
+  assert.match(html, /id="workspaceSearch"[\s\S]*?class="app-search"[\s\S]*?id="workspaceSearchInput"/);
   assert.match(styles, /Canonical search input used across every renderer workspace and theme/);
   assert.match(styles, /html\[data-theme\] \.app-search > input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\)[\s\S]*?border: 0;[\s\S]*?background: transparent;[\s\S]*?box-shadow: none;/);
 });
 
-test('renders the sidebar search as one bordered control', async () => {
-  const [html, styles] = await Promise.all([
+test('keeps global search in the title bar after an upgrade', async () => {
+  const [html, renderer] = await Promise.all([
     fs.readFile(path.join(__dirname, 'index.html'), 'utf8'),
-    fs.readFile(path.join(__dirname, 'styles.css'), 'utf8')
+    fs.readFile(path.join(__dirname, 'renderer.js'), 'utf8')
   ]);
 
-  assert.match(html, /class="sidebar-search app-search"[\s\S]*?id="serverSearch"/);
-  assert.match(styles, /html\[data-theme\] \.app-search > input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\)[\s\S]*?padding: 0;[\s\S]*?border: 0;[\s\S]*?background: transparent;[\s\S]*?box-shadow: none;/);
+  assert.equal(html.match(/id="workspaceSearchInput"/g)?.length, 1);
+  assert.doesNotMatch(html, /<aside\b[^>]*class="sidebar"|id="(?:sidebarToggleButton|serverSearch|projectList|sidebarAddServerButton)"/);
+  assert.doesNotMatch(renderer, /getItem\(['"]deployerx\.sidebarCollapsed['"]\)/);
 });
 
-test('aligns the Add Server action with the server toolbar controls', async () => {
-  const [html, styles] = await Promise.all([
-    fs.readFile(path.join(__dirname, 'index.html'), 'utf8'),
-    fs.readFile(path.join(__dirname, 'styles.css'), 'utf8')
-  ]);
-
-  assert.match(html, /id="dashboardCreateButton"[\s\S]*?<use href="#icon-plus"><\/use>[\s\S]*?Add Server/);
-  assert.match(styles, /\.servers-view-header \.header-actions > \.button\s*\{[\s\S]*?height: 36px;[\s\S]*?min-height: 36px;/);
-  assert.match(styles, /#dashboardCreateButton\s*\{[\s\S]*?min-width: 128px;[\s\S]*?padding-inline: 14px;/);
+test('moves host creation to the plus menu and host file actions to Backup', async () => {
+  const html = await fs.readFile(path.join(__dirname, 'index.html'), 'utf8');
+  assert.match(html, /id="sftpButton"[\s\S]*?id="hostPickerButton"[\s\S]*?id="hostPickerNew"[\s\S]*?New host/);
+  assert.match(html, /id="settingsBackupPanel"[\s\S]*?id="settingsImportHosts"[\s\S]*?id="settingsExportHosts"/);
+  assert.doesNotMatch(html, /id="(?:dashboardCreateButton|hostGroups|hostViewMode|serversFilterSearch)"|class="view-header servers-view-header"/);
 });
 
-test('renders one grouped sidebar with connected servers in a dedicated top section', async () => {
-  const [html, renderer, styles] = await Promise.all([
-    fs.readFile(path.join(__dirname, 'index.html'), 'utf8'),
-    fs.readFile(path.join(__dirname, 'renderer.js'), 'utf8'),
-    fs.readFile(path.join(__dirname, 'styles.css'), 'utf8')
-  ]);
-
-  assert.match(html, /id="projectList" class="project-list" aria-label="Servers grouped by workspace"/);
-  assert.doesNotMatch(html, /sidebarServerTabs|sidebarConnectedServersTab|data-sidebar-server-filter/);
-  assert.match(renderer, /const connectedSidebarProjects = sidebarProjects[\s\S]*?\.filter\(serverPrimaryConnectionActive\)/);
-  assert.match(renderer, /sidebar-connected-group[\s\S]*?sidebar-connected-count[\s\S]*?connectedSidebarProjects\.length/);
-  assert.match(renderer, /const sidebarItems = group\.items[\s\S]*?!serverPrimaryConnectionActive\(project\)/);
-  assert.match(renderer, /sidebarGroupElements\.forEach\(\(\{ element \}\) => els\.projectList\.appendChild\(element\)\)/);
-  assert.doesNotMatch(renderer, /sidebar-server-group-connection|connectedGroupCount|pinnedConnectedCount/);
-  assert.doesNotMatch(styles, /\.sidebar-server-tabs\s*\{/);
-  assert.doesNotMatch(styles, /\.sidebar-server-group-connection\s*\{/);
+test('separates the profile and global search from the workspace navigation', async () => {
+  const html = await fs.readFile(path.join(__dirname, 'index.html'), 'utf8');
+  assert.match(html, /class="window-titlebar"[\s\S]*?id="workspaceSearchToggle"[\s\S]*?id="topNotificationsButton"[\s\S]*?id="themeToggle"[\s\S]*?id="topProfileButton"/);
+  assert.match(html, /class="workspace-toolbar"[\s\S]*?id="serversButton"[\s\S]*?id="connectedServerTabs"[^>]*aria-label="Connected hosts"/);
+  assert.match(html, /id="serversView"[^>]*>\s*<div id="projectGrid"/);
 });
 
-test('keeps server toolbar actions out of scrolling inventory rows', async () => {
-  const styles = await fs.readFile(path.join(__dirname, 'styles.css'), 'utf8');
-
-  assert.match(styles, /\.servers-view-header\s*\{[\s\S]*?position: relative;[\s\S]*?top: auto;/);
-  assert.match(styles, /\.server-inventory-row\s*\{[\s\S]*?isolation: isolate;/);
-  assert.match(styles, /@container servers-view \(max-width: 1220px\)[\s\S]*?\.servers-view-header\s*\{[\s\S]*?flex-wrap: wrap;/);
+test('expands search from the right, with an optional regular expression and a cancellable worker', async () => {
+  const styles = await fs.readFile(path.join(__dirname, 'workspace.css'), 'utf8');
+  const search = await fs.readFile(path.join(__dirname, 'workspace-search.js'), 'utf8');
+  assert.match(styles, /#workspaceSearch\s*\{[^}]*margin-left: auto;[^}]*transition: width/);
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?#workspaceSearch/);
+  assert.match(search, /new Worker\('\.\/workspace-search-worker\.js'\)/);
+  assert.match(search, /task\.terminate\(\)/);
 });
 
 test('keeps the themed server search visually unified', async () => {

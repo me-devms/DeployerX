@@ -22,7 +22,7 @@ test('keeps the VNC surface mounted and resizes it after native fullscreen settl
 
   const toggle = renderer.slice(
     renderer.indexOf('async function toggleRdpFullscreen()'),
-    renderer.indexOf('const DATABASE_DRIVER_UI')
+    renderer.indexOf('function monitoringBytes(')
   );
   assert.doesNotMatch(toggle, /applyRdpFullscreen\(requested\)[\s\S]*setVncFullscreen/);
   assert.match(toggle, /rdpFullscreenTransitionPending[\s\S]*setVncFullscreen[\s\S]*applyRdpFullscreen\(enabled\)/);

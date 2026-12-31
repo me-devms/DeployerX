@@ -7,7 +7,9 @@ const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { accessHarness } = require('./workspace-access-test-helpers');
+const vm = require('node:vm');
+const { accessHarness, mainFunction } = require('./workspace-access-test-helpers');
+const { googleGrantId } = require('./google-workspace-access');
 const { ADMIN_DEFAULT_PERMISSIONS } = require('./workspace-permissions');
 
 test('Firestore access saves and authorization matrix', { timeout: 90000 }, async (t) => {
@@ -45,9 +47,11 @@ test('Firestore access saves and authorization matrix', { timeout: 90000 }, asyn
     child.once('error', finish);
   });
   let actor = 'owner';
+  const identities = new Map();
   const token = uid => {
     const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-    return `${encode({alg:'none',typ:'JWT'})}.${encode({sub:uid,user_id:uid,aud:projectId,iss:`https://securetoken.google.com/${projectId}`,iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+3600,email:`${uid}@example.test`,email_verified:true,firebase:{sign_in_provider:'password'}})}.`;
+    const claims = identities.get(uid) || { email: uid + '@example.test', email_verified: true, firebase: { sign_in_provider: 'password' } };
+    return `${encode({alg:'none',typ:'JWT'})}.${encode({sub:uid,user_id:uid,aud:projectId,iss:`https://securetoken.google.com/${projectId}`,iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+3600,...claims})}.`;
   };
   const harness = accessHarness({ requireAuthSession: async () => ({ uid: actor }) });
   const base = `http://127.0.0.1:${port}/v1/projects/${projectId}/databases/(default)/documents`;
@@ -77,6 +81,39 @@ test('Firestore access saves and authorization matrix', { timeout: 90000 }, asyn
   async function writeAs(uid, segments, data) {
     return request(segments, {method:'PATCH', body:JSON.stringify(harness.context.toFirestoreDocument(data))}, uid);
   }
+  // Each device has its own settings and IPC handlers. Only the identity provider
+  // and local storage are simulated. Reads, queries and commits use real rules.
+  function device(uid, email, provider = 'google.com', verified = true) {
+    identities.set(uid, { email, email_verified: verified, firebase: { sign_in_provider: provider } });
+    const auth = { uid, email, provider, emailVerified: verified, idToken: token(uid) };
+    let settings = { mode: 'cloud', auth, activeTeamId: '', activeTeamUid: '' };
+    const instance = accessHarness({
+      cloudUnlock: {}, requireAuthSession: async () => settings.auth,
+      readSettings: async () => settings, writeSettings: async next => (settings = next),
+      firestoreBaseUrl: async () => base,
+      firestoreFetch: (segments, options) => request(segments.map(encodeURIComponent), options, uid),
+      fetchJson: async (url, options) => {
+        assert.ok([base + ':commit', base + ':runQuery'].includes(url));
+        const res = await fetch(url, options);
+        const body = await res.json();
+        if (!res.ok) throw Object.assign(new Error(body.error?.message), { status: res.status });
+        return body;
+      },
+      firebaseAuthRequest: async name => {
+        assert.equal(name, 'accounts:lookup');
+        return { users: [{ email, emailVerified: verified, providerUserInfo: [{ providerId: 'google.com' }] }] };
+      },
+      cacheTeamSnapshot: async () => {}, deriveWorkspaceKey: () => 'test',
+      isRecoverableCloudDataError: error => [400, 403].includes(error.status),
+      createId: () => 'manual-invite', prepareCloudProjectForRead: project => project
+    });
+    for (const name of ['getDoc', 'listCollection', 'runFirestoreQuery', 'queryUserMemberships', 'readUserProfile',
+      'writeUserProfile', 'syncInviteInboxDocument', 'teamSnapshot', 'emptyTeamSnapshot', 'publicSession',
+      'lookupAuthUser', 'finishCloudAuth', 'ensureActiveTeamUnlocked', 'readCloudStoreForMember']) {
+      vm.runInContext(mainFunction(name), instance.context);
+    }
+    return { ...instance, auth, signIn: () => instance.context.finishCloudAuth(auth) };
+  }
   await seed(['teams','workspace'], {ownerUid:'owner', secretSeed:'emulator-only', name:'Test'});
   await seed(memberPath('owner'), {uid:'owner', ...access({role:'owner'})});
   await seed(memberPath('target'), {uid:'target', id:'target', displayName:'Existing user', email:'target@example.test', ...access()});
@@ -95,6 +132,19 @@ test('Firestore access saves and authorization matrix', { timeout: 90000 }, asyn
     assert.equal(raw.fields.displayName.stringValue, 'New format');
   });
   await seed(memberPath('viewer'), {uid:'viewer', ...access({serverIds:['server-a']})});
+  for (const name of ['templates', 'workspaceControlRecords']) {
+    await t.test(`only the workspace owner can list and remove legacy ${name} during cleanup`, async () => {
+      const collection = ['teams', 'workspace', name];
+      const record = [...collection, 'old'];
+      await seed(record, { id: 'old' });
+      await assert.rejects(() => request(collection, {}, 'viewer'), {status:403});
+      await assert.rejects(() => request(record, {method:'DELETE'}, 'viewer'), {status:403});
+      await assert.rejects(() => writeAs('owner', record, { id: 'changed' }), {status:403});
+      await assert.rejects(() => writeAs('owner', [...collection, 'new'], { id: 'new' }), {status:403});
+      assert.equal((await request(collection, {}, 'owner')).documents.length, 1);
+      await request(record, {method:'DELETE'}, 'owner');
+    });
+  }
   await seed(memberPath('editor'), {uid:'editor', ...access({permissions:['server.view','server.update'], serverIds:['server-a']})});
   await seed(memberPath('none'), {uid:'none', ...access({serverIds:[]})});
   await seed(memberPath('suspended'), {uid:'suspended', ...access({role:'admin',permissions:ADMIN_DEFAULT_PERMISSIONS,suspended:true})});
@@ -173,5 +223,160 @@ test('Firestore access saves and authorization matrix', { timeout: 90000 }, asyn
     assert.equal('id' in raw.fields,false);
     assert.equal(raw.fields.role.stringValue,'member');
     await request(['teams','workspace','projects','server-a']);
+  });
+
+  const teamId = 'studio';
+  const grant = { teamId, role: 'member', permissions: ['server.view'], blockedCommands: ['reboot'],
+    serverIds: ['first'], visibleModules: ['hosts'] };
+  const owner = device('founder', 'founder@example.test', 'password');
+  const mohit = device('mohit', 'Mohit.Test@gmail.com');
+  const email = 'mohit.test@gmail.com';
+  const grantId = googleGrantId(teamId, email);
+  const grantPath = ['teams', teamId, 'invites', grantId];
+  const inboxPath = ['inviteInboxes', email, 'items', grantId];
+  const membership = uid => ['teams', teamId, 'members', uid];
+  const project = id => ['teams', teamId, 'projects', id];
+  await seed(['teams', teamId], { name: 'Studio', ownerUid: 'founder', secretSeed: 'emulator-only' });
+  await seed(membership('founder'), { uid: 'founder', email: owner.auth.email, ...access({ role: 'owner' }) });
+  await seed(['users','founder'], { uid: 'founder', teams: [{ teamId, name: 'Studio', role: 'owner' }] });
+  await seed(project('first'), { id: 'first', name: 'First host' });
+  await seed(project('second'), { id: 'second', name: 'Restricted' });
+  await seed(['teams','personal'], { name: 'Personal', ownerUid: 'mohit' });
+  await seed(['teams','personal','members','mohit'], { uid: 'mohit', ...access({ role: 'owner' }) });
+  await seed(['users','mohit'], { uid: 'mohit', teams: [{teamId:'personal',name:'Personal',role:'owner'}] });
+  await t.test('a Google grant saves both the canonical access and discovery entry, once', async () => {
+    const result = await owner.call('teams:invite', { ...grant, email: '  Mohit.Test@Gmail.com  ' });
+    assert.equal(result.teamInvites[0].accessMethod, 'google');
+    assert.equal(result.teamInvites[0].id, grantId);
+    assert.equal((await mohit.context.getDoc(inboxPath)).accessMethod, 'google');
+    await assert.rejects(owner.call('teams:invite', { ...grant, email }), /pending/);
+    await assert.rejects(owner.call('teams:invite', { ...grant, email, role: 'owner' }), /Member or Admin/);
+    await assert.rejects(owner.call('teams:invite', { ...grant, email, serverIds: undefined }), /permissions and hosts/);
+  });
+  const tryClaim = (client, patch = {}) => client.context.commitCloudInvitations(client.auth, [
+    { path: membership(client.auth.uid), data: {
+      uid: client.auth.uid, email, emailLower: email, acceptedInviteId: grantId, accessMethod: 'google',
+      role: grant.role, permissions: grant.permissions, serverIds: grant.serverIds,
+      visibleModules: grant.visibleModules, blockedCommands: grant.blockedCommands, ...patch
+    } },
+    { path: grantPath, data: { status: 'accepted', acceptedBy: client.auth.uid }, merge: true }
+  ]);
+  await t.test('wrong email, unverified, and linked Google accounts using a password cannot consume a grant', async () => {
+    const wrong = device('wrong', 'mohittest@gmail.com');
+    const unverified = device('unverified', email, 'google.com', false);
+    const password = device('password', email, 'password');
+    const login = await password.signIn();
+    assert.equal(login.session.provider, 'password');
+    assert.equal(login.teams.teams.length, 0);
+    assert.equal(login.teams.invites[0].accessMethod, 'google');
+    await assert.rejects(password.call('teams:acceptInvite', {teamId, inviteId: grantId}), /Google account/);
+    for (const client of [wrong, unverified, password]) await assert.rejects(tryClaim(client), {status:403});
+    await assert.rejects(unverified.context.getDoc(inboxPath), {status:403});
+    await assert.rejects(wrong.context.getDoc(grantPath), {status:403});
+  });
+  await t.test('direct writes cannot bypass atomic consumption or change the owner-assigned scope', async () => {
+    const member = { uid: 'mohit', email, emailLower: email, ...grant, acceptedInviteId: grantId, accessMethod: 'google' };
+    await assert.rejects(writeAs('mohit', membership('mohit'), member), {status:403});
+    await assert.rejects(mohit.context.commitCloudInvitations(mohit.auth, [
+      { path: grantPath, data: { status:'accepted', acceptedBy:'mohit' }, merge:true }
+    ]), {status:403});
+    for (const expansion of [{role:'admin'}, {accessMethod:'manual'}, {serverIds:['*']}, {permissions:['server.view','server.delete']},
+      {blockedCommands:[]}, {visibleModules:['*']}]) await assert.rejects(tryClaim(mohit, expansion), {status:403});
+    assert.equal((await mohit.context.getDoc(grantPath)).status, 'pending');
+  });
+  await t.test('two laptops sign in automatically, keep personal workspaces and see only the assigned server', async () => {
+    const laptop = device('mohit', mohit.auth.email);
+    const logins = await Promise.all([mohit.signIn(), laptop.signIn()]);
+    for (const { teams } of logins) {
+      assert.equal(teams.cloudError, '', JSON.stringify(teams));
+      assert.deepEqual(Array.from(teams.teams, team => team.id).sort(), ['personal', 'studio']);
+      assert.equal(teams.invites.length, 0);
+      assert.equal(teams.activeTeam.role, 'member');
+      assert.deepEqual(Array.from(teams.activeTeam.serverIds), ['first']);
+    }
+    assert.equal((await mohit.context.getDoc(grantPath)).status, 'accepted');
+    assert.equal(await mohit.context.getDoc(inboxPath), null);
+    assert.equal((await mohit.context.readUserProfile('mohit')).teams.length, 2);
+    const hosts = await mohit.call('projects:list');
+    assert.deepEqual(Array.from(hosts.projects, item => item.id), ['first']);
+    await assert.rejects(mohit.context.getDoc(project('second')), {status:403});
+    await assert.rejects(request(project('first'), {method:'DELETE'}, 'mohit'), {status:403});
+    await assert.rejects(owner.call('teams:invite', { ...grant, email }), /already a member/);
+    const claims = identities.get('mohit');
+    try {
+      identities.set('mohit', { ...claims, firebase:{sign_in_provider:'password'} });
+      await assert.rejects(mohit.context.getDoc(project('first')), {status:403});
+      identities.set('mohit', { ...claims, email:'changed@gmail.com' });
+      await assert.rejects(mohit.context.getDoc(project('first')), {status:403});
+    } finally {
+      identities.set('mohit', claims);
+    }
+  });
+  await t.test('suspension, removal and revocation survive subsequent Google logins and stale inbox copies', async () => {
+    await owner.call('teams:updateMember', { ...grant, uid:'mohit', suspended:true });
+    assert.equal((await mohit.signIn()).teams.teams.some(team => team.id === teamId), false);
+    await assert.rejects(mohit.context.getDoc(project('first')), {status:403});
+    await assert.rejects(owner.call('teams:invite', { ...grant, email }), /already a member/);
+    await request(membership('mohit'), {method:'DELETE'}, 'founder');
+    await assert.rejects(tryClaim(mohit), {status:403});
+    await owner.call('teams:invite', { ...grant, email });
+    const stale = await mohit.context.getDoc(inboxPath);
+    await owner.call('teams:revokeInvite', {teamId, inviteId:grantId});
+    await seed(inboxPath, stale);
+    assert.equal((await mohit.signIn()).teams.teams.some(team => team.id === teamId), false);
+    assert.equal(await mohit.context.getDoc(membership('mohit')), null);
+  });
+  await t.test('a running client picks up a new scoped admin grant without any acceptance call', async () => {
+    const admin = device('admin2', 'admin2@gmail.com');
+    assert.equal((await admin.signIn()).teams.teams.length, 0);
+    await owner.call('teams:invite', { ...grant, role:'admin', email:admin.auth.email, serverIds:[] });
+    const result = await admin.call('teams:incomingInvites');
+    assert.equal(result.teams.activeTeam.role, 'admin');
+    assert.equal(result.invites.length, 0);
+    assert.equal((await admin.call('projects:list')).projects.length, 0);
+    await assert.rejects(admin.call('teams:invite', { ...grant, email:'new@gmail.com' }), /permission/);
+  });
+  await t.test('non-Gmail users keep their manual invitation and get the same atomic role protections', async () => {
+    const invited = device('invited', 'invitee@example.test', 'password');
+    await owner.call('teams:invite', { ...grant, email:invited.auth.email });
+    const login = await invited.signIn();
+    assert.equal(login.teams.teams.length, 0);
+    assert.equal(login.teams.invites.length, 1);
+    const accepted = await invited.call('teams:acceptInvite', { teamId, inviteId:'manual-invite', role:'owner' });
+    assert.equal(accepted.activeTeam.role, 'member');
+    await assert.rejects(invited.call('teams:acceptInvite', {teamId, inviteId:'manual-invite'}), /no longer/);
+  });
+  await t.test('a delegated admin can assign Gmail within their own scope and loses pending authority on suspension', async () => {
+    const manager = device('inviter', 'inviter@example.test', 'password');
+    const guest = device('guest', 'guest@gmail.com');
+    const delegation = { ...grant, role:'admin', permissions:['members.view', 'members.invite', 'server.view'] };
+    await seed(membership('inviter'), { uid:'inviter', ...delegation, email:manager.auth.email });
+    await seed(['users','inviter'], { uid:'inviter', teams:[{teamId, name:'Studio', role:'admin'}] });
+    for (const extra of [{serverIds:['second']}, {role:'admin'}, {permissions:['server.delete']}, {blockedCommands:[]}]) {
+      await assert.rejects(manager.call('teams:invite', { ...grant, email:guest.auth.email, ...extra }), /cannot grant/);
+    }
+    await manager.call('teams:invite', { ...grant, email:guest.auth.email });
+    await owner.call('teams:updateMember', { ...delegation, uid:'inviter', suspended:true });
+    const blocked = await guest.signIn();
+    assert.equal(blocked.teams.teams.length, 0);
+    assert.equal(await guest.context.getDoc(membership('guest')), null);
+    await owner.call('teams:updateMember', { ...delegation, uid:'inviter', suspended:false });
+    const allowed = await guest.signIn();
+    assert.equal(allowed.teams.activeTeam?.id, teamId, JSON.stringify(allowed.teams));
+    assert.deepEqual(Array.from(allowed.teams.activeTeam.serverIds), ['first']);
+  });
+  await t.test('a simultaneous owner revocation aborts the whole commit, including the profile change', async () => {
+    const revoked = device('revoked', 'revoked@gmail.com');
+    const inviteId = googleGrantId(teamId, revoked.auth.email);
+    await owner.call('teams:invite', { ...grant, email: revoked.auth.email });
+    const commit = revoked.context.commitCloudInvitations;
+    revoked.context.commitCloudInvitations = async (...args) => {
+      await owner.call('teams:revokeInvite', {teamId, inviteId});
+      return commit(...args);
+    };
+    const login = await revoked.signIn();
+    assert.equal(login.teams.teams.length, 0);
+    assert.equal(await revoked.context.getDoc(membership('revoked')), null);
+    assert.equal((await revoked.context.readUserProfile('revoked')).teams?.length || 0, 0);
   });
 });
