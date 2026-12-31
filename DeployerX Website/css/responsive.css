@@ -12,7 +12,6 @@
   .hero-inner { grid-template-columns: 1fr; padding-top: calc(var(--header-height) + 72px); padding-bottom: 92px; }
   .hero-copy { max-width: 720px; }
   .hero-product-shot { width: 92%; max-width: 720px; margin: 0 auto; justify-self: center; transform: none; }
-  .js .hero-product-shot[data-reveal], .js .hero-product-shot[data-reveal].is-visible { transform: none; }
   .scroll-cue { display: none; }
   .menu-inner { grid-template-columns: 1fr; gap: 42px; align-content: start; }
   .menu-label { margin: 0 0 -26px; }
@@ -32,9 +31,8 @@
   .contributors-link { grid-column: 2; justify-self: start; }
   .footer-grid { grid-template-columns: 2fr 1fr 1fr; }
   .footer-grid > div:last-child { grid-column: 2; }
-  .download-dialog { width: min(760px, calc(100% - 32px)); }
+  .download-dialog { width: min(510px, calc(100% - 32px)); }
   .download-platforms { grid-template-columns: 1fr; }
-  .download-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 640px) {
@@ -60,14 +58,12 @@
   .release-pill { margin-bottom: 22px; }
   .release-pill > span:nth-of-type(2) { display: none; }
   .hero-product { margin-bottom: 9px; }
-  .hero h1 { margin-bottom: 22px; font-size: clamp(2.55rem, 12vw, 3.25rem); line-height: 1.02; }
+  .hero h1 { margin-bottom: 22px; font-size: clamp(2.05rem, 10.7vw, 3.25rem); line-height: 1.02; }
   .hero-lead { margin-bottom: 27px; font-size: 1rem; line-height: 1.65; }
   .hero-actions { flex-direction: column; }
   .hero-actions .button { width: 100%; }
   .trust-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 28px; font-size: 11px; }
-  .hero-product-shot { display: none; }
-  .shot-status { display: none; }
-  .product-shot-bar p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hero-product-shot { width: 100%; }
   .section-heading { margin-bottom: 40px; }
   .section-heading h2 { margin-bottom: 16px; font-size: 2rem; line-height: 1.1; }
   .section-heading > p:last-child { font-size: .98rem; line-height: 1.62; }
@@ -77,28 +73,23 @@
   .capability h3 { margin-bottom: 13px; font-size: 18px; }
   .capability ul { gap: 9px; padding-top: 16px; font-size: 13px; }
   .comparison-legend { margin-top: -18px; }
-  .matrix-wrap, .comparison-wrap { width: 100%; max-width: 100%; overflow: visible; border: 0; background: transparent; }
-  .workspace-matrix, .comparison-table { display: block; width: 100%; min-width: 0; }
-  .workspace-matrix thead, .comparison-table thead { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-  .workspace-matrix tbody, .comparison-table tbody { display: grid; gap: 14px; }
-  .workspace-matrix tr, .comparison-table tr { display: grid; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
-  .workspace-matrix th, .workspace-matrix td, .comparison-table th, .comparison-table td { width: 100%; min-width: 0; height: auto; padding: 12px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .workspace-matrix tbody tr:last-child > *, .comparison-table tbody tr:last-child > * { border-bottom: 1px solid var(--line); }
-  .workspace-matrix tbody tr > *:last-child, .comparison-table tbody tr > *:last-child { border-bottom: 0; }
-  .workspace-matrix tbody th, .comparison-table tbody th { position: static; padding-block: 15px; color: var(--text); background: var(--surface); font-size: 14px; }
-  .workspace-matrix tbody td, .comparison-table tbody td { display: grid; min-height: 50px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; text-align: right; }
-  .workspace-matrix tbody td::before, .comparison-table tbody td::before { color: var(--text-faint); font-family: var(--font-mono); font-size: 9px; font-weight: 600; text-align: left; text-transform: uppercase; }
-  .workspace-matrix tbody td:nth-child(2)::before { content: "Connect"; }
-  .workspace-matrix tbody td:nth-child(3)::before { content: "Operate"; }
-  .workspace-matrix tbody td:nth-child(4)::before { content: "Observe"; }
-  .workspace-matrix tbody td:nth-child(5)::before { content: "Protect"; }
+  .comparison-wrap { width: 100%; max-width: 100%; overflow: visible; border: 0; background: transparent; }
+  .comparison-table { display: block; width: 100%; min-width: 0; }
+  .comparison-table thead { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .comparison-table tbody { display: grid; gap: 14px; }
+  .comparison-table tr { display: grid; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+  .comparison-table th, .comparison-table td { width: 100%; min-width: 0; height: auto; padding: 12px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .comparison-table tbody tr:last-child > * { border-bottom: 1px solid var(--line); }
+  .comparison-table tbody tr > *:last-child { border-bottom: 0; }
+  .comparison-table tbody th { position: static; padding-block: 15px; color: var(--text); background: var(--surface); font-size: 14px; }
+  .comparison-table tbody td { display: grid; min-height: 50px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; text-align: right; }
+  .comparison-table tbody td::before { color: var(--text-faint); font-family: var(--font-mono); font-size: 9px; font-weight: 600; text-align: left; text-transform: uppercase; }
   .comparison-table tbody td:nth-child(2)::before { content: "DeployerX"; color: var(--teal-bright); }
   .comparison-table tbody td:nth-child(3)::before { content: "Termius"; }
   .comparison-table tbody td:nth-child(4)::before { content: "MobaXterm"; }
   .comparison-table tbody td:nth-child(5)::before { content: "Cockpit"; }
   .comparison-table tbody td:nth-child(6)::before { content: "Portainer"; }
   .comparison-table .deployerx-column { background: rgba(46, 207, 166, .07); }
-  .workspace-matrix .featured-row { border-color: color-mix(in srgb, var(--teal) 38%, var(--line)); }
   .workflow-steps li { grid-template-columns: 34px 1fr; gap: 14px; padding: 22px 0; }
   .workflow-steps h3 { font-size: 18px; }
   .workflow-console { padding: 16px; }
@@ -116,17 +107,8 @@
   .download-dialog-shell { padding: 20px; }
   .release-dialog-shell { padding: 20px; }
   .download-dialog-header { margin-bottom: 16px; }
-  .dialog-star-link { min-height: 72px; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 11px; margin-bottom: 24px; padding: 12px; }
-  .dialog-star-icon { width: 40px; height: 40px; }
-  .dialog-star-icon svg { width: 19px; height: 19px; }
-  .dialog-star-copy small { font-size: 6px; }
-  .dialog-star-copy strong { font-size: 13px; }
-  .dialog-star-count { min-width: 48px; padding: 4px 8px; }
-  .dialog-star-count strong { font-size: 17px; }
-  .dialog-star-arrow { display: none; }
-  .download-options { grid-template-columns: 1fr; }
-  .download-option { min-height: 104px; }
-  .download-platforms { gap: 22px; }
+  .download-option { min-height: 72px; padding: 10px 12px; }
+  .download-platforms { gap: 10px; }
   .download-dialog-footer { align-items: flex-start; flex-direction: column; }
   .release-dialog-footer { align-items: flex-start; flex-direction: column; }
   .code-header { margin: -20px -20px 0; }

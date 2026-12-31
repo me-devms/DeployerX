@@ -16,65 +16,47 @@
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let menuTrigger = null;
   let downloadTrigger = null;
-  let currentRelease = null;
   let currentReleaseVerified = false;
   let releaseNotesTrigger = null;
 
-  const releaseAssets = [
-    { key: 'windows-portable', pattern: /portable.*\.exe$/i, platform: 'Windows x64' },
-    { key: 'windows-setup', pattern: /(setup|installer).*\.exe$/i, platform: 'Windows x64' },
-    { key: 'mac-arm64', pattern: /arm64\.dmg$/i, platform: 'macOS Apple Silicon' },
-    { key: 'mac-x64', pattern: /(x64|x86_64|amd64)\.dmg$/i, platform: 'macOS Intel' },
-    { key: 'linux-appimage', pattern: /\.appimage$/i, platform: 'Linux x86_64' },
-    { key: 'linux-deb', pattern: /\.deb$/i, platform: 'Debian / Ubuntu x64' },
-    { key: 'linux-rpm', pattern: /\.rpm$/i, platform: 'Fedora / RHEL x64' }
-  ];
+  const releaseAssets = {
+    windows: { suffix: 'Setup-x64.exe', label: 'Setup · x64' },
+    arm64: { suffix: 'arm64.dmg', label: 'DMG · Apple silicon' },
+    x64: { suffix: 'x64.dmg', label: 'DMG · Intel' },
+    linux: { suffix: 'x86_64.AppImage', label: 'AppImage · x64' }
+  };
 
   const releaseFallback = {
     tag: 'v0.2.14',
-    releaseName: 'DeployerX 0.2.14',
-    releaseDate: '2026-12-31',
+    releaseDate: '2026-12-31T06:13:12Z',
     page: 'https://github.com/me-devms/DeployerX/releases/tag/v0.2.14',
     body: "## What's new in v0.2.14\n\n- Find favorites and groups in the redesigned Hosts sidebar, switch between connected servers, and use consistent confirmation dialogs throughout the app.\n- Work locally or share workspaces with teammates using invitations and access controls.\n- Use the updated SSH terminal, file transfer panel, and RDP and VNC controls.\n- On Windows Setup, new releases appear beside Search and in Notifications. Choose **Update Now** to download, follow the percentage, then choose **Install Now** or **Later**. The reminder stays available until you install.\n\n## Upgrading\n\nWindows Setup users on v0.2.13 can open **Settings**, find **App updates**, and select **Check now**. That version downloads updates automatically and can install on exit. Finish active terminal sessions and file transfers before restarting.\n\nStarting with v0.2.14, Windows Setup checks for updates shortly after launch and every minute while open. Windows Portable, macOS, and Linux users can download the matching package below.",
-    assets: {
-      'windows-portable': {
-        name: 'DeployerX-0.2.14-Portable-x64.exe',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-Portable-x64.exe'
-      },
-      'windows-setup': {
-        name: 'DeployerX-0.2.14-Setup-x64.exe',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-Setup-x64.exe'
-      },
-      'mac-arm64': {
-        name: 'DeployerX-0.2.14-arm64.dmg',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-arm64.dmg'
-      },
-      'mac-x64': {
-        name: 'DeployerX-0.2.14-x64.dmg',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-x64.dmg'
-      },
-      'linux-appimage': {
-        name: 'DeployerX-0.2.14-x86_64.AppImage',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-x86_64.AppImage'
-      },
-      'linux-deb': {
-        name: 'DeployerX-0.2.14-amd64.deb',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-amd64.deb'
-      },
-      'linux-rpm': {
-        name: 'DeployerX-0.2.14-x86_64.rpm',
-        url: 'https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-x86_64.rpm'
+    assets: Object.fromEntries(Object.entries(releaseAssets).map(([key, { suffix }]) => [
+      key, { url: `https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-${suffix}` }
+    ]))
+  };
+
+  async function macArchitecture() {
+    const hints = navigator.userAgentData;
+    if (hints?.platform === 'macOS' && hints.getHighEntropyValues) {
+      try {
+        const { architecture } = await hints.getHighEntropyValues(['architecture']);
+        if (architecture === 'x86') return 'x64';
+      } catch {
+        // The browser may withhold processor information.
       }
     }
-  };
+    return 'arm64';
+  }
+
+  const macChip = macArchitecture();
 
   function formatFileSize(bytes) {
     if (!Number.isFinite(bytes) || bytes <= 0) return 'Size unavailable';
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   }
 
-  function renderLatestRelease(release, verified) {
-    currentRelease = release;
+  function renderLatestRelease(release, verified, chip) {
     currentReleaseVerified = verified;
     document.querySelectorAll('[data-latest-version]').forEach((element) => {
       element.textContent = release.tag;
@@ -84,57 +66,75 @@
     });
     const releaseLink = document.querySelector('[data-release-notes-link]');
     if (releaseLink) releaseLink.href = release.page;
-    releaseAssets.forEach(({ key, platform }) => {
+    const entry = document.querySelector('.release-entry');
+    if (release.tag !== releaseFallback.tag) {
+      entry.querySelector('header strong').textContent = release.tag;
+      const date = entry.querySelector('time');
+      date.dateTime = release.releaseDate;
+      date.textContent = formatReleaseDate(release.releaseDate);
+      const content = entry.querySelector('.release-content');
+      content.className = 'release-notes-content';
+      content.innerHTML = renderReleaseMarkdown(release.body);
+    }
+    const links = [...downloadDialog.querySelectorAll('[data-release-asset]')];
+    let available = 0;
+    for (const link of links) {
+      const platform = link.dataset.releaseAsset;
+      const key = platform === 'mac' ? chip : platform;
       const asset = release.assets[key];
-      const link = document.querySelector(`[data-release-asset="${key}"]`);
-      const meta = document.querySelector(`[data-asset-meta="${key}"]`);
-      if (!link || !meta) return;
       link.hidden = !asset;
-      link.setAttribute('aria-disabled', asset ? 'false' : 'true');
-      if (!asset) return;
+      if (!asset) continue;
+      available++;
       link.href = asset.url;
-      link.setAttribute('download', asset.name);
       link.removeAttribute('aria-disabled');
-      meta.textContent = `${platform}, ${formatFileSize(asset.size)}`;
-    });
-    document.querySelectorAll('[data-platform-group]').forEach((group) => {
-      group.hidden = !group.querySelector('[data-release-asset]:not([hidden])');
-    });
-    const status = document.querySelector('[data-release-status]');
-    const availableCount = Object.values(release.assets).filter(Boolean).length;
-    if (status) status.textContent = verified ? `${availableCount} downloads verified from GitHub.` : 'Using the bundled latest-release links.';
+      const size = asset.size ? ' · ' + formatFileSize(asset.size) : '';
+      link.querySelector('em').textContent = releaseAssets[key].label + size;
+    }
+    const status = downloadDialog.querySelector('[data-release-status]');
+    status.textContent = verified ? available + ' downloads from GitHub' : 'Downloads for ' + release.tag;
+  }
+
+  function formatReleaseDate(value) {
+    return new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
   }
 
   async function fetchLatestRelease() {
     try {
       const response = await fetch('https://api.github.com/repos/me-devms/DeployerX/releases/latest', {
-        headers: { Accept: 'application/vnd.github+json' }
+        headers: { Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(5000)
       });
       if (!response.ok) throw new Error('Latest release request failed.');
       const data = await response.json();
-      const assets = Array.isArray(data.assets) ? data.assets : [];
-      const matchedAssets = Object.fromEntries(releaseAssets.map(({ key, pattern }) => {
-        const asset = assets.find((candidate) => pattern.test(candidate.name));
-        return [key, asset ? { name: asset.name, url: asset.browser_download_url, size: asset.size } : null];
+      const tag = data.tag_name;
+      if (!/^v\d+\.\d+\.\d+$/.test(tag) || tag.localeCompare(releaseFallback.tag, 'en', { numeric: true }) < 0) {
+        throw new Error('Missing or stale release.');
+      }
+      const version = tag.slice(1);
+      const assets = Object.fromEntries(Object.entries(releaseAssets).map(([key, { suffix }]) => {
+        const asset = data.assets.find(item => item.name === 'DeployerX-' + version + '-' + suffix);
+        return [key, asset && { url: asset.browser_download_url, size: asset.size }];
       }));
-      if (!data.tag_name || !Object.values(matchedAssets).some(Boolean)) throw new Error('No supported release assets were found.');
+      if (!Object.values(assets).some(Boolean)) throw new Error('Missing release assets.');
       const release = {
-        tag: data.tag_name,
-        releaseName: String(data.name || '').trim(),
-        releaseDate: data.published_at || data.created_at || '',
-        page: data.html_url || `https://github.com/me-devms/DeployerX/releases/tag/${data.tag_name}`,
-        body: String(data.body || '').trim(),
-        assets: matchedAssets
+        tag, assets,
+        releaseDate: data.published_at || data.created_at,
+        page: data.html_url,
+        body: data.body?.trim() || (tag === releaseFallback.tag ? releaseFallback.body : '')
       };
-      renderLatestRelease(release, true);
+      renderLatestRelease(release, true, await macChip);
       return release;
     } catch {
-      renderLatestRelease(releaseFallback, false);
+      renderLatestRelease(releaseFallback, false, await macChip);
       return releaseFallback;
     }
   }
 
-  const latestReleasePromise = fetchLatestRelease();
+  // Make the correct installer available even while GitHub is responding.
+  const latestReleasePromise = macChip.then(chip => {
+    renderLatestRelease(releaseFallback, false, chip);
+    return fetchLatestRelease();
+  });
 
   function escapeHtml(value) {
     return String(value ?? '')
@@ -181,8 +181,8 @@
     if (releaseNotesContent) releaseNotesContent.innerHTML = '<p class="release-notes-loading">Loading the latest release notes...</p>';
     const release = await latestReleasePromise;
     if (version) version.textContent = release.tag || 'Latest';
-    if (title) title.textContent = release.releaseName || `What's new in ${release.tag || 'DeployerX'}`;
-    if (meta) meta.textContent = release.releaseDate ? new Date(release.releaseDate).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : 'Latest published release';
+    if (title) title.textContent = 'DeployerX ' + release.tag;
+    if (meta) meta.textContent = release.releaseDate ? formatReleaseDate(release.releaseDate) : 'Latest published release';
     if (releaseNotesContent) releaseNotesContent.innerHTML = renderReleaseMarkdown(release.body);
     if (status) status.textContent = currentReleaseVerified ? 'Release notes fetched from GitHub.' : 'Showing the bundled release notes fallback.';
     releaseNotesDialogClose?.focus({ preventScroll: true });
@@ -208,16 +208,11 @@
     releaseNotesTrigger?.focus({ preventScroll: true });
   });
 
-  async function openDownloadDialog(trigger) {
+  function openDownloadDialog(trigger) {
     if (!downloadDialog) return;
     downloadTrigger = trigger;
-    downloadDialog.querySelectorAll('[data-release-asset]').forEach((link) => link.setAttribute('aria-disabled', 'true'));
-    const status = downloadDialog.querySelector('[data-release-status]');
-    if (status) status.textContent = 'Checking the latest GitHub release...';
     if (typeof downloadDialog.showModal === 'function') downloadDialog.showModal();
     body.classList.add('download-open');
-    const release = await latestReleasePromise;
-    renderLatestRelease(release, currentReleaseVerified);
     downloadDialogClose?.focus({ preventScroll: true });
   }
 
@@ -310,6 +305,11 @@
 
   function setTheme(theme) {
     root.dataset.theme = theme;
+    document.querySelectorAll('[data-app-shot]').forEach(link => {
+      const url = 'assets/' + link.dataset.appShot + '-' + theme + '.png';
+      link.href = url;
+      link.querySelector('img').src = url;
+    });
     themeButton.setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`);
     document.querySelector('meta[name="theme-color"]').setAttribute('content', theme === 'dark' ? '#0b1118' : '#f5f8fb');
   }

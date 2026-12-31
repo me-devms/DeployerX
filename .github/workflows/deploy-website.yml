@@ -45,9 +45,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Publish to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
+      - uses: actions/setup-node@v4
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy "DeployerX Website" --project-name="${{ inputs.project_name }}" --branch=master
+          node-version: 24
+      - name: Stage public website files
+        working-directory: DeployerX Website
+        run: |
+          mkdir ../public
+          cp -R index.html _headers css js assets ../public/
+      - name: Publish to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PROJECT_NAME: ${{ inputs.project_name }}
+        run: npx --yes wrangler@4.177.0 pages deploy public --project-name="$PROJECT_NAME" --branch=master
