@@ -41,7 +41,8 @@ app.whenReady().then(async () => {
       document.querySelectorAll('.toast').forEach((toast) => toast.classList.add('hidden'));
       return {
         noAccountShortcut: !document.getElementById('topSshButton'),
-        filesInactive: document.getElementById('sftpButton').getAttribute('aria-pressed') === 'false',
+        terminalFiles: !document.getElementById('sftpButton') && Boolean(document.querySelector('#terminalFilesButton + #terminalFontButton')) &&
+          document.getElementById('terminalFilesButton').offsetWidth > 0,
         currentView: state.currentView,
         activeProjectId: state.activeProject?.id,
         activeProjectTab: state.activeProjectTab,
@@ -57,7 +58,7 @@ app.whenReady().then(async () => {
     const screenshotPath = path.join(captureRoot, 'top-ssh-terminal.png');
     await fs.writeFile(screenshotPath, (await window.webContents.capturePage()).toPNG());
 
-    const valid = result.noAccountShortcut && result.filesInactive
+    const valid = result.noAccountShortcut && result.terminalFiles
       && result.currentView === 'project'
       && result.activeProjectId === 'ssh-server'
       && result.activeProjectTab === 'ssh'

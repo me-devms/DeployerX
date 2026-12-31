@@ -35,7 +35,8 @@ function staticSearchInputs(source) {
 
 test('uses the shared search component for every renderer search input', () => {
   const inputs = staticSearchInputs(html);
-  assert.equal(inputs.length, 9);
+  assert.equal(inputs.length, 10);
+  assert.ok(inputs.some(({ id }) => id === 'hostQuery'));
   assert.equal(inputs.filter(({ id }) => id === 'workspaceSearchInput').length, 1);
   assert.ok(!inputs.some(({ id }) => id === 'serverSearch'));
   assert.ok(inputs.some(({ id }) => id === 'workspaceMemberSearch'));

@@ -8,12 +8,32 @@ const { LocalCollaboration } = require('./local-collaboration');
 const { WorkspaceSessions } = require('./workspace-sessions');
 const { LocalIpc } = require('./local-ipc');
 const { SharedDesktop } = require('./shared-workspace-client');
-const { WorkspaceHost } = require('./workspace-sharing');
+const { WorkspaceHost, transportInput } = require('./workspace-sharing');
+const { fileConnectionFor } = require('./local-access');
 const { sharingOrigin, smtpSender } = require('./workspace-mail');
 
 const owner = { displayName: 'Owner', email: 'owner@company.test', password: 'owner-password', workspaceName: 'Company A' };
 const mohit = { displayName: 'Mohit', email: ' Mohit@GMAIL.com ', password: 'mohit-password', workspaceName: 'Freelance' };
 const member = { email: 'mohit@gmail.com', role: 'member', permissions: ['server.view', 'server.terminal.open'] };
+
+test('shared file sessions select the saved account for the requested protocol', () => {
+  const saved = {
+    id: 'example',
+    ssh: { host: 'shell.test', users: [{ id: 'shell', username: 'ops' }] },
+    ftp: { host: 'files.test', users: [{ id: 'files', username: 'publisher' }] }
+  };
+  for (const protocol of ['ftp', 'sftp']) {
+    const input = transportInput('ftp:connect', {
+      protocol, sshUserId: 'shell', ftpUserId: 'files', project: { id: saved.id, ftp: { host: 'ignored.test' } }
+    });
+    assert.deepEqual(input.project, { id: saved.id });
+    assert.equal(input.protocol, protocol);
+    const project = fileConnectionFor(saved, input);
+    assert.equal(project.ssh.username, protocol === 'sftp' ? 'ops' : undefined);
+    assert.equal(project.ftp.username, protocol === 'ftp' ? 'publisher' : undefined);
+  }
+  assert.throws(() => fileConnectionFor(saved, { protocol: 'ftp', ftpUserId: 'shell' }));
+});
 const codeOf = text => text.match(/One-time code: ([\w-]+)/)[1];
 
 async function until(check) {

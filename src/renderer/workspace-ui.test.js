@@ -1,7 +1,8 @@
 // Use the production DOM, xterm instances and renderer, with offline IPC stand-ins.
 if (process.type === 'renderer') {
   const { contextBridge } = require('electron');
-  let emit, report, complete, delayedList, resolveRead;
+  let emit, report, delayedList, resolveRead;
+  const connections = [], disconnected = [], pendingUploads = new Map();
   const writes = [];
   const deletes = [];
   const inputs = [],
@@ -49,7 +50,13 @@ if (process.type === 'renderer') {
       path: path || 'D:\\work\\demo',
       items: [{ type: 'file', name: 'app.js', size: 100, path: 'D:\\work\\demo\\app.js' }]
     }),
-    ftpConnect: async ({ sessionId }) => ({ sessionId, path: '/www', protocol: 'sftp' }),
+    ftpConnect: async ({ sessionId, project, protocol, sshUserId, ftpUserId }) => {
+      connections.push({ sessionId, host: project.id, protocol, sshUserId, ftpUserId });
+      return { sessionId, path: '/www', protocol };
+    },
+    connections: () => connections,
+    ftpDisconnect: async id => disconnected.push(id),
+    disconnected: () => disconnected,
     ftpList: async ({ path }) => {
       if (path === '/slow')
         await new Promise((resolve) => {
@@ -62,7 +69,7 @@ if (process.type === 'renderer') {
       uploads.push(payload);
       report({ transferId: payload.transferId, bytes: 40, total: 100 });
       return new Promise((resolve) => {
-        complete = resolve;
+        pendingUploads.set(payload.transferId, resolve);
       });
     },
     uploads: () => uploads,
@@ -71,9 +78,13 @@ if (process.type === 'renderer') {
     },
     cancelFileTransfer: async (id) => {
       if (id !== uploads.at(-1).transferId) throw new Error('Canceled a different job');
-      complete({ canceled: true });
+      pendingUploads.get(id)({ canceled: true });
+      pendingUploads.delete(id);
     },
-    finishUpload: () => complete({ bytes: 100, remotePath: '/www/app.js' }),
+    finishUpload: (id = uploads.at(-1).transferId) => {
+      pendingUploads.get(id)({ bytes: 100, remotePath: '/www/app.js' });
+      pendingUploads.delete(id);
+    },
     updateProfile: async ({ uid, firstName, lastName }) => ({
       session: { uid, displayName: firstName + ' ' + lastName }
     })
@@ -98,7 +109,7 @@ if (process.type === 'renderer') {
         if (level === 'error') errors.push(message);
       });
       await window.loadFile(path.join(__dirname, 'index.html'));
-      for (const fn of [exerciseLibrary, exerciseShell, exerciseFiles, exerciseAccount, exerciseLabels]) {
+      for (const fn of [exerciseLibrary, exerciseShell, exerciseFiles, exerciseTerminalFiles, exerciseAccount, exerciseLabels]) {
         await window.webContents.executeJavaScript('(' + fn.toString() + ')()');
       }
       for (const [width, height] of [
@@ -256,13 +267,27 @@ async function exerciseLibrary() {
   ];
   project.ssh.defaultUserId = 'two';
   const selected = promptForTerminalUser(project, null);
-  check(byId('terminalUserSelect').value === 'two', 'SSH account picker uses the saved default');
-  byId('terminalUserSelect').value = 'one';
+  const accounts = els.terminalUserPromptList.querySelectorAll('input[type="radio"]');
+  check(accounts.length === 2 && accounts[1].checked && accounts[1].value === 'two' && accounts[1].offsetWidth &&
+    !els.terminalUserPromptForm.querySelector('select'), 'SSH radios show the saved default');
+  accounts[0].click();
   els.terminalUserPromptConnectButton.click();
   check((await selected).username === 'alice', 'Connect uses the selected SSH user');
   check(!byId('hostViewMode') && !byId('hostGroups') && !byId('dashboardCreateButton') && !document.querySelector('.servers-view-header'), 'Grouped hosts use one toolbar');
   els.projectGrid.querySelector('[data-host-id="alpha"] [data-host-action="launch"]').click();
-  await waitFor(() => state.activeTerminalSessionId, 'Connect from host library');
+  await waitFor(() => state.activeProject?.id === 'alpha' && els.connectTerminalButton.offsetWidth, 'Open the terminal from Hosts');
+  check(!state.activeTerminalSessionId && !state.terminalUserPrompt && byId('terminalFilesButton').offsetWidth,
+    'The landing page allows a file connection before SSH');
+  els.terminalTabs.querySelector('[data-terminal-tab-close]').click();
+  check(state.currentView === 'servers' && els.projectGrid.offsetWidth && !els.projectView.offsetWidth,
+    'Closing Terminal 1 before connecting returns to Hosts');
+  els.projectGrid.querySelector('[data-host-id="alpha"] [data-host-action="launch"]').click();
+  await waitFor(() => els.connectTerminalButton.offsetWidth && getTerminalTabs().length === 1, 'Reopen the host with one terminal');
+  els.connectTerminalButton.click();
+  check(els.terminalUserPromptList.querySelector('input:checked') && !state.activeTerminalSessionId,
+    'The center Connect button opens the account prompt even for one account');
+  els.terminalUserPromptConnectButton.click();
+  await waitFor(() => state.activeTerminalSessionId, 'Confirm the SSH connection');
   const progress = byId('connectionProgress');
   const pulse = progress.querySelector('.connection-pulse');
   const dots = progress.querySelector('.connection-ellipsis');
@@ -574,6 +599,204 @@ async function exerciseFiles() {
   check(getTerminalTabs().length === 1 && split.hidden && !split.offsetWidth, 'Closing the other terminals hides split again');
 }
 
+async function exerciseTerminalFiles() {
+  const api = window.deployerx;
+  const fileTab = session => els.terminalTabs.querySelector('[data-file-tab-id="' + session.tabId + '"]');
+  const shellTab = terminal => els.terminalTabs.querySelector('[data-terminal-tab-select="' + terminal.tabId + '"]');
+  const selectFile = session => fileTab(session).querySelector('[role="tab"]').click();
+  const activeTab = () => els.terminalTabs.querySelector('[aria-selected="true"]');
+  const button = byId('terminalFilesButton');
+  const choose = (label) => {
+    check(button.offsetWidth && button.nextElementSibling === byId('terminalFontButton'), 'File menu sits beside appearance');
+    button.click();
+    const item = [...els.ftpContextMenu.querySelectorAll('button')].find(item => item.textContent.trim() === label);
+    check(item?.offsetWidth, 'Missing file menu item ' + label);
+    item.click();
+  };
+  const selectHost = id => els.connectedServerTabs.querySelector('[data-server-id="' + id + '"] .server-tab-select').click();
+  const ready = (id, protocol) => waitFor(() => state.activeProject?.id === id && state.activeProjectTab === 'ftp' &&
+    state.ftpConnected && state.ftpLocalLoaded && getFtpSession().protocol === protocol &&
+    els.connectedServerTabs.querySelector('[aria-current]')?.closest('.server-tab').dataset.serverId === id,
+    'Open ' + protocol + ' and highlight its host ' + id);
+  const alpha = getFtpSession('alpha');
+  choose('FTP');
+  check(byId('projectStepPanelFtp').offsetWidth && alpha.connected, 'Missing FTP credentials open the host editor without interrupting SFTP');
+  els.projectModalCancelButton.click();
+  choose('Resume SFTP');
+  await ready('alpha', 'SFTP');
+  check(state.ftpCurrentPath === '/new', 'Return to the original remote directory');
+  const first = uploadFtpPaths(['one.txt']);
+  const beta = state.projects.find(project => project.id === 'beta');
+  beta.ftp = { host: 'files.beta.test', port: 21, users: [{ id: 'files', username: 'publisher', authType: 'password' }] };
+  await openProject('beta');
+  await connectTerminal();
+  await api.emitTerminal('connected', state.activeTerminalSessionId);
+  const terminal = getTerminalSession();
+  choose('FTP');
+  await ready('beta', 'FTP');
+  const ftp = getFtpSession();
+  check(!fileTab(alpha) && fileTab(ftp).offsetWidth && fileTab(ftp).previousElementSibling.contains(shellTab(terminal)) &&
+    fileTab(ftp).contains(activeTab()), 'FTP opens beside its terminal and only this server’s tabs are visible');
+  check(ftp.terminalTabId === terminal.tabId && api.connections().at(-1).ftpUserId === 'files', 'FTP selects the saved FTP account');
+  const second = uploadFtpPaths(['two.txt']);
+  await waitFor(() => api.uploads().length === 4, 'Concurrent uploads on separate hosts');
+  const [a, b] = api.uploads().slice(-2);
+  check(a.sessionId === alpha.sessionId && b.sessionId === ftp.sessionId && a.sessionId !== b.sessionId, 'Separate upload transports');
+  selectHost('alpha');
+  await ready('alpha', 'SFTP');
+  check(fileTab(alpha)?.contains(activeTab()) && !fileTab(ftp), 'Switching servers restores the active file tab');
+  api.finishUpload(b.transferId);
+  api.finishUpload(a.transferId);
+  await Promise.all([first, second]);
+  check(state.ftpCurrentPath === '/new' && ftp.currentPath === '/www', 'Background completion preserves the active folder');
+  selectHost('beta');
+  await ready('beta', 'FTP');
+  shellTab(terminal).click();
+  check(state.activeProjectTab === 'ssh' && shellTab(terminal) === activeTab() && fileTab(ftp).offsetWidth && ftp.connected,
+    'The original terminal and FTP stay open together');
+  choose('SFTP');
+  await ready('beta', 'SFTP');
+  const sftp = getFtpSession();
+  check(api.connections().at(-1).sshUserId === terminal.sshUserId && sftp !== ftp && ftp.connected, 'SFTP uses this shell and keeps FTP live');
+  check(fileTab(ftp).nextElementSibling === fileTab(sftp), 'Both protocols have their own tabs');
+  const connectionCount = api.connections().length;
+  await refreshFtpList('/sftp-only');
+  selectFile(ftp);
+  check(state.ftpCurrentPath === '/www' && fileTab(ftp).nextElementSibling === fileTab(sftp), 'Switching tabs restores directories without reordering');
+  press('ArrowRight', {}, activeTab());
+  check(fileTab(sftp).contains(activeTab()) && state.ftpCurrentPath === '/sftp-only' && api.connections().length === connectionCount,
+    'Arrow keys switch between existing connections without reconnecting');
+  els.terminalNewTabButton.click();
+  await waitFor(() => state.activeProjectTab === 'ssh' && state.activeTerminalSessionId && getTerminalSession() !== terminal, 'Plus opens a new shell from the file tab');
+  await api.emitTerminal('connected', state.activeTerminalSessionId);
+  choose('SFTP');
+  await ready('beta', 'SFTP');
+  const other = getFtpSession();
+  check(other !== sftp && other.terminalTabId !== sftp.terminalTabId && getFtpSessions('beta').length === 3, 'Each terminal can open an independent SFTP session');
+  check(fileTab(other).previousElementSibling.contains(shellTab(getTerminalSession())), 'Another SFTP tab sits beside the second terminal');
+  selectFile(sftp);
+  check(getTerminalSession() === terminal && state.ftpCurrentPath === '/sftp-only', 'Identical protocols resolve to the owning terminal');
+  selectFile(other);
+  const otherId = other.sessionId;
+  const closing = closeTerminalTab(other.terminalTabId);
+  closeConfirmModal(true);
+  await closing;
+  check(!api.disconnected().includes(otherId) && hasFtpSession(other) && fileTab(other).contains(activeTab()) &&
+    state.ftpSessionId === otherId && sftp.connected && ftp.connected, 'Closing the source shell keeps its active SFTP tab and the other connections');
+  await refreshFtpList('/still-running');
+  check(state.ftpCurrentPath === '/still-running', 'Detached SFTP is still usable');
+  fileTab(other).querySelector('.terminal-tab-close').click();
+  await waitFor(() => api.disconnected().includes(otherId) && !fileTab(other), 'Close the independent SFTP connection');
+  choose('Resume FTP');
+  await ready('beta', 'FTP');
+  await disconnectFtp();
+  check(!ftp.connected && alpha.connected && sftp.connected, 'Disconnecting FTP preserves both SFTP sessions');
+  fileTab(ftp).querySelector('.terminal-tab-close').click();
+  check(!fileTab(ftp) && shellTab(terminal) === activeTab(), 'Close a disconnected file tab and return to its terminal');
+  selectFile(sftp);
+  fileTab(sftp).querySelector('.terminal-tab-close').click();
+  await waitFor(() => !fileTab(sftp) && shellTab(terminal) === activeTab(), 'Closing the active file tab returns to its terminal');
+  check(api.disconnected().includes(sftp.sessionId) && terminal.connected && alpha.connected, 'Closing SFTP disconnects only that file session');
+  choose('SFTP');
+  await ready('beta', 'SFTP');
+  const reopened = getFtpSession();
+  choose('FTP');
+  await ready('beta', 'FTP');
+  const remainingId = getFtpSession().sessionId;
+  fileTab(reopened).querySelector('.terminal-tab-close').click();
+  await waitFor(() => !fileTab(reopened), 'Close the background SFTP tab');
+  check(fileTab(getFtpSession()).contains(activeTab()) && state.ftpSessionId === remainingId && state.ftpCurrentPath === '/www',
+    'Closing a background file tab leaves the active connection and folder unchanged');
+  shellTab(terminal).click();
+  const closeLast = closeTerminalTab(terminal.tabId);
+  closeConfirmModal(true);
+  await closeLast;
+  check(!state.activeTerminalSessionId && !api.disconnected().includes(remainingId) && fileTab(getFtpSession()).offsetWidth,
+    'FTP survives closing the last SSH terminal');
+  check(!getTerminalTabs().length && els.terminalTabs.childElementCount === 1 && els.terminalNewTabButton.offsetWidth,
+    'Only FTP and the new terminal button remain');
+  fileTab(getFtpSession()).querySelector('.terminal-tab-close').click();
+  await waitFor(() => state.currentView === 'servers' && els.projectGrid.offsetWidth && !els.projectView.offsetWidth,
+    'Closing the last FTP tab after SSH ends returns to Hosts');
+  check(api.disconnected().includes(remainingId) && alpha.connected, 'Closing the last FTP tab keeps other servers connected');
+  await connectPickedHost(beta.id);
+  choose('FTP');
+  await ready('beta', 'FTP');
+  const ftpOnly = getFtpSession();
+  choose('SFTP');
+  await ready('beta', 'SFTP');
+  fileTab(getFtpSession()).querySelector('.terminal-tab-close').click();
+  await waitFor(() => fileTab(ftpOnly)?.contains(activeTab()) && state.ftpSessionId === ftpOnly.sessionId,
+    'Closing SFTP without a shell reveals the remaining FTP tab');
+  await disconnectProjectConnections('beta');
+  check(api.disconnected().includes(ftpOnly.sessionId) && !api.disconnected().includes(alpha.sessionId), 'Closing a server leaves the other host running');
+  beta.ssh.users = [{ id: 'ops', username: 'ops' }, { id: 'deploy', username: 'deploy', authType: 'key' }];
+  beta.ssh.defaultUserId = 'ops';
+  await connectPickedHost(beta.id);
+  check(!state.terminalUserPrompt && !state.activeTerminalSessionId && els.connectTerminalButton.offsetWidth, 'Multi-user host waits for Connect');
+  choose('SFTP');
+  await waitFor(() => els.terminalUserPromptList.querySelectorAll('input').length === 2, 'Select an SFTP account without starting SSH');
+  els.terminalUserPromptList.querySelector('input[value="deploy"]').click();
+  els.terminalUserPromptConnectButton.click();
+  await ready('beta', 'SFTP');
+  const standalone = getFtpSession();
+  check(api.connections().at(-1).sshUserId === 'deploy' && !state.activeTerminalSessionId, 'SFTP-only uses the selected user');
+  shellTab(getTerminalSession()).click();
+  els.connectTerminalButton.click();
+  check(els.terminalUserPromptList.querySelector('input:checked').value === 'ops', 'SSH keeps its own default user');
+  els.terminalUserPromptConnectButton.click();
+  await waitFor(() => state.activeTerminalSessionId, 'Open SSH alongside SFTP');
+  await api.emitTerminal('connected', state.activeTerminalSessionId);
+  check(getTerminalSession().sshUserId === 'ops' && standalone.sshUserId === 'deploy' && standalone.sessionId !== state.activeTerminalSessionId,
+    'SSH and SFTP use distinct accounts and connections');
+  selectFile(standalone);
+  const pendingUpload = uploadFtpPaths(['keep-running.txt']);
+  await waitFor(() => api.uploads().at(-1)?.sessionId === standalone.sessionId, 'Start a standalone SFTP upload');
+  const job = api.uploads().at(-1);
+  shellTab(getTerminalSession()).click();
+  els.terminalTabs.querySelector('[data-terminal-tab-close]').click();
+  els.confirmModalConfirmButton.click();
+  await waitFor(() => !state.activeTerminalSessionId && fileTab(standalone)?.contains(activeTab()), 'Closing the last terminal reveals SFTP');
+  check(!getTerminalSession() && els.terminalTabs.childElementCount === 1 && els.terminalNewTabButton.offsetWidth,
+    'The last terminal is removed without an empty replacement');
+  selectHost('alpha');
+  await ready('alpha', 'SFTP');
+  selectHost('beta');
+  await ready('beta', 'SFTP');
+  check(!getTerminalTabs().length && els.terminalTabs.childElementCount === 1 && fileTab(standalone).contains(activeTab()),
+    'Returning to a file-only server does not recreate a terminal');
+  choose('Resume SFTP');
+  check(state.ftpSessionId === job.sessionId && !api.disconnected().includes(job.sessionId), 'SFTP upload transport is unchanged');
+  api.finishUpload(job.transferId);
+  await pendingUpload;
+  check(fileWorkspace.transfers.find(item => item.id === job.transferId)?.status === 'completed', 'SFTP upload completes after SSH closes');
+  els.terminalNewTabButton.click();
+  await waitFor(() => state.terminalUserPrompt && state.activeProjectTab === 'ssh', 'Plus starts a fresh terminal from SFTP');
+  check(getTerminalTabs().length === 1 && getTerminalSession().label === 'Terminal 1' &&
+    shellTab(getTerminalSession()) === activeTab() && fileTab(standalone).offsetWidth, 'Plus opens exactly one Terminal 1 beside SFTP');
+  els.terminalUserPromptConnectButton.click();
+  await waitFor(() => state.activeTerminalSessionId, 'Connect the new terminal');
+  await api.emitTerminal('connected', state.activeTerminalSessionId);
+  selectFile(standalone);
+  els.terminalTabs.querySelector('[data-terminal-tab-close]').click();
+  els.confirmModalConfirmButton.click();
+  await waitFor(() => !getTerminalSession() && els.terminalTabs.childElementCount === 1 &&
+    fileTab(standalone).contains(activeTab()) && state.ftpSessionId === job.sessionId,
+    'Closing the background terminal leaves the same SFTP tab active');
+  fileTab(standalone).querySelector('.terminal-tab-close').click();
+  await waitFor(() => state.currentView === 'servers' && els.projectGrid.offsetWidth && !els.projectView.offsetWidth && !fileTab(standalone),
+    'Closing the last SFTP tab with no SSH returns to Hosts');
+  await connectPickedHost(beta.id);
+  choose('FTP');
+  await ready('beta', 'FTP');
+  const backgroundFtp = getFtpSession();
+  shellTab(getTerminalSession()).click();
+  fileTab(backgroundFtp).querySelector('.terminal-tab-close').click();
+  await waitFor(() => state.currentView === 'servers' && !fileTab(backgroundFtp),
+    'Closing the only file connection while viewing an empty terminal returns to Hosts');
+  await disconnectProjectConnections('beta');
+}
+
 async function exerciseAccount() {
   state.setup.mode = 'cloud';
   state.auth.session = { uid: 'tester', displayName: 'First Name' };
@@ -701,16 +924,18 @@ async function checkCompactLayout(width) {
     const toolbar = document.querySelector('.app-topbar').getBoundingClientRect();
     const title = document.querySelector('.window-titlebar').getBoundingClientRect();
     const rect = id => byId(id).getBoundingClientRect();
-    check(document.querySelector('.window-brand img').naturalWidth > 0, 'Use the DeployerX logo');
-    check(title.height === 42 && toolbar.height === (view === 'team' ? 42 : 88) && panel.getBoundingClientRect().top === toolbar.bottom,
+    check(!document.querySelector('.window-brand'), 'No duplicate brand above the navigation');
+    check(title.height === 42 && toolbar.height === 42 && panel.getBoundingClientRect().top === toolbar.bottom,
       'No blank space below the title bar or navigation');
     check(rect('themeToggle').right <= rect('topProfileButton').left && rect('topProfileButton').right <= title.right &&
       rect('topProfileButton').bottom <= title.bottom && !byId('titleSettings'), 'Account button follows the theme switch in the title bar');
     check(rect('workspaceSearchToggle').right <= rect('topNotificationsButton').left, 'Search before the bell');
     if (view === 'team') {
-      check(!els.serversButton.offsetWidth && !byId('sftpButton').offsetWidth && !els.hostPickerButton.offsetWidth && byId('settingsBack').offsetWidth, 'Only the title bar remains in Settings');
+      check(!els.serversButton.offsetWidth && !els.hostPickerButton.offsetWidth && byId('settingsBack').offsetWidth, 'Only the title bar remains in Settings');
     } else {
-      check(rect('serversButton').top >= title.bottom && rect('sftpButton').top >= title.bottom, 'Hosts and SFTP below the title');
+      check(rect('serversButton').top >= title.top && rect('serversButton').bottom <= title.bottom &&
+        rect('hostPickerButton').right <= rect('workspaceSearchToggle').left && !byId('sftpButton'),
+        'Hosts and plus fit in the title bar before search');
     }
     check(rect('topNotificationsButton').right <= rect('themeToggle').left && rect('themeToggle').bottom <= title.bottom,
       'Notifications and theme share the right side of the title bar');

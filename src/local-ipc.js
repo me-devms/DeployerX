@@ -1,7 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
-const { allowed, requireAccess, connectionFor } = require('./local-access');
+const { allowed, requireAccess, connectionFor, fileConnectionFor } = require('./local-access');
 const { filePermission } = require('./workspace-sessions');
 
 const publicChannels = new Set(['theme:get-sync', 'app:metadata', 'app:update-state', 'app:open-external-url']);
@@ -115,6 +115,7 @@ class LocalIpc {
     if (channel === 'projects:delete') return service.remove(client, input);
     if (channel === 'emergency:stop') {
       registry.stopClient(client);
+      if (primary && service.deviceOwner(client) && actor?.role === 'owner') platform.stopMcpSshSessions?.();
       return true;
     }
     if (channel === 'theme:set') return primary && service.deviceOwner(client) ? legacy() : true;
@@ -162,8 +163,8 @@ class LocalIpc {
       const id = input.sessionId || randomUUID();
       const { project, link } = registry.open(client, kind, id, input.project?.id);
       try {
-        const saved = connectionFor(project, kind === 'ftp' ? 'ftp' : 'ssh',
-          kind === 'ftp' ? input.ftpUserId : input.sshUserId || input.project?.ssh?.defaultUserId);
+        const saved = kind === 'ftp' ? fileConnectionFor(project, input)
+          : connectionFor(project, 'ssh', input.sshUserId || input.project?.ssh?.defaultUserId);
         return Promise.resolve(platform.start(link, saved, input)).then(result => {
           requireAccess(registry.links.get(id) === link, 'Connection was closed.');
           return result;

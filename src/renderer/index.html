@@ -389,9 +389,31 @@
     <main class="app-shell hidden">
       <header class="app-topbar">
         <div class="window-titlebar">
-          <div class="window-brand">
-            <img src="../../assets/deployerx-logo.png" width="24" height="24" alt="" />
-            <span>DeployerX</span>
+          <div class="workspace-toolbar">
+            <nav class="top-navigation" aria-label="Primary navigation">
+              <button id="serversButton" class="top-nav-action" type="button">
+                <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <use href="#icon-server"></use>
+                </svg>
+                <span>Hosts</span>
+              </button>
+              <button id="hostPickerButton" class="top-icon-action host-picker-button" type="button" popovertarget="hostPicker" aria-haspopup="dialog" aria-expanded="false" aria-controls="hostPicker" aria-label="Open another host" title="Open another host">
+                <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-plus"></use></svg>
+              </button>
+              <div id="serverTabStrip" class="server-tab-strip hidden">
+                <nav id="connectedServerTabs" class="server-tabs" aria-label="Connected hosts"></nav>
+              </div>
+            </nav>
+            <div class="topbar-actions">
+              <div id="hostIdentity" hidden><span></span><b></b></div>
+              <div id="topWorkspaceSwitcher" class="top-workspace-switcher">
+                <select id="topWorkspaceSelect" aria-label="Active workspace" disabled>
+                  <option value="">Local workspace</option>
+                </select>
+              </div>
+              <span class="topbar-divider" aria-hidden="true"></span>
+              <button type="button" class="tool-button" id="transferHistoryButton" title="Transfer history" aria-label="Transfer history" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg><b id="transferBadge" hidden></b></button>
+            </div>
           </div>
           <button type="button" id="lanIndicator" class="button outline compact" hidden></button>
           <div id="workspaceSearch" role="search">
@@ -482,33 +504,6 @@
             </div>
           </div>
         </div>
-        <div class="workspace-toolbar">
-          <nav class="top-navigation" aria-label="Primary navigation">
-            <button id="serversButton" class="top-nav-action" type="button">
-              <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <use href="#icon-server"></use>
-              </svg>
-              <span>Hosts</span>
-            </button>
-            <button id="sftpButton" title="SFTP file browser" class="top-nav-action" type="button" aria-pressed="false"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-folder"></use></svg><span>SFTP</span></button>
-            <button id="hostPickerButton" class="top-icon-action host-picker-button" type="button" popovertarget="hostPicker" aria-haspopup="dialog" aria-expanded="false" aria-controls="hostPicker" aria-label="Open another host" title="Open another host">
-              <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-plus"></use></svg>
-            </button>
-            <div id="serverTabStrip" class="server-tab-strip hidden">
-              <nav id="connectedServerTabs" class="server-tabs" aria-label="Connected hosts"></nav>
-            </div>
-          </nav>
-          <div class="topbar-actions">
-            <div id="hostIdentity" hidden><span></span><b></b></div>
-            <div id="topWorkspaceSwitcher" class="top-workspace-switcher">
-              <select id="topWorkspaceSelect" aria-label="Active workspace" disabled>
-                <option value="">Local workspace</option>
-              </select>
-            </div>
-            <span class="topbar-divider" aria-hidden="true"></span>
-            <button type="button" class="tool-button" id="transferHistoryButton" title="Transfer history" aria-label="Transfer history" hidden><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg><b id="transferBadge" hidden></b></button>
-          </div>
-        </div>
       </header>
 
       <section class="workspace">
@@ -580,6 +575,10 @@
                   <span id="hostCollectionIcon"></span>
                   <h2 id="hostCollectionTitle"></h2>
                   <span id="hostQuantity" aria-live="polite"></span>
+                  <label class="app-search">
+                    <svg class="button-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+                    <input id="hostQuery" type="search" placeholder="Find a host or IP" aria-label="Search hosts" aria-controls="hostCards" />
+                  </label>
                   <button type="button" id="hostSort" title="Sort by name">
                     <svg class="button-icon" aria-hidden="true"><use href="#icon-sort"></use></svg>
                     <span>Name</span>
@@ -727,6 +726,10 @@
                 <span class="stretch"></span>
                 <button id="sshPresence" type="button" aria-label="Connected users" popovertarget="sshPresenceList" hidden></button>
                 <div id="sshPresenceList" popover="auto" aria-label="SSH connections"></div>
+                <button type="button" id="terminalFilesButton" class="tool-button" aria-haspopup="menu" aria-expanded="false"
+                  title="Connect FTP or SFTP" aria-label="Connect FTP or SFTP" hidden>
+                  <svg class="button-icon" aria-hidden="true"><use href="#icon-folder"></use></svg>
+                </button>
                 <button type="button" id="terminalFontButton" class="tool-button" popovertarget="terminalFontMenu" aria-haspopup="dialog"
                   title="Terminal font settings" aria-label="Terminal font settings" hidden>
                   <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-palette"></use></svg>
@@ -1564,6 +1567,7 @@
                       <li><strong>Connect an agent.</strong><span>One-click setup saves the MCP connection for the selected local agent.</span></li>
                       <li><strong>Add the HTTP server.</strong><span>Use Streamable HTTP and send <code>Authorization: Bearer &lt;token&gt;</code> with every request.</span></li>
                       <li><strong>Verify access.</strong><span>Ask the client to list DeployerX hosts before running a command or changing files.</span></li>
+                      <li><strong>Watch SSH commands.</strong><span>Open the host’s MCP Agent tab to see live output. Each simultaneous command gets its own read-only tab. Closing a running agent tab cancels that command.</span></li>
                     </ol>
 
                     <details class="mcp-doc-section">
@@ -2468,7 +2472,7 @@ tool_timeout_sec = 300</pre>
           <section id="projectStepPanelFtp" class="form-section server-wizard-panel hidden" data-project-step-panel="3" role="tabpanel" aria-labelledby="projectStepButtonFtp">
             <div class="section-heading compact">
               <h3>File transfer</h3>
-              <p class="route-message"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-info"></use></svg><span>Configure an FTP connection. When SSH is configured, empty FTP fields reuse its details.</span></p>
+              <p class="route-message"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-info"></use></svg><span>SFTP uses your SSH account. For plain FTP, enter a separate username and password. Leave the host blank to use the SSH host address.</span></p>
             </div>
             <div class="field-grid modal-columns ssh-endpoint-grid">
               <label class="field ssh-host-field">
@@ -2646,10 +2650,6 @@ tool_timeout_sec = 300</pre>
         <p id="terminalUserPromptDetail" class="connection-address"></p>
         <fieldset class="terminal-user-options">
           <legend id="connectionUserLabel">SSH user</legend>
-          <div id="terminalUserChoice">
-            <select id="terminalUserSelect" aria-label="SSH user"></select>
-            <small id="terminalUserAuth"></small>
-          </div>
           <div id="terminalUserPromptList"></div>
         </fieldset>
         <button id="terminalUserPromptCancelButton" class="button outline" type="button">Cancel</button>

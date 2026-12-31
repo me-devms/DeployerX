@@ -282,9 +282,15 @@ function blankTerminalSession(projectId = '', { tabId = '', label = '', startupD
   };
 }
 
+let nextFileTabId = 0;
 function blankFtpSession(projectId = '') {
   return {
     projectId,
+    tabId: ++nextFileTabId,
+    terminalTabId: '',
+    sshUserId: '',
+    sshUsername: '',
+    protocol: '',
     sessionId: null,
     connected: false,
     tabSelected: false,
@@ -322,8 +328,9 @@ function createTerminalTabSession(projectId, { startupDirectory = '' } = {}) {
 
 function renumberTerminalTabs(projectId, tabs = state.terminalSessions[projectId]) {
   if (!projectId || !Array.isArray(tabs)) return;
+  tabs = tabs.filter(session => !session.readOnly);
   tabs.forEach((session, index) => {
-    if (!session.readOnly && (!session.customLabel || !String(session.label || '').trim())) {
+    if (!session.customLabel || !String(session.label || '').trim()) {
       session.label = `Terminal ${index + 1}`;
       session.customLabel = false;
     }
@@ -352,7 +359,8 @@ function terminalTabNamesForProject(projectId) {
 
 function saveTerminalTabNames(projectId, tabs = state.terminalSessions[projectId]) {
   if (!projectId || !Array.isArray(tabs)) return;
-  const names = tabs.map((session) => session.customLabel ? String(session.label || '').trim() : '');
+  const names = tabs.filter(session => !session.readOnly)
+    .map((session) => session.customLabel ? String(session.label || '').trim() : '');
   while (names.length && !names[names.length - 1]) names.pop();
   terminalTabNamesForProject(projectId);
   if (names.length) state.terminalTabNames[projectId] = names;
@@ -385,7 +393,8 @@ function finishTerminalTabRename(tabId, nextLabel, { save = true } = {}) {
 
   const trimmed = String(nextLabel || '').trim();
   session.customLabel = Boolean(trimmed);
-  session.label = trimmed || `Terminal ${Math.max(1, (getTerminalTabs(projectId) || []).indexOf(session) + 1)}`;
+  const shells = getTerminalTabs(projectId).filter(tab => !tab.readOnly);
+  session.label = trimmed || `Terminal ${shells.indexOf(session) + 1}`;
   saveTerminalTabNames(projectId);
   renderTerminalTabs(projectId);
   renderProjects();
@@ -417,7 +426,7 @@ function getTerminalTabs(projectId = state.activeProject?.id, create = false) {
       if (session && String(session.startupDirectory || '').trim() === '/') session.startupDirectory = '';
     });
   }
-  if (!state.terminalSessions[projectId] && create) {
+  if (!state.terminalSessions[projectId]?.length && create) {
     const session = createTerminalTabSession(projectId);
     state.terminalSessions[projectId] = [session];
     state.activeTerminalTabIds[projectId] = session.tabId;
@@ -439,25 +448,45 @@ function getTerminalSessionById(sessionId) {
   return projectId ? getTerminalTabs(projectId)?.find((session) => session.sessionId === sessionId) || null : null;
 }
 
+// Each host keeps its selected file browser first. Background operations keep
+// their original session object even when another terminal or protocol is shown.
+function getFtpSessions(projectId = state.activeProject?.id) {
+  return state.ftpSessions[projectId] || [];
+}
+
+function hasFtpSession(session) {
+  return getFtpSessions(session.projectId).includes(session);
+}
+
 function getFtpSession(projectId = state.activeProject?.id, create = false) {
   if (!projectId) return null;
-  if (!state.ftpSessions[projectId] && create) state.ftpSessions[projectId] = blankFtpSession(projectId);
-  return state.ftpSessions[projectId] || null;
+  if (!getFtpSessions(projectId).length && create) state.ftpSessions[projectId] = [blankFtpSession(projectId)];
+  return getFtpSessions(projectId)[0] || null;
+}
+
+function selectFtpSession(session) {
+  const sessions = getFtpSessions(session.projectId);
+  if (sessions[0] && sessions[0] !== session) sessions[0].tabSelected = false;
+  state.ftpSessions[session.projectId] = [session, ...sessions.filter(item => item !== session)];
+  if (state.activeProject?.id === session.projectId) {
+    fileWorkspace.localRequest++;
+    applyFtpSessionToState(session.projectId);
+  }
 }
 
 function projectConnectionState(projectId) {
   const terminalSessions = getTerminalTabs(projectId);
-  const ftpSession = getFtpSession(projectId);
   return {
     ssh: Boolean(terminalSessions?.some((session) => session.sessionId && session.connected)),
-    ftp: Boolean(ftpSession?.sessionId && ftpSession.connected),
+    mcp: Boolean(terminalSessions?.some(session => session.mcpSessionId)),
+    ftp: getFtpSessions(projectId).some(session => session.sessionId && session.connected),
     vnc: Boolean(state.rdpProjectId === projectId && state.rdpSessionId && state.rdpStatus === 'connected')
   };
 }
 
 function fileProtocolLabel(project) {
   const session = project && getFtpSession(project.id);
-  if (session?.connected && session.protocol) return session.protocol;
+  if (session?.protocol) return session.protocol;
   return !project?.ssh?.host && Number(project?.ftp?.port) === 21 ? 'FTP' : 'SFTP';
 }
 
@@ -466,7 +495,8 @@ function connectedServicesForProject(project) {
   if (isVncServerType(project.serverType)) {
     return connection.vnc ? [windowsConnectionProtocol(project).toUpperCase()] : [];
   }
-  return [connection.ssh ? 'SSH' : '', connection.ftp ? fileProtocolLabel(project) : ''].filter(Boolean);
+  const protocols = getFtpSessions(project.id).filter(session => session.connected && session.sessionId).map(session => session.protocol);
+  return [...(connection.ssh ? ['SSH'] : []), ...(connection.mcp ? ['MCP'] : []), ...new Set(protocols)];
 }
 
 function getConnectedTerminalSession(projectId) {
@@ -1271,34 +1301,48 @@ function renderVisibleTerminalSession(session = getTerminalSession()) {
 function renderTerminalTabs(projectId = state.activeProject?.id) {
   if (!els.terminalTabs || !els.terminalNewTabButton) return;
   if (projectId && state.activeProject?.id !== projectId) return;
-  const tabs = getTerminalTabs(projectId, Boolean(projectId));
+  const tabs = getTerminalTabs(projectId);
   const activeTabId = projectId ? state.activeTerminalTabIds[projectId] : '';
   const activeSession = getTerminalSession(projectId);
   terminalFonts.setConnected(Boolean(activeSession?.connected));
-  syncTerminalPanes(tabs, activeSession);
+  syncTerminalPanes(tabs?.length ? tabs : null, activeSession);
   els.terminalTabs.replaceChildren();
+  const files = getFtpSessions(projectId).filter(file => file.protocol).sort((a, b) => a.tabId - b.tabId);
+  const fileView = state.activeProjectTab === 'ftp';
+  const hasShell = Boolean(state.activeProject?.ssh?.host);
 
   for (const session of tabs || []) {
     const tab = document.createElement('div');
-    const isActive = session.tabId === activeTabId;
+    const isActive = !fileView && session.tabId === activeTabId;
     const isConnecting = Boolean(session.sessionId && !session.connected);
     const displayLabel = terminalTabDisplayLabel(session);
-    tab.className = `terminal-tab${isActive ? ' active' : ''}${session.connected ? ' connected' : ''}${isConnecting ? ' connecting' : ''}`;
+    tab.className = `terminal-tab${isActive ? ' active' : ''}${session.connected || session.mcpSessionId ? ' connected' : ''}${isConnecting ? ' connecting' : ''}`;
     tab.dataset.terminalTabId = session.tabId;
     const isRenaming = state.terminalTabRename?.projectId === projectId && state.terminalTabRename.tabId === session.tabId;
     tab.innerHTML = `
-      <button class="terminal-tab-select" type="button" role="tab" aria-controls="terminal" aria-haspopup="menu" aria-selected="${isActive}" tabindex="${isActive ? '0' : '-1'}" title="${escapeHtml(state.activeProject?.name || 'Host')} · ${escapeHtml(displayLabel)} · Double-click to rename" data-terminal-tab-select="${escapeHtml(session.tabId)}">
-        <span class="terminal-tab-status" aria-hidden="true">${icon('terminal')}</span>
+      <button class="terminal-tab-select" type="button" role="tab" aria-controls="terminal" aria-haspopup="menu" aria-selected="${isActive}" tabindex="${isActive ? '0' : '-1'}" title="${escapeHtml(state.activeProject?.name || 'Host')} · ${escapeHtml(displayLabel)} · ${session.readOnly ? escapeHtml(session.status) + ' · Read only' : 'Double-click to rename'}" data-terminal-tab-select="${escapeHtml(session.tabId)}">
+        <span class="terminal-tab-status" aria-hidden="true">${icon(session.readOnly ? 'cpu' : 'terminal')}</span>
         <span class="terminal-tab-label${isRenaming ? ' terminal-tab-rename-label' : ''}"${isRenaming ? ` contenteditable="plaintext-only" role="textbox" aria-label="Terminal name" data-terminal-tab-rename-input="${escapeHtml(session.tabId)}"` : ` data-terminal-tab-rename="${escapeHtml(session.tabId)}"`}>${escapeHtml(isRenaming ? session.label || '' : displayLabel)}</span>
       </button>
       <button class="terminal-tab-close" type="button" aria-label="${session.pinned ? 'Unpin' : 'Close'} ${escapeHtml(displayLabel)}" title="${session.pinned ? 'Unpin' : 'Close'} ${escapeHtml(displayLabel)}" data-terminal-tab-${session.pinned ? 'unpin' : 'close'}="${escapeHtml(session.tabId)}">
         ${icon(session.pinned ? 'pin' : 'x')}
       </button>`;
-    els.terminalTabs.appendChild(tab);
+    if (hasShell) els.terminalTabs.appendChild(tab);
+    for (const file of files) {
+      if (file.terminalTabId === session.tabId) {
+        els.terminalTabs.appendChild(fileTabElement(file, session.label, fileView && file === getFtpSession(projectId)));
+      }
+    }
   }
 
+  for (const file of files) {
+    if (!file.terminalTabId) {
+      els.terminalTabs.appendChild(fileTabElement(file, state.activeProject.name, fileView && file === getFtpSession(projectId)));
+    }
+  }
   const target = state.activeProject?.name;
-  els.terminalTabs.setAttribute('aria-label', target ? 'Terminals on ' + target : 'SSH terminals');
+  els.terminalTabs.setAttribute('aria-label', target ? 'Sessions on ' + target : 'Server sessions');
+  els.terminalNewTabButton.hidden = !hasShell;
   const newTerminal = target ? 'New terminal on ' + target : 'New terminal';
   els.terminalNewTabButton.title = newTerminal;
   els.terminalNewTabButton.setAttribute('aria-label', newTerminal);
@@ -1340,8 +1384,10 @@ async function openNewTerminalTab(source = null) {
   if (!projectId || isRdpProject()) return;
   const user = source?.sshUserId && project.ssh?.users?.find((item) => item.id === source.sshUserId);
   const session = createTerminalTabSession(projectId, { startupDirectory: user ? source.currentDirectory : '' });
-  getTerminalTabs(projectId, true).push(session);
+  const tabs = getTerminalTabs(projectId) || (state.terminalSessions[projectId] = []);
+  tabs.push(session);
   activateTerminalTab(session.tabId);
+  if (state.activeProjectTab === 'ftp') setProjectTab('ssh');
   await connectTerminal(user ? terminalConnectionProject(project, user) : project, session);
 }
 
@@ -1390,8 +1436,8 @@ async function closeTerminalTab(tabId, mode = 'single') {
   const tabs = getTerminalTabs(projectId);
   const targets = terminalCloseTargets(tabs, tabId, mode);
   if (!targets.length) return;
-  const live = targets.filter((tab) => tab.sessionId);
-
+  const live = targets.filter(tab => tab.sessionId || tab.mcpSessionId)
+    .map(session => ({ session, sessionId: session.sessionId, mcpSessionId: session.mcpSessionId }));
   if (live.length) {
     const ok = await confirmDangerousAction(
       targets.length === 1 ? `Close ${targets[0].label || 'this terminal'}?` : `Close ${targets.length} terminal tabs?`,
@@ -1399,15 +1445,25 @@ async function closeTerminalTab(tabId, mode = 'single') {
       targets.length === 1 ? 'Close terminal' : 'Close tabs'
     );
     if (!ok || tabs !== getTerminalTabs(projectId)) return;
-    for (const session of live) {
-      const sessionId = session.sessionId;
-      if (!sessionId) continue;
+    for (const { session, sessionId, mcpSessionId } of live) {
+      // A completed agent tab may have been reused while the confirmation was open.
+      if (mcpSessionId) {
+        if (session.mcpSessionId === mcpSessionId) await window.deployerx.stopMcpSession(mcpSessionId);
+        if (session.mcpSessionId && session.mcpSessionId !== mcpSessionId) return;
+        continue;
+      }
+      if (!session.sessionId) continue;
+      if (session.sessionId !== sessionId) return;
       await window.deployerx.stopTerminal(session.sessionId);
       removeTerminalSessionRegistration(sessionId);
     }
   }
 
   if (tabs !== getTerminalTabs(projectId)) return;
+  // The terminal only determines the file tab's position. Its transport belongs to the server.
+  for (const file of getFtpSessions(projectId)) {
+    if (targets.some(tab => tab.tabId === file.terminalTabId)) file.terminalTabId = '';
+  }
   const activeIndex = tabs.findIndex((tab) => tab.tabId === state.activeTerminalTabIds[projectId]);
   const wasActive = targets.includes(tabs[activeIndex]);
   for (const session of targets) {
@@ -1417,8 +1473,17 @@ async function closeTerminalTab(tabId, mode = 'single') {
   }
   if (!tabs.length) {
     state.terminalTabCounters[projectId] = 0;
-    const replacement = createTerminalTabSession(projectId);
-    tabs.push(replacement);
+    delete state.activeTerminalTabIds[projectId];
+    if (state.activeProject?.id === projectId) {
+      applyTerminalSessionToState(projectId);
+      updateTerminalStatus('Not connected', false);
+      if (state.currentView === 'project' && state.activeProjectTab === 'ssh') {
+        const files = getFtpSessions(projectId).find(file => file.connected || file.connectingId);
+        if (files) activateFileTab(files);
+        else showView('servers');
+      }
+    } else renderProjects();
+    return;
   }
   renumberTerminalTabs(projectId, tabs);
   if (!wasActive || state.activeProject?.id !== projectId) {
@@ -1441,18 +1506,19 @@ async function disconnectProjectConnections(projectId, { bestEffort = true } = {
 
   const terminalSessions = getTerminalTabs(projectId);
   for (const terminalSession of terminalSessions || []) {
-    const { sessionId } = terminalSession;
-    if (!sessionId) continue;
+    const { sessionId, mcpSessionId } = terminalSession;
+    if (!sessionId && !mcpSessionId) continue;
     try {
-      await window.deployerx.stopTerminal(sessionId);
+      if (mcpSessionId) await window.deployerx.stopMcpSession(mcpSessionId);
+      else await window.deployerx.stopTerminal(sessionId);
     } catch (error) {
       if (!bestEffort) throw error;
     }
     removeTerminalSessionRegistration(sessionId);
   }
 
-  const ftpSession = getFtpSession(projectId);
-  if (ftpSession?.sessionId || ftpSession?.connectingId) {
+  for (const ftpSession of getFtpSessions(projectId)) {
+    if (!ftpSession.sessionId && !ftpSession.connectingId) continue;
     try {
       await window.deployerx.ftpDisconnect(ftpSession.sessionId || ftpSession.connectingId);
     } catch (error) {
@@ -1466,7 +1532,7 @@ async function disconnectProjectConnections(projectId, { bestEffort = true } = {
     const terminalSession = createTerminalTabSession(projectId);
     state.terminalSessions[projectId] = [terminalSession];
     state.activeTerminalTabIds[projectId] = terminalSession.tabId;
-    state.ftpSessions[projectId] = blankFtpSession(projectId);
+    state.ftpSessions[projectId] = [blankFtpSession(projectId)];
   }
 
   if (state.activeProject?.id === projectId) {
@@ -2647,7 +2713,7 @@ function dashboardStats(projects = state.projects) {
   for (const project of projects) {
     const services = connectedServicesForProject(project);
     if (services.length) activeProtocols.set(project.id, services);
-    for (const service of services) counts[service] += 1;
+    for (const service of services) counts[service] = (counts[service] || 0) + 1;
   }
   return { total: projects.length, connected: activeProtocols.size, counts, activeProtocols };
 }
@@ -3435,7 +3501,15 @@ async function connectServerMonitoringSsh(projectId = state.serverMonitoring.sel
     if (options.restart) await stopServerMonitoring(project.id);
     return startServerMonitoringForProject(project, connectedSession);
   }
-  const terminalSession = getTerminalTabs(project.id, true)?.find((session) => session.sessionId) || getTerminalSession(project.id, true);
+  const tabs = getTerminalTabs(project.id, true);
+  let terminalSession = tabs.find(session => session.sessionId) || getTerminalSession(project.id);
+  if (terminalSession.readOnly) {
+    terminalSession = tabs.find(session => !session.readOnly);
+    if (!terminalSession) {
+      terminalSession = createTerminalTabSession(project.id);
+      tabs.push(terminalSession);
+    }
+  }
   entry.status = terminalSession?.sessionId ? 'connecting-ssh' : 'ssh-required';
   entry.error = '';
   renderServerMonitoring();
@@ -3481,10 +3555,14 @@ async function disconnectAllServerMonitoring() {
         } catch {}
         removeTerminalSessionRegistration(terminalSession.sessionId);
       }
-      for (const session of getTerminalTabs(projectId) || []) disposeTerminalPane(session);
+      const tabs = getTerminalTabs(projectId) || [];
+      const agentTabs = tabs.filter(session => session.readOnly);
+      for (const session of tabs) {
+        if (!session.readOnly) disposeTerminalPane(session);
+      }
       state.terminalTabCounters[projectId] = 0;
       const terminalSession = createTerminalTabSession(projectId);
-      state.terminalSessions[projectId] = [terminalSession];
+      state.terminalSessions[projectId] = [terminalSession, ...agentTabs];
       state.activeTerminalTabIds[projectId] = terminalSession.tabId;
       const entry = state.serverMonitoring.entries[projectId];
       if (entry) {
@@ -3684,12 +3762,21 @@ function setProjectTab(tab) {
     return;
   }
   state.activeProjectTab = tab === 'ftp' ? 'ftp' : 'ssh';
+  if (state.activeProjectTab === 'ssh') getTerminalSession(state.activeProject?.id, true);
   syncWorkspaceHeader();
   syncActiveServerTab();
   const isFtp = state.activeProjectTab === 'ftp';
   if (isFtp) fileWorkspace.lastHost = state.activeProject?.id;
-  const ftpSession = getFtpSession();
+  const ftpSession = getFtpSession(state.activeProject?.id, isFtp);
+  if (isFtp && ftpSession && !ftpSession.protocol) {
+    ftpSession.protocol = fileProtocolLabel(state.activeProject);
+    ftpSession.terminalTabId = getTerminalSession()?.tabId || '';
+  }
   if (ftpSession) ftpSession.tabSelected = isFtp;
+  const bar = els.terminalTabs.parentElement;
+  const container = isFtp ? els.ftpWorkspace : els.sshWorkspace.querySelector('.terminal-main');
+  if (bar.parentElement !== container) container.prepend(bar);
+  showFileHostPicker(false);
   const isSsh = !isFtp;
   els.projectSshTab.hidden = !state.activeProject?.ssh?.host && isFtp;
   els.projectSshTab.classList.toggle('active', isSsh);
@@ -3702,6 +3789,7 @@ function setProjectTab(tab) {
   els.sshWorkspace.classList.toggle('hidden', !isSsh);
   els.ftpWorkspace.classList.toggle('hidden', !isFtp);
   els.rdpWorkspace.classList.add('hidden');
+  renderTerminalTabs();
   if (isFtp) {
     renderFtpBrowser();
     if (!state.ftpLocalLoaded) {
@@ -3999,7 +4087,7 @@ async function withButtonLoading(actionKey, button, task) {
   } finally {
     pendingActions.delete(actionKey);
     setButtonLoading(button, false);
-    if (actionKey === 'ftp:upload' || actionKey === 'ftp:download') syncFileActions();
+    if (actionKey.startsWith('ftp:upload:') || actionKey.startsWith('ftp:download:')) syncFileActions();
   }
 }
 
@@ -4088,11 +4176,11 @@ function renderConfirmationSummary({ importPreview, stop, disconnect, identity, 
     tip.textContent = 'If names match, you can choose whether to replace the existing hosts.';
     panel.append(tip);
   } else {
-    const terminals = Object.values(state.terminalSessions).flat().filter(session => session?.sessionId);
-    const files = Object.values(state.ftpSessions).filter(session => session?.sessionId);
+    const terminals = Object.values(state.terminalSessions).flat().filter(session => session?.sessionId || session?.mcpSessionId);
+    const files = Object.values(state.ftpSessions).flat().filter(session => session?.sessionId);
     const sessions = [...terminals, ...files];
     if (state.rdpSessionId) sessions.push({ projectId: state.rdpProjectId, connected: state.rdpStatus === 'connected' });
-    const hosts = new Set(sessions.filter(session => session.connected).map(session => session.projectId));
+    const hosts = new Set(sessions.filter(session => session.connected || session.mcpSessionId).map(session => session.projectId));
     const transfers = fileWorkspace.transfers.filter(job => job.status === 'active').length +
       terminals.filter(session => session.upload?.active).length;
     add('Connected hosts', hosts.size);
@@ -4127,9 +4215,6 @@ function closeTerminalUserPrompt(result = null, { restoreFocus = true } = {}) {
   moveFocusBeforeHide(els.terminalUserPromptModal, restoreFocus ? focusOrigin : null);
   setModalVisible(false, els.terminalUserPromptModal);
   els.terminalUserPromptList.replaceChildren();
-  document.getElementById('terminalUserSelect').onchange = null;
-  document.getElementById('terminalUserSelect').replaceChildren();
-  document.getElementById('terminalUserAuth').textContent = '';
   els.terminalUserPromptModal.setAttribute('aria-hidden', 'true');
   if (resolve) resolve(result);
   if (restoreFocus && focusOrigin?.isConnected) {
@@ -4138,7 +4223,6 @@ function closeTerminalUserPrompt(result = null, { restoreFocus = true } = {}) {
 }
 
 function readTerminalUserPromptSelection() {
-  if (state.terminalUserPrompt?.ssh) return document.getElementById('terminalUserSelect').value;
   const selected = els.terminalUserPromptList.querySelector('input[name="terminal-user"]:checked');
   return selected?.value || '';
 }
@@ -4154,66 +4238,48 @@ function submitTerminalUserPrompt(event) {
   closeTerminalUserPrompt(user ? structuredClone(user) : null);
 }
 
-function promptForTerminalUser(project, terminalSession) {
-  const users = Array.isArray(project?.ssh?.users) ? project.ssh.users.filter((user) => user?.id) : [];
-  if (users.length <= 1) return Promise.resolve(users[0] || null);
-  if (terminalUserPromptResolve) closeTerminalUserPrompt(null, { restoreFocus: false });
-
-  const preferredId = terminalSession?.sshUserId || project.ssh.defaultUserId || users[0].id;
-  state.terminalUserPrompt = { projectId: project.id, users: structuredClone(users), ssh: true };
-  els.terminalUserPromptTitle.textContent = `Connect to ${project.name || 'this host'}`;
-  document.getElementById('connectionUserLabel').textContent = 'SSH user';
-  els.terminalUserPromptDetail.textContent = `${project.ssh.host} · Port ${project.ssh.port || 22}`;
-  const select = document.getElementById('terminalUserSelect');
-  document.getElementById('terminalUserChoice').hidden = false;
-  els.terminalUserPromptList.hidden = true;
-  select.replaceChildren(...users.map((user, index) => new Option(user.username || 'User ' + (index + 1), user.id)));
-  if (users.some(user => user.id === preferredId)) select.value = preferredId;
-  select.onchange = () => {
-    const user = state.terminalUserPrompt?.users.find(item => item.id === select.value);
-    if (!user) return;
-    const method = user.authType === 'key' ? 'SSH key authentication' : 'Password authentication';
-    document.getElementById('terminalUserAuth').textContent = method + (user.id === project.ssh.defaultUserId ? ' · Default' : '');
-  };
-  select.onchange();
-
-  terminalUserPromptFocusOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  setModalVisible(true, els.terminalUserPromptModal);
-  els.terminalUserPromptModal.setAttribute('aria-hidden', 'false');
-  requestAnimationFrame(() => document.getElementById('terminalUserChoice').querySelector('.dropdown-trigger')?.focus());
-
-  return new Promise((resolve) => {
-    terminalUserPromptResolve = resolve;
+function promptForTerminalUser(project, terminalSession, { confirmSingle = false, protocol = 'SSH' } = {}) {
+  const users = (project.ssh?.users || []).filter(user => user?.id);
+  if (!users.length || (users.length === 1 && !confirmSingle)) return Promise.resolve(users[0] || null);
+  return promptForConnectionUser(project, users, {
+    protocol, ssh: true, preferred: terminalSession?.sshUserId,
+    address: `${project.ssh.host} · Port ${project.ssh.port || 22}`
   });
 }
 
 function promptForFtpUser(project) {
-  const users = Array.isArray(project?.ftp?.users) ? project.ftp.users.filter((user) => user?.id) : [];
+  const users = (project.ftp?.users || []).filter(user => user?.id);
   if (users.length <= 1) return Promise.resolve(users[0] || null);
-  if (terminalUserPromptResolve) closeTerminalUserPrompt(null, { restoreFocus: false });
+  const protocol = fileProtocolLabel(project);
+  return promptForConnectionUser(project, users, {
+    protocol, address: protocol + ' · ' + (project.ftp.host || project.ssh?.host || project.name)
+  });
+}
 
+function promptForConnectionUser(project, users, { protocol, address, ssh = false, preferred }) {
+  if (terminalUserPromptResolve) closeTerminalUserPrompt(null, { restoreFocus: false });
   const hasSsh = Boolean(String(project?.ssh?.host || '').trim());
-  const preferredId = project.ftp.defaultUserId || users[0].id;
-  state.terminalUserPrompt = { projectId: project.id, users: structuredClone(users) };
+  const defaultId = ssh ? project.ssh.defaultUserId : project.ftp.defaultUserId;
+  const preferredId = users.find(user => user.id === preferred)?.id || users.find(user => user.id === defaultId)?.id || users[0].id;
+  state.terminalUserPrompt = { projectId: project.id, users: structuredClone(users), ssh };
   els.terminalUserPromptTitle.textContent = `Connect to ${project.name || 'this host'}`;
-  document.getElementById('connectionUserLabel').textContent = fileProtocolLabel(project) + ' user';
-  els.terminalUserPromptDetail.textContent = fileProtocolLabel(project) + ' · ' + (project.ftp.host || project.ssh?.host || project.name);
-  document.getElementById('terminalUserChoice').hidden = true;
-  els.terminalUserPromptList.hidden = false;
+  document.getElementById('connectionUserLabel').textContent = protocol + ' user';
+  els.terminalUserPromptDetail.textContent = address;
   els.terminalUserPromptList.replaceChildren(...users.map((user, index) => {
     const option = document.createElement('label');
     option.className = 'terminal-user-option';
     const authLabel = user.authType === 'key'
-      ? 'Private key authentication'
-      : user.authType === 'password'
+      ? (ssh ? 'SSH key authentication' : 'Private key authentication')
+      : ssh || user.authType === 'password'
         ? 'Password authentication'
         : hasSsh ? 'Reuse SSH authentication' : 'No FTP authentication';
-    const defaultLabel = user.id === project.ftp.defaultUserId ? ' · Default' : '';
+    const defaultLabel = user.id === defaultId ? ' · Default' : '';
+    const name = ssh ? user.username || `${protocol} user ${index + 1}` : modalFtpUserLabel(user, index, { hasSsh });
     option.innerHTML = `
       <input type="radio" name="terminal-user" value="${escapeHtml(user.id)}" ${user.id === preferredId ? 'checked' : ''} required />
       <span class="terminal-user-option-copy">
-        <strong>${escapeHtml(user.username || (user.authType ? `FTP user ${index + 1}` : hasSsh ? 'Use SSH user' : `FTP user ${index + 1}`))}</strong>
-        <small>${escapeHtml(`${authLabel}${defaultLabel}`)}</small>
+        <strong>${escapeHtml(name)}</strong>
+        <small>${escapeHtml(authLabel + defaultLabel)}</small>
       </span>`;
     return option;
   }));
@@ -4222,10 +4288,7 @@ function promptForFtpUser(project) {
   setModalVisible(true, els.terminalUserPromptModal);
   els.terminalUserPromptModal.setAttribute('aria-hidden', 'false');
   requestAnimationFrame(() => els.terminalUserPromptList.querySelector('input:checked')?.focus());
-
-  return new Promise((resolve) => {
-    terminalUserPromptResolve = resolve;
-  });
+  return new Promise(resolve => { terminalUserPromptResolve = resolve; });
 }
 
 function defaultTerminalUser(project) {
@@ -4335,10 +4398,10 @@ function updateTerminalStatus(text, connected = state.terminalConnected) {
   els.projectView.classList.toggle('terminal-connected', connected);
   els.projectView.classList.toggle(
     'terminal-needs-connect',
-    Boolean(state.activeProject && !state.activeTerminalSessionId && !connected)
+    Boolean(state.activeProject && !terminalSession?.readOnly && !state.activeTerminalSessionId && !connected)
   );
   els.disconnectTerminalButton.disabled = !state.activeTerminalSessionId;
-  els.connectTerminalButton.disabled = Boolean(state.activeTerminalSessionId)
+  els.connectTerminalButton.disabled = Boolean(state.activeTerminalSessionId || terminalSession?.readOnly)
     || !activeWorkspaceCanUseServer('server.terminal.open', state.activeProject?.id);
   renderSshUploadPanel(terminalSession);
   renderTerminalTabs(terminalSession?.projectId);
@@ -5307,6 +5370,10 @@ async function openNotification(item) {
   renderTopNotificationsMenu();
   if (action === 'host') {
     if (!activeWorkspaceCanModule('hosts') || !activeWorkspaceCanUseServer('server.view', item.projectId)) return;
+    if (['FTP', 'SFTP'].includes(item.protocol)) {
+      const files = getFtpSessions(item.projectId).find(session => session.connected && session.protocol === item.protocol);
+      if (files) return openFileHost(state.projects.find(project => project.id === item.projectId), false, files);
+    }
     await openProject(item.projectId);
     if (state.activeProject?.id === item.projectId && ['SSH', 'FTP', 'SFTP'].includes(item.protocol)) {
       const tab = item.protocol === 'SSH' ? 'ssh' : 'ftp';
@@ -5457,12 +5524,13 @@ function applyWorkspaceProjectPermissionControls(project = state.activeProject) 
   setPermissionControl(els.deleteProjectButton, editing && canDelete, 'Requires permission to delete this host.', { hidden: true });
   setPermissionControl(els.connectTerminalButton, canConnect, remoteReason);
   setPermissionControl(els.connectFtpButton, canFiles, 'Requires permission to read remote files.');
+  document.getElementById('terminalFilesButton').hidden = !canFiles || !activeWorkspaceCanModule('hosts') || isRdpProject(project);
   setPermissionControl(els.connectRdpButton, canDesktop, 'Requires desktop access in the main window.');
   setPermissionControl(els.terminalNewTabButton, canConnect, remoteReason);
   if (canFiles) els.connectFtpButton.disabled = Boolean(state.ftpConnected);
   if (canDesktop) els.connectRdpButton.disabled = ['connecting', 'connected'].includes(state.rdpStatus);
   if (canConnect) {
-    els.connectTerminalButton.disabled = Boolean(state.activeTerminalSessionId);
+    els.connectTerminalButton.disabled = Boolean(state.activeTerminalSessionId || getTerminalSession()?.readOnly);
 
     els.terminalNewTabButton.disabled = !serverId || isRdpProject(project);
   }
@@ -5531,13 +5599,7 @@ function activeWorkspaceCanModule(moduleId) {
 
 function applyWorkspaceModuleVisibility() {
   const scoped = ['cloud', 'local'].includes(state.setup.mode) && Boolean(state.teams.activeTeam);
-  [
-    [els.serversButton, 'hosts'],
-    [document.getElementById('sftpButton'), 'hosts'],
-  ].forEach(([button, moduleId]) => button?.classList.toggle('hidden', scoped && !activeWorkspaceCanModule(moduleId)));
-  if (state.setup.mode === 'local') {
-    document.getElementById('sftpButton').classList.toggle('hidden', !activeWorkspaceCanModule('hosts') || !activeWorkspaceCan('server.files.read'));
-  }
+  els.serversButton.classList.toggle('hidden', scoped && !activeWorkspaceCanModule('hosts'));
   syncHostPickerAccess();
   if (state.currentView === 'project' && state.activeProjectTab === 'ssh') syncTerminalTools();
   syncHostTransferAccess();
@@ -6176,6 +6238,9 @@ function resetWorkspaceData() {
   hostLibrary.scope = 'all';
   hostLibrary.group = '';
   hostLibrary.sort = null;
+  hostLibrary.collapsed.clear();
+  hostLibrary.searchCollapsed.clear();
+  document.getElementById('hostQuery').value = '';
   if (els.hostPicker.matches(':popover-open')) els.hostPicker.hidePopover();
   state.projects = [];
   state.recentActivity = [];
@@ -7838,11 +7903,11 @@ function readModalProject() {
 
 function serverPrimaryConnectionActive(project) {
   const connection = projectConnectionState(project.id);
-  return isVncServerType(project.serverType) ? connection.vnc : connection.ssh || connection.ftp;
+  return isVncServerType(project.serverType) ? connection.vnc : connection.ssh || connection.ftp || connection.mcp;
 }
 
 function syncActiveServerTab() {
-  const activeId = state.currentView === 'project' && state.activeProjectTab !== 'ftp' ? state.activeProject?.id : null;
+  const activeId = state.currentView === 'project' ? state.activeProject?.id : null;
   for (const tab of els.connectedServerTabs.children) {
     const button = tab.querySelector('.server-tab-select');
     if (tab.dataset.serverId !== String(activeId)) {
@@ -7861,7 +7926,7 @@ function renderConnectedServerTabs(projects) {
   if (projects.length && !els.serverTabStrip.contains(els.hostPickerButton)) {
     els.serverTabStrip.append(els.hostPickerButton);
   } else if (!projects.length && els.serverTabStrip.contains(els.hostPickerButton)) {
-    document.getElementById('sftpButton').after(els.hostPickerButton);
+    els.serversButton.after(els.hostPickerButton);
   }
   syncHostPickerAccess();
   // Reuse the buttons so a refresh or host search keeps connection order, focus and scroll.
@@ -7889,7 +7954,7 @@ function renderConnectedServerTabs(projects) {
     select.querySelector('.project-os-icon')?.remove();
     select.insertAdjacentHTML('afterbegin', serverTypeIcon(project.serverType));
     select.querySelector('.server-tab-name').textContent = name;
-    select.querySelector('small').textContent = getTerminalTabs(project.id)?.filter(tab => tab.connected).length || services;
+    select.querySelector('small').textContent = getTerminalTabs(project.id)?.filter(tab => tab.connected || tab.mcpSessionId).length || services;
     select.title = [name, serverHost(project), services].filter(Boolean).join(' · ');
     close.title = `Disconnect ${name}`;
     close.setAttribute('aria-label', close.title);
@@ -7940,8 +8005,9 @@ async function openConnectedServer(id, { preferShell = false } = {}) {
   }
   const liveShell = getConnectedTerminalSession(project.id);
   if (preferShell && liveShell && getFtpSession(project.id)) getFtpSession(project.id).tabSelected = false;
-  if (liveShell && !terminalSession?.connected) {
-    state.activeTerminalTabIds[project.id] = liveShell.tabId;
+  const runningTab = liveShell || getTerminalTabs(project.id)?.find(tab => tab.mcpSessionId);
+  if (runningTab && !terminalSession?.connected && !terminalSession?.mcpSessionId) {
+    state.activeTerminalTabIds[project.id] = runningTab.tabId;
   }
   await openProject(project.id);
 }
@@ -7950,7 +8016,7 @@ function matchesHostQuery(project, query) {
   if (!query) return true;
   const connection = isRdpProject(project) ? windowsConnection(project) : project.ssh?.host ? project.ssh : project.ftp;
   return [
-    project.name, project.group, serverTypeLabel(project.serverType), serverHost(project),
+    project.name, serverGroupName(project), serverTypeLabel(project.serverType), serverHost(project),
     connection?.username, ...(connection?.users || []).map((user) => user.username)
   ].filter(Boolean).join(' ').toLowerCase().includes(query);
 }
@@ -8021,8 +8087,9 @@ async function connectPickedHost(id) {
   await openProject(project.id);
   if (state.currentView !== 'project' || state.activeProject?.id !== project.id) return;
   if (isRdpProject()) return connectRdp();
-  if (state.activeProjectTab === 'ftp') return connectFtp();
-  return connectTerminal();
+  if (!project.ssh?.host) return connectFtp();
+  setProjectTab('ssh');
+  els.connectTerminalButton.focus();
 }
 
 function sortServerProjects(projects) {
@@ -8529,14 +8596,14 @@ function renderFtpSession(session) {
 
 async function refreshFtpList(pathOverride = state.ftpCurrentPath, options = {}, session = getFtpSession()) {
   if (!session?.sessionId) return;
-  const { projectId, sessionId, currentPath: previousPath } = session;
+  const { sessionId, currentPath: previousPath } = session;
   const requestId = session.listRequest = (session.listRequest || 0) + 1;
   if (session === getFtpSession()) updateFtpStatus('Loading...', true);
   try {
     const result = await withFileActivity('Loading remote files…', () =>
       window.deployerx.ftpList({ sessionId, path: pathOverride || '/' })
     );
-    if (getFtpSession(projectId) !== session || session.sessionId !== sessionId || requestId !== session.listRequest) return;
+    if (!hasFtpSession(session) || session.sessionId !== sessionId || requestId !== session.listRequest) return;
     session.currentPath = result.path || pathOverride || '/';
     session.parentPath = result.parentPath || parentFtpPath(session.currentPath);
     session.entries = Array.isArray(result.items) ? result.items : [];
@@ -8547,7 +8614,7 @@ async function refreshFtpList(pathOverride = state.ftpCurrentPath, options = {},
     }
     if (session === getFtpSession()) renderFtpSession(session);
   } catch (error) {
-    if (getFtpSession(projectId) !== session || session.sessionId !== sessionId || requestId !== session.listRequest) return;
+    if (!hasFtpSession(session) || session.sessionId !== sessionId || requestId !== session.listRequest) return;
     if (session === getFtpSession()) updateFtpStatus('Connected', true);
     throw error;
   }
@@ -8561,10 +8628,25 @@ async function connectFtp() {
     return;
   }
   const session = getFtpSession(project.id, true);
-  const ftpUsers = Array.isArray(project.ftp?.users) ? project.ftp.users.filter((user) => user?.id) : [];
-  const selectedUser = await promptForFtpUser(project);
-  if (session !== getFtpSession() || session.connectingId || session.sessionId || (ftpUsers.length > 1 && !selectedUser)) return;
-  const connectionProject = selectedUser ? {
+  const terminal = getTerminalSession();
+  if (!session.protocol) {
+    session.protocol = fileProtocolLabel(project);
+    session.terminalTabId = terminal?.tabId || '';
+  }
+  const protocol = session.protocol.toLowerCase();
+  const useSsh = protocol === 'sftp' && project.ssh?.host;
+  const preferredId = session.sshUserId || (terminal?.connected && session.terminalTabId === terminal.tabId ? terminal.sshUserId : '');
+  const sshUser = useSsh && await promptForTerminalUser(project, { sshUserId: preferredId }, { protocol: 'SFTP' });
+  if (useSsh && !sshUser) return;
+  const selectedUser = useSsh ? null : await promptForFtpUser(project);
+  if (session !== getFtpSession() || session.connectingId || session.sessionId ||
+      (!useSsh && project.ftp?.users?.length > 1 && !selectedUser)) return;
+  if (sshUser) {
+    session.sshUserId = sshUser.id;
+    session.sshUsername = sshUser.username;
+    renderTerminalTabs(project.id);
+  }
+  const connectionProject = sshUser ? terminalConnectionProject(project, sshUser) : selectedUser ? {
     ...project,
     ftp: {
       ...project.ftp,
@@ -8576,46 +8658,51 @@ async function connectFtp() {
     }
   } : project;
   const sessionId = crypto.randomUUID();
-  session.connectingAddress = connectionAddress(connectionProject.ssh?.host ? connectionProject.ssh : connectionProject.ftp);
+  const endpoint = useSsh ? connectionProject.ssh : connectionProject.ftp;
+  session.connectingAddress = connectionAddress({
+    ...endpoint, host: endpoint.host || project.ssh?.host || '', port: endpoint.port || (protocol === 'ftp' ? 21 : 22)
+  });
   session.connectingId = sessionId;
   try {
     updateFtpStatus('Connecting...', false);
-    const response = await window.deployerx.ftpConnect({ sessionId, project: connectionProject, ftpUserId: selectedUser?.id });
-    if (session.connectingId !== sessionId || getFtpSession(project.id) !== session) {
+    const response = await window.deployerx.ftpConnect({
+      sessionId, project: connectionProject, protocol, sshUserId: sshUser?.id, ftpUserId: selectedUser?.id
+    });
+    if (session.connectingId !== sessionId || !hasFtpSession(session)) {
       if (response?.ok !== false) await window.deployerx.ftpDisconnect(response?.sessionId || sessionId);
       return;
     }
     if (!response) throw new Error('File connection interrupted.');
     if (response.ok === false) {
       const failure = response.error || {};
-      throw Object.assign(new Error(failure.message || `Could not connect using ${fileProtocolLabel(project)}.`), { code: failure.code || 'FTP_CONNECT_FAILED' });
+      throw Object.assign(new Error(failure.message || `Could not connect using ${session.protocol}.`), { code: failure.code || 'FTP_CONNECT_FAILED' });
     }
     session.connectingId = '';
     session.sessionId = response.sessionId || sessionId;
-    session.protocol = response.protocol === 'ftp' ? 'FTP' : response.protocol === 'sftp' ? 'SFTP' : fileProtocolLabel(project);
+    if (response.protocol) session.protocol = response.protocol.toUpperCase();
     session.connected = true;
     session.currentPath = response.path || '/';
     renderFtpSession(session);
     if (session === getFtpSession() && !session.localLoaded) await ensureActiveProjectLocalFtpReady(project.id);
-    if (getFtpSession(project.id) === session) await refreshFtpList(session.currentPath, {}, session);
+    if (hasFtpSession(session)) await refreshFtpList(session.currentPath, {}, session);
   } catch (error) {
-    if (session !== getFtpSession(project.id) || (!session.connected && session.connectingId !== sessionId)) return;
+    if (!hasFtpSession(session) || (!session.connected && session.connectingId !== sessionId)) return;
     if (!session.connected) {
       session.connectingId = '';
-      recordActivity(project.id, fileProtocolLabel(project), 'Connection failed');
+      recordActivity(project.id, session.protocol, 'Connection failed');
       if (session === getFtpSession()) updateFtpStatus('Connection failed', false);
       else if (state.currentView === 'dashboard') renderRecentActivity();
     }
-    showAlert(error.message || `Could not connect using ${fileProtocolLabel(project)}.`);
+    showAlert(error.message || `Could not connect using ${session.protocol}.`);
   }
 }
 
 async function disconnectFtp() {
   const session = getFtpSession();
-  if (!session?.sessionId || pendingActions.has('ftp:disconnect')) return;
-  const { projectId, sessionId } = session;
-  await withButtonLoading('ftp:disconnect', els.disconnectFtpButton, () => window.deployerx.ftpDisconnect(sessionId));
-  if (session !== getFtpSession(projectId) || session.sessionId !== sessionId) return;
+  if (!session?.sessionId || pendingActions.has('ftp:disconnect:' + session.sessionId)) return;
+  const { sessionId } = session;
+  await withButtonLoading('ftp:disconnect:' + sessionId, null, () => window.deployerx.ftpDisconnect(sessionId));
+  if (!hasFtpSession(session) || session.sessionId !== sessionId) return;
   clearRemoteSession(session);
 }
 
@@ -8752,11 +8839,12 @@ async function openRemoteFtpEntryWith(entry) {
 
 async function renameRemoteFtpEntry(entry) {
   if (!entry || !state.ftpSessionId) return;
+  const session = getFtpSession();
   const sessionId = state.ftpSessionId;
   const name = await promptFileName(entry.type === 'directory' ? 'Rename remote folder' : 'Rename remote file', entry.name);
   if (!name || name === entry.name || state.ftpSessionId !== sessionId) return;
-  await window.deployerx.ftpRename({ sessionId: state.ftpSessionId, entry, name });
-  await refreshFtpList();
+  await window.deployerx.ftpRename({ sessionId, entry, name });
+  if (hasFtpSession(session) && session.sessionId === sessionId) await refreshFtpList(session.currentPath, {}, session);
   showToast('Remote item renamed');
 }
 
@@ -8920,7 +9008,7 @@ async function uploadFtpFile(entryOverride = null) {
 async function uploadFtpPaths(localPaths = [], remoteDirectoryOverride = '') {
   const paths = [...new Set(localPaths.map((localPath) => String(localPath || '').trim()).filter(Boolean))];
   const session = getFtpSession();
-  if (!session?.sessionId || !session.connected || !paths.length || pendingActions.has('ftp:upload')) return;
+  if (!session?.sessionId || !session.connected || !paths.length || pendingActions.has('ftp:upload:' + state.ftpSessionId)) return;
   const { sessionId } = session;
 
   const label = paths.length === 1 ? fileNameFromPath(paths[0]) : `${paths.length} items`;
@@ -8931,7 +9019,7 @@ async function uploadFtpPaths(localPaths = [], remoteDirectoryOverride = '') {
   const uploadedEntries = [];
   try {
     await withTransferActivity(session, session.protocol, 'Upload', `Uploading ${label}...`, () =>
-      withButtonLoading('ftp:upload', null, async () => {
+      withButtonLoading('ftp:upload:' + sessionId, null, async () => {
         for (const localPath of paths) {
           const localEntry = localEntriesByPath.get(localPath);
           const result = await trackFileTransfer(session, 'Upload', { sessionId, localPath, remoteDirectory }, localEntry);
@@ -8941,7 +9029,7 @@ async function uploadFtpPaths(localPaths = [], remoteDirectoryOverride = '') {
         }
       })
     );
-    if (getFtpSession(session.projectId) !== session || session.sessionId !== sessionId) return;
+    if (!hasFtpSession(session) || session.sessionId !== sessionId) return;
     await refreshFtpList(session.currentPath, {}, session);
     if (uploadedEntries.length === paths.length) {
       recordFtpTransferUndo(session, { kind: 'upload', sessionId, entries: uploadedEntries });
@@ -8954,7 +9042,7 @@ async function uploadFtpPaths(localPaths = [], remoteDirectoryOverride = '') {
 
 function canDropOnFtpRemote(dataTransfer) {
   const hasLocalItems = hasFtpDragType(dataTransfer, FTP_LOCAL_DRAG_TYPE) || hasDraggedFiles(dataTransfer);
-  return Boolean(hasLocalItems && state.ftpConnected && state.ftpSessionId && !pendingActions.has('ftp:upload'));
+  return Boolean(hasLocalItems && state.ftpConnected && state.ftpSessionId && !pendingActions.has('ftp:upload:' + state.ftpSessionId));
 }
 
 function canDropOnFtpLocal(dataTransfer) {
@@ -8963,7 +9051,7 @@ function canDropOnFtpLocal(dataTransfer) {
       state.ftpConnected &&
       state.ftpSessionId &&
       state.ftpLocalCurrentPath &&
-      !pendingActions.has('ftp:download')
+      !pendingActions.has('ftp:download:' + state.ftpSessionId)
   );
 }
 
@@ -9026,7 +9114,7 @@ async function downloadFtpFile(entryOverride = null) {
 async function downloadFtpEntries(entries = [], localDirectoryOverride = '') {
   const remoteEntries = entries.filter((entry) => entry?.path && entry?.name);
   const session = getFtpSession();
-  if (!session?.sessionId || !remoteEntries.length || pendingActions.has('ftp:download')) return;
+  if (!session?.sessionId || !remoteEntries.length || pendingActions.has('ftp:download:' + state.ftpSessionId)) return;
   const { sessionId } = session;
   const localDirectory = localDirectoryOverride || state.ftpLocalCurrentPath;
   const label = remoteEntries.length === 1 ? remoteEntries[0].name : `${remoteEntries.length} items`;
@@ -9035,7 +9123,7 @@ async function downloadFtpEntries(entries = [], localDirectoryOverride = '') {
   const downloadedEntries = [];
   try {
     await withTransferActivity(session, session.protocol, 'Download', `Downloading ${label}...`, () =>
-      withButtonLoading('ftp:download', null, async () => {
+      withButtonLoading('ftp:download:' + sessionId, null, async () => {
         for (const entry of remoteEntries) {
           const result = await trackFileTransfer(session, 'Download', { sessionId, entry, localDirectory }, entry);
           if (canUndo && !existingLocalNames.has(entry.name) && result?.localPath) {
@@ -9125,18 +9213,16 @@ async function makeLocalFtpFolder(nameOverride = '') {
 }
 
 async function makeFtpFolder(nameOverride = '') {
-  if (!state.ftpSessionId || pendingActions.has('ftp:mkdir')) return;
+  const session = getFtpSession();
+  if (!session?.sessionId || pendingActions.has('ftp:mkdir:' + session.sessionId)) return;
+  const { sessionId, currentPath } = session;
   const name = String(nameOverride || '').trim();
   if (!name) return;
   try {
-    await withButtonLoading('ftp:mkdir', null, () =>
-      window.deployerx.ftpMkdir({
-        sessionId: state.ftpSessionId,
-        remoteDirectory: state.ftpCurrentPath,
-        name
-      })
+    await withButtonLoading('ftp:mkdir:' + sessionId, null, () =>
+      window.deployerx.ftpMkdir({ sessionId, remoteDirectory: currentPath, name })
     );
-    await refreshFtpList();
+    if (hasFtpSession(session) && session.sessionId === sessionId) await refreshFtpList(session.currentPath, {}, session);
     showToast('Remote folder created');
   } catch (error) {
     showAlert(error.message || 'Could not create remote folder.');
@@ -9163,21 +9249,18 @@ async function deleteLocalFtpEntry(entryOverride = null) {
 
 async function deleteFtpEntry(entryOverride = null) {
   const entry = entryOverride || selectedFtpEntry();
-  if (!state.ftpSessionId || !entry || pendingActions.has('ftp:delete')) return;
+  const session = getFtpSession();
+  if (!session?.sessionId || !entry || pendingActions.has('ftp:delete:' + session.sessionId)) return;
+  const { sessionId } = session;
   const ok = await confirmDangerousAction(
     `Delete remote ${entry.type === 'directory' ? 'folder' : 'file'} "${entry.name}"?`,
     entry.type === 'directory' ? 'This deletes the remote folder and its contents.' : 'This action cannot be undone.',
     'Delete'
   );
-  if (!ok) return;
+  if (!ok || session !== getFtpSession() || session.sessionId !== sessionId) return;
   try {
-    await withButtonLoading('ftp:delete', null, () =>
-      window.deployerx.ftpDelete({
-        sessionId: state.ftpSessionId,
-        entry
-      })
-    );
-    await refreshFtpList();
+    await withButtonLoading('ftp:delete:' + sessionId, null, () => window.deployerx.ftpDelete({ sessionId, entry }));
+    if (hasFtpSession(session) && session.sessionId === sessionId) await refreshFtpList(session.currentPath, {}, session);
     showToast('Remote item deleted');
   } catch (error) {
     showAlert(error.message || 'Could not delete remote item.');
@@ -9194,8 +9277,9 @@ function populateProjectView(project) {
   if (!windowsServer) {
     state.activeProjectTab = normalizedProject.ftp?.host && !normalizedProject.ssh?.host ? 'ftp' : 'ssh';
     const ftpSession = getFtpSession(normalizedProject.id);
-    if (ftpSession?.connected && (ftpSession.tabSelected || !getConnectedTerminalSession(normalizedProject.id))) {
+    if (ftpSession?.tabSelected || (ftpSession?.connected && !getConnectedTerminalSession(normalizedProject.id))) {
       state.activeProjectTab = 'ftp';
+      if (ftpSession.terminalTabId) state.activeTerminalTabIds[normalizedProject.id] = ftpSession.terminalTabId;
     }
   }
   const remoteProtocol = windowsConnectionProtocol(normalizedProject);
@@ -9244,18 +9328,17 @@ function populateProjectView(project) {
     return;
   }
 
-  const terminalSession = getTerminalSession(normalizedProject.id, true);
+  const terminalSession = getTerminalSession(normalizedProject.id, state.activeProjectTab === 'ssh');
   getFtpSession(normalizedProject.id, true);
   applyTerminalSessionToState(normalizedProject.id);
   applyFtpSessionToState(normalizedProject.id);
   renderDetailsSummary(normalizedProject, terminalSession);
-  renderVisibleTerminalSession(terminalSession);
-  updateTerminalStatus(terminalSession.status || (terminalSession.connected ? 'Connected' : 'Not connected'), terminalSession.connected);
+  updateTerminalStatus(terminalSession?.status || (terminalSession?.connected ? 'Connected' : 'Not connected'), Boolean(terminalSession?.connected));
   updateFtpStatus(state.ftpConnected ? 'Connected' : 'Not connected', state.ftpConnected);
   showView('project');
   renderProjects();
   setProjectTab(state.activeProjectTab);
-  if (terminalSession.connected && terminalSession.sessionId) {
+  if (terminalSession?.connected && terminalSession.sessionId) {
     if (!terminalSession.homeDirectory) ensureTerminalHomeDirectory(terminalSession.sessionId).catch(() => {});
     else refreshSshDirectory(terminalSession).catch(() => {});
   }
@@ -9265,7 +9348,7 @@ function populateProjectView(project) {
       return;
     }
     fitTerminal();
-    if (!state.activeTerminalSessionId) els.connectTerminalButton.focus();
+    if (!state.activeTerminalSessionId && !terminalSession?.readOnly) els.connectTerminalButton.focus();
   });
 }
 
@@ -9791,7 +9874,7 @@ function resetTerminalView() {
 }
 
 async function ensureTerminal(terminalSession, project) {
-  if (!project || !terminalSession) return false;
+  if (!project || !terminalSession || terminalSession.readOnly) return false;
   if (terminalSession.connected) return true;
   if (terminalSession.sessionId) return false;
   if (isVisibleTerminalSession(terminalSession)) fitTerminal();
@@ -9874,6 +9957,7 @@ async function ensureTerminal(terminalSession, project) {
 async function sendTerminalInput(input, sessionId = state.activeTerminalSessionId) {
   if (!input) return;
   const terminalSession = sessionId ? getTerminalSessionById(sessionId) : getTerminalSession();
+  if (terminalSession?.readOnly) return;
   if (sessionId && !terminalSession) return;
   const targetConnected = Boolean(terminalSession?.connected);
 
@@ -9959,7 +10043,7 @@ function showConnectionError({ project, address, timedOut, detail, multiple = fa
 }
 
 async function connectTerminal(project = state.activeProject, terminalSession = getTerminalSession(project?.id, true), options = {}) {
-  if (!project || !terminalSession || terminalSession.sessionId || terminalSession.connected) return;
+  if (!project || !terminalSession || terminalSession.readOnly || terminalSession.sessionId || terminalSession.connected) return;
   if (!activeWorkspaceCanUseServer('server.terminal.open', project.id)) {
     showAlert('You do not have permission to open a remote session for this host.');
     return;
@@ -9968,7 +10052,7 @@ async function connectTerminal(project = state.activeProject, terminalSession = 
     const retryUser = options.retryUserId && project.ssh?.users?.find(user => user.id === options.retryUserId);
     const selectedUser = options.useDefaultUser
       ? defaultTerminalUser(project)
-      : retryUser || await promptForTerminalUser(project, terminalSession);
+      : retryUser || await promptForTerminalUser(project, terminalSession, options);
     if (!selectedUser) return;
     terminalSession.sshUserId = selectedUser.id;
     terminalSession.sshUsername = selectedUser.username;
@@ -10122,7 +10206,7 @@ async function emergencyStop() {
     const terminalSession = createTerminalTabSession(activeProjectId);
     state.terminalSessions[activeProjectId] = [terminalSession];
     state.activeTerminalTabIds[activeProjectId] = terminalSession.tabId;
-    state.ftpSessions[activeProjectId] = blankFtpSession(activeProjectId);
+    state.ftpSessions[activeProjectId] = [blankFtpSession(activeProjectId)];
     if (!isRdpProject()) {
       applyTerminalSessionToState(activeProjectId);
       renderVisibleTerminalSession(terminalSession);
@@ -10178,7 +10262,8 @@ els.connectedServerTabs.addEventListener('click', (event) => {
   if (event.target.closest('.server-tab-close')) {
     closeConnectedServerTab(tab).catch((error) => showAlert(error.message || 'Could not disconnect this host.'));
   } else if (event.target.closest('.server-tab-select')) {
-    openConnectedServer(tab.dataset.serverId, { preferShell: true }).catch((error) => showAlert(error.message || 'Could not open this host.'));
+    const preferShell = state.currentView === 'project' && state.activeProject?.id === tab.dataset.serverId;
+    openConnectedServer(tab.dataset.serverId, { preferShell }).catch((error) => showAlert(error.message || 'Could not open this host.'));
   }
 });
 els.connectedServerTabs.addEventListener('keydown', (event) => {
@@ -10608,7 +10693,8 @@ els.editProjectButton.addEventListener('click', openEditModal);
 els.deleteProjectButton.addEventListener('click', deleteCurrentProject);
 els.emergencyStopButton.addEventListener('click', emergencyStop);
 els.connectTerminalButton.addEventListener('click', () => {
-  connectTerminal().catch((error) => showAlert(error.message || 'Could not connect SSH.'));
+  connectTerminal(state.activeProject, getTerminalSession(), { confirmSingle: true })
+    .catch((error) => showAlert(error.message || 'Could not connect SSH.'));
 });
 els.terminalNewTabButton.addEventListener('click', () => {
   openNewTerminalTab().catch((error) => showAlert(error.message || 'Could not open a new terminal.'));
@@ -10618,7 +10704,30 @@ els.terminalTabs.addEventListener('contextmenu', (event) => {
   const tab = event.target.closest('[data-terminal-tab-id]');
   if (tab) showTerminalTabMenu(event, tab.dataset.terminalTabId);
 });
+
+function selectSessionTab(tab, focus = true) {
+  cancelTerminalTabClick();
+  if (tab.dataset.fileTabId) {
+    activateFileTab(getFtpSessions().find(item => item.tabId === Number(tab.dataset.fileTabId)));
+  } else {
+    if (state.activeProjectTab === 'ftp') setProjectTab('ssh');
+    activateTerminalTab(tab.dataset.terminalTabId, { focus });
+  }
+  if (!focus || tab.dataset.fileTabId) {
+    requestAnimationFrame(() => els.terminalTabs.querySelector('[aria-selected="true"]')?.focus());
+  }
+}
+
 els.terminalTabs.addEventListener('click', (event) => {
+  const fileTab = event.target.closest('[data-file-tab-id]');
+  if (fileTab) {
+    cancelTerminalTabClick();
+    if (event.target.closest('.terminal-tab-close')) {
+      const session = getFtpSessions().find(item => item.tabId === Number(fileTab.dataset.fileTabId));
+      closeFileTab(session).catch(error => showAlert(error.message || 'Could not close the file connection.'));
+    } else selectSessionTab(fileTab);
+    return;
+  }
   const unpinButton = event.target.closest('[data-terminal-tab-unpin]');
   if (unpinButton) {
     cancelTerminalTabClick();
@@ -10637,15 +10746,16 @@ els.terminalTabs.addEventListener('click', (event) => {
     cancelTerminalTabClick();
     return;
   }
-  const tabId = tabButton.dataset.terminalTabSelect;
+  const tab = tabButton.closest('.terminal-tab');
   cancelTerminalTabClick();
-  if (event.detail === 0) {
-    activateTerminalTab(tabId);
+  if (event.detail === 0 || state.activeProjectTab === 'ftp') {
+    selectSessionTab(tab);
     return;
   }
+  const tabId = tab.dataset.terminalTabId;
   terminalTabClickTimer = setTimeout(() => {
     terminalTabClickTimer = null;
-    activateTerminalTab(tabId);
+    if (state.activeProjectTab === 'ssh') activateTerminalTab(tabId);
   }, 180);
 });
 els.terminalTabs.addEventListener('dblclick', (event) => {
@@ -10670,19 +10780,17 @@ els.terminalTabs.addEventListener('keydown', (event) => {
     return;
   }
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-  const tabs = Array.from(els.terminalTabs.querySelectorAll('[data-terminal-tab-select]'));
-  const currentTab = event.target.closest('.terminal-tab')?.querySelector('[data-terminal-tab-select]');
+  const tabs = Array.from(els.terminalTabs.querySelectorAll('.terminal-tab'));
+  const currentTab = event.target.closest('.terminal-tab');
   const currentIndex = Math.max(0, tabs.indexOf(currentTab));
   let nextIndex = currentIndex;
   if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
   if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
   if (event.key === 'Home') nextIndex = 0;
   if (event.key === 'End') nextIndex = tabs.length - 1;
-  const nextTabId = tabs[nextIndex]?.dataset.terminalTabSelect;
-  if (!nextTabId) return;
+  if (!tabs[nextIndex]) return;
   event.preventDefault();
-  activateTerminalTab(nextTabId, { focus: false });
-  requestAnimationFrame(() => els.terminalTabs.querySelector(`[data-terminal-tab-select="${CSS.escape(nextTabId)}"]`)?.focus());
+  selectSessionTab(tabs[nextIndex], false);
 });
 els.terminalTabs.addEventListener('focusout', (event) => {
   const renameLabel = event.target.closest('[data-terminal-tab-rename-input]');
@@ -11150,51 +11258,56 @@ window.deployerx?.onServerMonitoringFullscreenChanged?.((enabled) => applyServer
 
 function mcpTerminalSession(event) {
   const projectId = String(event.projectId || '');
-  if (!projectId) return null;
-  const tabs = getTerminalTabs(projectId, true);
-  let session = tabs.find((item) => item.readOnly && item.label === 'MCP Agent');
+  if (!projectId || !event.sessionId) return null;
+  const opening = event.type === 'connecting';
+  const tabs = getTerminalTabs(projectId, opening);
+  const current = tabs?.find(item => item.mcpSessionId === event.sessionId);
+  if (current || !opening) return current;
+
+  // Keep a transcript for sequential runs, but never mix concurrent output.
+  const agents = tabs.filter(item => item.readOnly);
+  let session = agents.find(item => !item.mcpSessionId);
   if (!session) {
+    let number = 1;
+    while (agents.some(item => item.agentNumber === number)) number++;
     session = blankTerminalSession(projectId, {
       tabId: `mcp-terminal-${event.sessionId}`,
-      label: 'MCP Agent',
-      startupDirectory: ''
+      label: number === 1 ? 'MCP Agent' : `MCP Agent ${number}`
     });
-    session.sessionId = event.sessionId;
-    session.connected = true;
-    session.status = 'MCP agent active';
+    session.agentNumber = number;
     session.output = `MCP Agent activity on ${event.projectName || 'host'}\r\n`;
     session.readOnly = true;
     tabs.push(session);
   }
-  if (session.sessionId && session.sessionId !== event.sessionId) delete state.terminalSessionProjectIds[session.sessionId];
-  session.sessionId = event.sessionId;
-  state.terminalSessionProjectIds[event.sessionId] = projectId;
+  // Interactive SSH input, resize, uploads and monitoring use sessionId only.
+  session.mcpSessionId = event.sessionId;
+  session.sshUsername = event.payload?.username || '';
+  session.status = 'Connecting MCP agent…';
   return session;
 }
 
 window.deployerx?.onMcpTerminalEvent?.((event) => {
   const session = mcpTerminalSession(event);
   if (!session) return;
-  if (event.type === 'started') {
-    session.connected = true;
-    session.status = event.payload?.reusedConnection ? 'MCP agent using existing SSH' : 'MCP agent connected';
-  }
+  if (event.type === 'started') session.status = 'MCP command running';
   if (event.type === 'log' || event.type === 'error') {
     appendTerminalSessionOutput(session, String(event.payload || ''));
     return;
   }
   if (event.type === 'completed') {
-    session.connected = false;
+    session.mcpSessionId = null;
     session.status = `MCP command finished (${event.payload?.exitCode ?? 'unknown'})`;
   }
   if (event.type === 'failed') {
-    session.connected = false;
+    session.mcpSessionId = null;
     session.status = 'MCP command failed';
     appendTerminalSessionOutput(session, `\r\n${String(event.payload || 'MCP command failed.')}\r\n`);
   }
-  renderTerminalTabs(session.projectId);
-  if (isVisibleTerminalSession(session)) updateTerminalStatus(session.status, session.connected);
-  renderProjects();
+  if (isVisibleTerminalSession(session)) updateTerminalStatus(session.status, false);
+  else {
+    renderTerminalTabs(session.projectId);
+    if (event.type !== 'started') renderProjects();
+  }
 });
 
 window.deployerx?.onTerminalEvent?.(async (event) => {

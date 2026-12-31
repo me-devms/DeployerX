@@ -36,10 +36,10 @@ async function fixture(t) {
   const registry = new WorkspaceSessions(service, link => closed.push(link.id));
   const ipc = new LocalIpc(service, registry, {
     primary: c => c === owner, cleanup() {},
-    start(link, project) {
+    start(link, project, input) {
       opened.push(project);
       registry.connected(link);
-      return { sessionId: link.id };
+      return { sessionId: link.id, protocol: input.protocol };
     },
     async command(_link, _project, command) { return { output: command }; }
   });
@@ -139,6 +139,11 @@ test('network peers cannot self-enroll, modify endpoints, read secrets or invoke
   const sessionId = 'member-shell';
   await call('terminal:start', { sessionId, project: { id: 'assigned', ssh: { host: 'forged' } } });
   assert.equal(opened[0].ssh.host, 'saved.test');
+  for (const protocol of ['sftp', 'ftp']) {
+    const result = await call('ftp:connect', { sessionId: 'files-' + protocol, protocol, project: { id: 'assigned', ftp: { host: 'forged' } } });
+    assert.equal(result.protocol, protocol);
+    assert.equal(opened.at(-1).ftp?.host, undefined);
+  }
   await call('terminal:read-file', { sessionId, path: '/read' });
   await assert.rejects(call('terminal:write-file', { sessionId, path: '/read', content: 'x' }));
   await call('terminal:input:send', { sessionId, input: 'private' });

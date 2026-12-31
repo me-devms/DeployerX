@@ -104,4 +104,11 @@ function connectionFor(project, section, selectedId) {
   return copy;
 }
 
-module.exports = { allowed, requireAccess, buildGrant, canManage, grantable, accessFor, applyAssignments, publicProject, connectionFor };
+// Resolve the account against the host owner's record. Plain FTP must never
+// inherit an SSH password, even when this host has both services configured.
+function fileConnectionFor(project, { protocol, sshUserId, ftpUserId }) {
+  const useSsh = protocol !== 'ftp' && project.ssh?.host;
+  return connectionFor(project, useSsh ? 'ssh' : 'ftp', useSsh ? sshUserId : ftpUserId);
+}
+
+module.exports = { allowed, requireAccess, buildGrant, canManage, grantable, accessFor, applyAssignments, publicProject, connectionFor, fileConnectionFor };

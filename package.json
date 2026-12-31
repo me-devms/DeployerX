@@ -1,6 +1,6 @@
 {
   "name": "deployerx",
-  "version": "0.2.14",
+  "version": "0.2.15",
   "description": "Cross-platform desktop workspace for SSH, file transfers, and real-time server monitoring.",
   "author": {
     "name": "Manish K",

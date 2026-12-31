@@ -121,8 +121,10 @@ app.whenReady().then(async () => {
         window.client = createVncClient({ fileIO, target: document.querySelector('#remote'), onConnected: resolve, onEnded: reject, onEscape: () => { window.escaped = true; return true; } });
         window.client.connect({ proxyUrl: 'ws://127.0.0.1:${port}' });
       });
-      const toggle = document.querySelector('.vnc-file-controls button');
-      if (!toggle.getClientRects().length) throw new Error('Files & keys is not reachable');
+      const toggle = document.querySelector('.header-actions .desktop-files-action');
+      if (!toggle.getClientRects().length || toggle.textContent || document.querySelector('main .desktop-files-action')) {
+        throw new Error('Expected an icon in the toolbar outside the VNC desktop');
+      }
       toggle.click();
     })()`);
     assert.equal(selectedSecurity, 16);
@@ -247,7 +249,7 @@ app.whenReady().then(async () => {
       window.client.isActive = () => false;
       window.client.syncKeyboardFocus();
       const hidden = getComputedStyle(document.querySelector('.vnc-files-panel')).display === 'none' &&
-        getComputedStyle(document.querySelector('.vnc-file-controls')).display === 'none';
+        [...document.querySelectorAll('.desktop-files-action')].every(button => getComputedStyle(button).display === 'none');
       window.client.isActive = () => true;
       window.client.syncKeyboardFocus();
       return hidden;
@@ -255,7 +257,7 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     await fs.writeFile(path.join(os.tmpdir(), 'deployerx-vnc-files-ui.png'), (await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG());
     await window.webContents.executeJavaScript('window.client.disconnect()');
-    assert.equal(await window.webContents.executeJavaScript("document.querySelectorAll('.vnc-files-panel, .vnc-file-controls').length"), 0);
+    assert.equal(await window.webContents.executeJavaScript("document.querySelectorAll('.vnc-files-panel, .desktop-files-action').length"), 0);
     assert.ok(keys.some((key) => key.key === 0xff1b && key.down === 1));
     assert.ok(keys.some((key) => key.key === 0xffeb && key.down === 1));
     console.log('VNC Electron handshake, file list, clipboard image upload, keyboard, progress, panel layout and cleanup checks passed.');

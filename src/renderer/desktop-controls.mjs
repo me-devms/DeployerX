@@ -104,12 +104,37 @@ export function dragSelection(panel, client) {
   };
 }
 
+// Keep both the windowed and full-view actions outside the remote input surface.
+export function attachDesktopFileActions(onToggle) {
+  const buttons = ['rdpHeaderFullscreenButton', 'rdpFullscreenButton'].map(id => {
+    const anchor = document.getElementById(id);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'button outline icon-only desktop-files-action';
+    button.setAttribute('aria-label', 'Files & keys');
+    button.setAttribute('aria-expanded', 'false');
+    if (anchor.dataset.tooltip !== undefined) {
+      button.classList.add('project-action-button');
+      button.dataset.tooltip = 'Files & keys';
+    } else {
+      button.title = 'Files & keys';
+    }
+    button.innerHTML = '<svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-keyboard"></use></svg>';
+    button.onclick = onToggle;
+    anchor.before(button);
+    return button;
+  });
+  return {
+    setVisible(visible) { buttons.forEach(button => button.classList.toggle('hidden', !visible)); },
+    setExpanded(open) { buttons.forEach(button => button.setAttribute('aria-expanded', String(open))); },
+    containsFocus() { return buttons.includes(document.activeElement); },
+    dispose() { buttons.forEach(button => button.remove()); }
+  };
+}
+
 export function attachRdpControls(client) {
   const parent = client.canvas.parentElement;
   if (!parent || !document.createElement) return;
-  const controls = document.createElement('div');
-  controls.className = 'vnc-file-controls';
-  controls.innerHTML = '<button class="button outline compact" type="button" aria-expanded="false">Files &amp; keys</button>';
   const panel = document.createElement('section');
   panel.className = 'vnc-files-panel hidden';
   panel.setAttribute('aria-label', 'Remote Desktop files and keyboard');
@@ -124,15 +149,14 @@ export function attachRdpControls(client) {
       <button class="button outline compact" data-reconnect>Reconnect</button>
     </div><p role="status"></p>`;
   addDesktopControls(panel, client);
-  const button = controls.firstElementChild;
   let open = false;
   const show = value => {
     open = value;
     panel.classList.toggle('hidden', !value);
-    button.setAttribute('aria-expanded', String(value));
+    controls.setExpanded(value);
     if (!value) client.focus();
   };
-  button.onclick = () => show(!open);
+  const controls = attachDesktopFileActions(() => show(!open));
   if (!client.allowFiles) {
     panel.querySelector('[data-files]').textContent = 'Only the device owner can share files. Text clipboard sharing is still available.';
     panel.querySelector('[data-cancel]').hidden = true;
@@ -143,15 +167,15 @@ export function attachRdpControls(client) {
   panel.querySelector('[data-close]').onclick = () => show(false);
   panel.querySelector('[data-cancel]').onclick = () => client.cancelTransfer();
   panel.querySelector('[data-reconnect]').onclick = () => client.reconnect?.();
-  parent.append(controls, panel);
+  parent.append(panel);
   return {
     ready: dragSelection(panel, client),
-    containsFocus: () => controls.contains(document.activeElement) || panel.contains(document.activeElement),
+    containsFocus: () => controls.containsFocus() || panel.contains(document.activeElement),
     status(text) { panel.querySelector('[role=status]').textContent = text; },
     setVisible(visible) {
-      controls.classList.toggle('hidden', !visible);
+      controls.setVisible(visible);
       panel.classList.toggle('hidden', !visible || !open);
     },
-    dispose() { controls.remove(); panel.remove(); }
+    dispose() { controls.dispose(); panel.remove(); }
   };
 }

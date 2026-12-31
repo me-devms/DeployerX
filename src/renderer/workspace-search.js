@@ -17,11 +17,17 @@ const workspaceSearch = (() => {
   function locateHost(group, id) {
     showView('servers');
     if (state.currentView !== 'servers') return;
+    const query = document.getElementById('hostQuery');
+    if (query.value) {
+      query.value = '';
+      query.dispatchEvent(new Event('input'));
+    }
     const selector = id == null ? '[data-host-group="' + CSS.escape(group) + '"]'
       : '[data-host-id="' + CSS.escape(String(id)) + '"]';
     if (id == null || !els.projectGrid.querySelector(selector)) selectHostScope('group', group);
     const target = els.projectGrid.querySelector(selector);
     if (!target) return;
+    target.closest('.hostGroup')?.querySelector('.groupHeading button[aria-expanded="false"]')?.click();
     if (id != null) target.tabIndex = -1;
     target.scrollIntoView({ block: 'center' });
     target.focus({ preventScroll: true });
@@ -49,7 +55,7 @@ const workspaceSearch = (() => {
     const groups = new Set();
     if (activeWorkspaceCanModule('hosts')) {
       add('Hosts', 'Workspace', 'server', () => showView('servers'), ['servers']);
-      if (!document.getElementById('sftpButton').classList.contains('hidden')) {
+      if (state.projects.some(host => !isRdpProject(host) && activeWorkspaceCanUseServer('server.files.read', host.id))) {
         add('SFTP', 'File browser', 'folder', openFileLibrary, ['files', 'transfer']);
       }
       if (activeWorkspaceCanCreateServer()) add('New host', 'Hosts', 'plus', openCreateModal, ['add server']);
@@ -103,11 +109,11 @@ const workspaceSearch = (() => {
             }
           }
         }
-        const files = getFtpSession(id);
-        if (canRead && files?.connected) {
+        for (const files of getFtpSessions(id)) {
+          if (!canRead || !files.connected) continue;
           for (const entry of files.entries || []) {
-            add(entry.name, 'SFTP · ' + name, entry.type === 'directory' ? 'folder' : 'file', async () => {
-              await openFileHost(host, false);
+            add(entry.name, files.protocol + ' · ' + name, entry.type === 'directory' ? 'folder' : 'file', async () => {
+              await openFileHost(host, false, files);
               if (getFtpSession() === files) filterByName(els.ftpRemoteFilter, entry.name);
             }, [entry.path]);
           }

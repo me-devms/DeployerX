@@ -30,6 +30,7 @@ function requestArgs(channel, args) {
     // Never forward an endpoint, proxy or credential supplied by a laptop.
     return [{ sessionId: input.sessionId, project: { id: input.project?.id, ssh: { defaultUserId: input.project?.ssh?.defaultUserId } },
       sshUserId: input.sshUserId, ftpUserId: input.ftpUserId, cols: size(input.cols, 120), rows: size(input.rows, 34),
+      ...(channel === 'ftp:connect' && ['ftp', 'sftp'].includes(input.protocol) ? { protocol: input.protocol } : {}),
       startupDirectory: typeof input.startupDirectory === 'string' ? input.startupDirectory : '' }];
   }
   if (channel === 'terminal:resize') {

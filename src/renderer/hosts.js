@@ -2,6 +2,8 @@
 const hostLibrary = {
   scope: 'all',
   group: '',
+  collapsed: new Set(),
+  searchCollapsed: new Set(),
   sort: null,
   lastUsed: new Map(),
   menuTrigger: null
@@ -13,6 +15,7 @@ function initializeHostLibrary() {
   });
   bindHostOrdering(els.projectGrid);
   bindHostDivider();
+  bindHostSearch('hostCollection', 'hostQuery', 'hostCards', '.cardAction', hostLibrary, renderHostLibrary);
   document.getElementById('hostNavigation').addEventListener('click', (event) => {
     const button = event.target.closest('button');
     if (button) selectHostScope(button.dataset.hostScope || 'group', button.dataset.hostGroup);
@@ -230,9 +233,6 @@ function syncWorkspaceHeader() {
   const project = state.activeProject;
   const isProject = state.currentView === 'project';
   const files = state.currentView === 'sftp' || (isProject && state.activeProjectTab === 'ftp');
-  const sftp = document.getElementById('sftpButton');
-  sftp.classList.toggle('active', files);
-  sftp.setAttribute('aria-pressed', String(files));
   els.projectView.classList.toggle('file-transfer-view', files);
   const identity = document.getElementById('hostIdentity');
   identity.hidden = !isProject || files || !project || isRdpProject(project);
@@ -244,15 +244,42 @@ function syncWorkspaceHeader() {
   }
 }
 
-function hostGroupSection(name, index, items, collapsed) {
+function bindHostSearch(containerId, inputId, resultsId, selector, view, render) {
+  const input = document.getElementById(inputId);
+  const results = document.getElementById(resultsId);
+  input.addEventListener('input', () => {
+    // Reveal matches without losing the folders collapsed before the search.
+    view.searchCollapsed.clear();
+    render();
+    results.scrollTop = 0;
+  });
+  document.getElementById(containerId).addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.isComposing || !['Enter', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    if (event.target !== input && !event.target.matches(selector)) return;
+    const hosts = [...results.querySelectorAll(selector)].filter((button) => !button.disabled && button.offsetWidth);
+    if (event.key === 'Enter') {
+      if (event.target !== input || event.repeat) return;
+      event.preventDefault();
+      if (input.value.trim()) hosts[0]?.click();
+      return;
+    }
+    event.preventDefault();
+    const items = [input, ...hosts];
+    const next = items.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
+    items[(next + items.length) % items.length].focus();
+  });
+}
+
+function hostGroupSection(name, index, items, collapsed, gridClass = 'hostGrid') {
   const group = document.createElement('section');
   group.className = 'hostGroup';
   group.innerHTML = `<h2 class="groupHeading"><button type="button">
     ${icon('chevron-right')}<span class="groupFolder tone${index % 4}">${icon('folderOpen')}</span>
     <span class="ellipsis">${escapeHtml(name)}</span><span class="count">${items.length}</span>
-  </button></h2><div class="hostGrid"></div>`;
+  </button></h2><div></div>`;
   const button = group.querySelector('button');
   const grid = group.lastElementChild;
+  grid.className = gridClass;
   grid.append(...items);
   const update = () => {
     grid.hidden = collapsed.has(name);
@@ -321,7 +348,7 @@ function renderHostLibrary() {
     document.getElementById('hostFolderList').replaceChildren();
     const canCreate = activeWorkspaceCanCreateServer();
     const title = canCreate ? 'No hosts yet' : 'No hosts assigned';
-    const copy = canCreate ? 'Use + beside SFTP to add your first host.'
+    const copy = canCreate ? 'Use + beside Hosts to add your first host.'
       : 'Ask a workspace admin to assign at least one host to your account.';
     empty.innerHTML = icon('server') + '<h2>' + title + '</h2><p>' + copy + '</p>';
     return;
@@ -337,7 +364,9 @@ function renderHostLibrary() {
   }
   renderHostNavigation(groups, projects.length, favorites.length);
   const starred = hostLibrary.scope === 'favorites';
-  const visible = group ? group.items : starred ? favorites : projects;
+  const query = document.getElementById('hostQuery').value.trim().toLowerCase();
+  const scoped = group ? group.items : starred ? favorites : projects;
+  const visible = query ? scoped.filter((project) => matchesHostQuery(project, query)) : scoped;
   const mark = document.getElementById('hostCollectionIcon');
   mark.className = group ? 'tone' + groups.indexOf(group) % 4 : hostLibrary.scope;
   mark.innerHTML = icon(group ? 'folderOpen' : starred ? 'star' : 'server');
@@ -353,7 +382,24 @@ function renderHostLibrary() {
   sort.setAttribute('aria-label', sort.title);
   sort.disabled = visible.length < 2;
   if (!visible.length) {
-    cards.innerHTML = '<p class="hostNoFavorites">No favorites yet. Star a host to see it here.</p>';
+    cards.innerHTML = query ? '<p class="hostNoFavorites">No matching hosts</p>'
+      : '<p class="hostNoFavorites">No favorites yet. Star a host to see it here.</p>';
+    return;
+  }
+
+  if (hostLibrary.scope === 'all') {
+    const collapsed = query ? hostLibrary.searchCollapsed : hostLibrary.collapsed;
+    const matches = query ? new Set(visible) : null;
+    const sections = [];
+    for (const [index, folder] of groups.entries()) {
+      const items = matches ? folder.items.filter((project) => matches.has(project)) : folder.items;
+      if (!items.length) continue;
+      // groupProjects already applied the saved drag order.
+      const ordered = order === 'custom' ? items : sortServerProjects(items);
+      const rows = ordered.map((project) => hostLibraryItem(project, false));
+      sections.push(hostGroupSection(folder.name, index, rows, collapsed, 'hostResults'));
+    }
+    cards.replaceChildren(...sections);
     return;
   }
 
@@ -392,7 +438,7 @@ function hostLibraryItem(project, featured) {
   const files = limited && !isRdpProject(project) && activeWorkspaceCanUseServer('server.files.read', project.id);
   const action = limited ? files ? 'Files' : 'Access' : live ? 'Resume' : 'Connect';
   const primaryAction = limited ? files ? 'files' : 'access' : 'launch';
-  const count = getTerminalTabs(project.id)?.filter((tab) => tab.connected).length || 0;
+  const count = getTerminalTabs(project.id)?.filter(tab => tab.connected || tab.mcpSessionId).length || 0;
   const sessions = count
     ? `<button type="button" data-host-action="sessions" aria-haspopup="menu" class="sessionPick" title="Choose a terminal">${count} ${count === 1 ? 'terminal' : 'terminals'}${icon('down')}</button>`
     : `<span class="cardTime">${live ? connectedServicesForProject(project).join(' + ') : '—'}</span>`;
@@ -441,7 +487,7 @@ async function openHostShell(project, tab) {
   if (state.activeProject?.id !== project.id || state.currentView !== 'project') return;
   setProjectTab('ssh');
   if (tab) activateTerminalTab(tab.tabId);
-  else if (getTerminalSession()?.sessionId) await openNewTerminalTab();
+  else if (getTerminalSession()?.sessionId || getTerminalSession()?.readOnly) await openNewTerminalTab();
   else await connectTerminal();
 }
 
@@ -484,10 +530,10 @@ async function handleHostAction(event) {
       case 'sessions':
         return openToolMenu(event, [
           ...getTerminalTabs(project.id)
-            .filter((tab) => tab.connected)
+            .filter(tab => tab.connected || tab.mcpSessionId)
             .map((tab) => ({
               label: terminalTabDisplayLabel(tab),
-              icon: 'terminal',
+              icon: tab.readOnly ? 'cpu' : 'terminal',
               checked: getTerminalSession(project.id) === tab,
               action: () => openHostShell(project, tab)
             })),

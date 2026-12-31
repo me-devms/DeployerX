@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('deployerx', {
   disconnectMcpClient: (clientId) => ipcRenderer.invoke('mcp-integration:disconnect-client', String(clientId || '')),
   connectAllMcpClients: () => ipcRenderer.invoke('mcp-integration:connect-all'),
   disconnectMcpIntegration: () => ipcRenderer.invoke('mcp-integration:disconnect'),
+  stopMcpSession: (sessionId) => ipcRenderer.invoke('mcp-integration:cancel-command', sessionId),
   setSetupMode: (mode) => ipcRenderer.invoke('setup:setMode', mode),
   selectFirebaseConfig: () => ipcRenderer.invoke('setup:select-firebase-config'),
   register: (payload) => ipcRenderer.invoke('auth:register', payload),

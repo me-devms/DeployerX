@@ -27,14 +27,15 @@ test('keeps global search in the title bar after an upgrade', async () => {
 
 test('moves host creation to the plus menu and host file actions to Backup', async () => {
   const html = await fs.readFile(path.join(__dirname, 'index.html'), 'utf8');
-  assert.match(html, /id="sftpButton"[\s\S]*?id="hostPickerButton"[\s\S]*?id="hostPickerNew"[\s\S]*?New host/);
+  assert.doesNotMatch(html, /id="sftpButton"/);
+  assert.match(html, /id="serversButton"[\s\S]*?id="hostPickerButton"[\s\S]*?id="hostPickerNew"[\s\S]*?New host/);
   assert.match(html, /id="settingsBackupPanel"[\s\S]*?id="settingsImportHosts"[\s\S]*?id="settingsExportHosts"/);
   assert.doesNotMatch(html, /id="(?:dashboardCreateButton|hostGroups|hostViewMode|serversFilterSearch)"|class="view-header servers-view-header"/);
 });
 
-test('separates the profile and global search from the workspace navigation', async () => {
+test('places host navigation before global search and profile in the title bar', async () => {
   const html = await fs.readFile(path.join(__dirname, 'index.html'), 'utf8');
-  assert.match(html, /class="window-titlebar"[\s\S]*?id="workspaceSearchToggle"[\s\S]*?id="topNotificationsButton"[\s\S]*?id="themeToggle"[\s\S]*?id="topProfileButton"/);
+  assert.match(html, /class="window-titlebar"\s*>\s*<div class="workspace-toolbar"[\s\S]*?id="workspaceSearchToggle"[\s\S]*?id="topNotificationsButton"[\s\S]*?id="themeToggle"[\s\S]*?id="topProfileButton"/);
   assert.match(html, /class="workspace-toolbar"[\s\S]*?id="serversButton"[\s\S]*?id="connectedServerTabs"[^>]*aria-label="Connected hosts"/);
   assert.match(html, /id="serversView"[^>]*>\s*<div id="projectGrid"/);
 });

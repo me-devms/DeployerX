@@ -11,8 +11,8 @@ test('keeps SSH under Hosts and connected sessions instead of the account menu',
   assert.match(hosts, /async function openHostShell[\s\S]*?setProjectTab\('ssh'\)/);
 });
 
-test('keeps the selected workspace tab synchronized with the current service', async () => {
-  const hosts = await fs.readFile(path.join(__dirname, 'hosts.js'), 'utf8');
-  assert.match(hosts, /sftp\.classList\.toggle\('active', files\)/);
-  assert.match(hosts, /sftp\.setAttribute\('aria-pressed', String\(files\)\)/);
+test('keeps the file connection menu in the terminal toolbar beside the palette', async () => {
+  const html = await fs.readFile(path.join(__dirname, 'index.html'), 'utf8');
+  assert.doesNotMatch(html, /id="sftpButton"/);
+  assert.match(html, /class="terminal-tab-bar"[\s\S]*?id="terminalFilesButton"[^>]*aria-haspopup="menu"[\s\S]*?id="terminalFontButton"/);
 });

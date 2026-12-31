@@ -160,6 +160,8 @@ async function exercise(owner, port, otherWindow) {
     await run(win, "showView('servers'); renderProjects()");
     await until(win, "els.projectGrid.querySelector('[data-host-action=launch]:enabled')?.offsetWidth");
     await run(win, "els.projectGrid.querySelector('[data-host-action=launch]:enabled').click()");
+    await until(win, "els.connectTerminalButton.offsetWidth && !state.terminalUserPrompt");
+    await run(win, "els.connectTerminalButton.click(); els.terminalUserPromptConnectButton.click()");
     await until(win, "state.currentView === 'project' && getTerminalSession()?.connected");
   }
   await until(owner, "document.querySelectorAll('#sshPresence .collab-avatar.is-live').length===2");

@@ -58,6 +58,8 @@ async function exercise({ main, data, run, until, testServer }) {
     await js("Array.from(document.querySelectorAll('#workspaceChoices button')).find(b=>b.innerText.includes('Company A')).click()");
     await wait("els.projectGrid.querySelector('[data-host-action=launch]:enabled')?.offsetWidth");
     await js("els.projectGrid.querySelector('[data-host-action=launch]:enabled').click()");
+    await wait("els.connectTerminalButton.offsetWidth && !state.terminalUserPrompt");
+    await js("els.connectTerminalButton.click(); els.terminalUserPromptConnectButton.click()");
     await wait("getTerminalSession()?.connected");
     await js("deployerx.sendTerminalInput({sessionId:getTerminalSession().sessionId,input:'hello'})");
     await wait("!state.projects.length && !getTerminalSession()?.connected && !state.teams.activeTeamId");

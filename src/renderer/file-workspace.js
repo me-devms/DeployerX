@@ -34,6 +34,7 @@ const fileWorkspace = {
   scope: '',
   favorites: false,
   collapsed: new Set(),
+  searchCollapsed: new Set(),
   localRequest: 0,
   descending: { Local: false, Remote: false },
   transfers: [],
@@ -68,6 +69,7 @@ function resetFileWorkspace() {
   fileWorkspace.lastHost = fileWorkspace.scope = fileControl('fileHostQuery').value = '';
   fileWorkspace.favorites = false;
   fileWorkspace.collapsed.clear();
+  fileWorkspace.searchCollapsed.clear();
   fileWorkspace.transfers = [];
   fileWorkspace.localRequest++;
   fileControl('transferHistory').close();
@@ -93,8 +95,19 @@ function initializeFileWorkspace() {
       if (event.key === 'Enter') queueMicrotask(() => input.blur());
     });
   }
-  on('sftpButton', openFileLibrary);
-  on('openDirectorySftp', () => openFileHost(state.activeProject, true, getTerminalSession()?.currentDirectory));
+  on('terminalFilesButton', (event) => {
+    const terminal = getTerminalSession();
+    if (!state.activeProject || !activeWorkspaceCanUseServer('server.files.read', state.activeProject.id)) return;
+    openToolMenu(event, ['SFTP', 'FTP'].map(protocol => {
+      const session = terminalFileSession(terminal, protocol);
+      return {
+        label: session?.connected ? 'Resume ' + protocol : protocol,
+        icon: protocol === 'SFTP' ? 'lock' : 'folder',
+        action: () => openTerminalFiles(terminal, protocol)
+      };
+    }));
+  });
+  on('openDirectorySftp', () => openTerminalFiles(getTerminalSession(), 'SFTP', getTerminalSession()?.currentDirectory));
   on('RemoteEndpoint', () => showFileHostPicker(true));
   on('LocalEndpoint', () => chooseLocalFtpPath());
   on('cancelHostChoice', () => showFileHostPicker(false));
@@ -116,24 +129,7 @@ function initializeFileWorkspace() {
       renderFtpBrowser();
     };
   }
-  fileControl('fileHostQuery').oninput = renderFileHosts;
-  fileControl('fileHostPicker').addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || event.isComposing || !['Enter', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
-    const input = fileControl('fileHostQuery');
-    if (event.target !== input && !event.target.matches('[data-file-host]')) return;
-    const hosts = Array.from(fileControl('fileHostResults').querySelectorAll('[data-file-host]:enabled'))
-      .filter((button) => button.offsetWidth);
-    if (event.key === 'Enter') {
-      if (event.target !== input || event.repeat) return;
-      event.preventDefault();
-      if (input.value.trim()) hosts[0]?.click();
-      return;
-    }
-    event.preventDefault();
-    const items = [input, ...hosts];
-    const next = items.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
-    items[(next + items.length) % items.length].focus();
-  });
+  bindHostSearch('fileHostPicker', 'fileHostQuery', 'fileHostResults', '[data-file-host]', fileWorkspace, renderFileHosts);
   on('fileHostScope', (event) => {
     const pick = (label, glyph, scope = '', favorites = false) => ({
       label,
@@ -142,6 +138,7 @@ function initializeFileWorkspace() {
       action() {
         Object.assign(fileWorkspace, { scope, favorites });
         fileWorkspace.collapsed.clear();
+        fileWorkspace.searchCollapsed.clear();
         renderFileHosts();
       }
     });
@@ -203,7 +200,7 @@ async function openFileLibrary() {
   if (state.currentView === 'project' && state.activeProject && !isRdpProject()) {
     if (state.activeProjectTab === 'ftp') return showFileHostPicker(false);
     if (activeWorkspaceCanUseServer('server.files.read', state.activeProject.id))
-      return openFileHost(state.activeProject);
+      return openTerminalFiles(getTerminalSession(), 'SFTP');
   }
   const last = availableFileHosts().find((project) => project.id === fileWorkspace.lastHost);
   if (last && getFtpSession(last.id)?.connected && activeWorkspaceCanUseServer('server.files.read', last.id))
@@ -233,7 +230,102 @@ function availableFileHosts() {
   return state.projects.filter((p) => !isRdpProject(p) && activeWorkspaceCanUseServer('server.view', p.id));
 }
 
-async function openFileHost(project, connect = true, path = '') {
+function terminalFileSession(terminal, protocol) {
+  return getFtpSessions(terminal?.projectId).find(session =>
+    session.terminalTabId === (terminal?.tabId || '') && session.protocol === protocol);
+}
+
+function fileTabElement(session, terminalLabel, active) {
+  const tab = document.createElement('div');
+  const label = escapeHtml(session.protocol);
+  const title = escapeHtml([session.protocol, session.sshUsername, terminalLabel].filter(Boolean).join(' · '));
+  tab.className = 'terminal-tab file-tab' + (active ? ' active' : '');
+  tab.dataset.fileTabId = session.tabId;
+  tab.innerHTML = `
+    <button type="button" class="terminal-tab-select" role="tab" aria-controls="ftpWorkspace"
+      aria-selected="${active}" tabindex="${active ? '0' : '-1'}" title="${title}" aria-label="${title}">
+      <span class="terminal-tab-status" aria-hidden="true">${icon('folder')}</span>
+      <span class="terminal-tab-label">${label}</span>
+    </button>
+    <button type="button" class="terminal-tab-close" aria-label="Close ${title}" title="Close ${label}">${icon('x')}</button>`;
+  return tab;
+}
+
+function activateFileTab(session) {
+  if (!session || session.projectId !== state.activeProject?.id || !hasFtpSession(session) ||
+      !activeWorkspaceCanUseServer('server.files.read', session.projectId)) return;
+  if (session.terminalTabId) activateTerminalTab(session.terminalTabId, { focus: false });
+  selectFtpSession(session);
+  setProjectTab('ftp');
+}
+
+async function closeFileTab(session) {
+  if (!session || session.closing) return;
+  const { projectId, sessionId, connectingId } = session;
+  if (sessionId && fileWorkspace.transfers.some(job => job.status === 'active' && job.payload.sessionId === sessionId)) {
+    const confirmed = await confirmDangerousAction('Close ' + session.protocol + '?',
+      'Transfers using this connection will stop.', 'Close tab');
+    if (!confirmed || !hasFtpSession(session) || session.sessionId !== sessionId) return;
+  }
+  session.closing = true;
+  try {
+    if (sessionId || connectingId) await window.deployerx.ftpDisconnect(sessionId || connectingId);
+  } finally {
+    session.closing = false;
+  }
+  if (!hasFtpSession(session)) return;
+  const selected = session === getFtpSession(projectId);
+  state.ftpSessions[projectId] = getFtpSessions(projectId).filter(item => item !== session);
+  if (selected && getFtpSession(projectId)) getFtpSession(projectId).tabSelected = false;
+  if (state.activeProject?.id === projectId) {
+    if (selected) {
+      fileWorkspace.localRequest++;
+      applyFtpSessionToState(projectId);
+    }
+    const current = getTerminalSession(projectId);
+    const shell = current?.sessionId || current?.mcpSessionId ? current
+      : getConnectedTerminalSession(projectId) || getTerminalTabs(projectId)?.find(tab => tab.sessionId || tab.mcpSessionId);
+    const remaining = getFtpSessions(projectId).find(file => file.protocol);
+    if (state.currentView === 'project' && !shell && !remaining) {
+      renderTerminalTabs();
+      showView('servers');
+    } else if (state.currentView === 'project' && selected && state.activeProjectTab === 'ftp') {
+      if (shell) {
+        activateTerminalTab(shell.tabId, { focus: false });
+        setProjectTab('ssh');
+      } else activateFileTab(remaining);
+    } else renderTerminalTabs();
+  }
+  renderProjects();
+}
+
+async function openTerminalFiles(terminal, protocol, path = '') {
+  const project = state.activeProject;
+  if (!project || terminal !== getTerminalSession() || state.currentView !== 'project' ||
+      !activeWorkspaceCanModule('hosts') || !activeWorkspaceCanUseServer('server.files.read', project.id)) return;
+  let session = terminalFileSession(terminal, protocol);
+  if (protocol === 'FTP' && !session?.connected && !project.ftp?.users?.some(user => user.username && user.authType !== 'key')) {
+    if (!activeWorkspaceCanUseServer('server.update', project.id) ||
+        (state.setup.mode === 'local' && !activeWorkspaceCanUseServer('server.manage', project.id))) {
+      return showAlert('Ask the host owner to configure FTP.');
+    }
+    openEditModal();
+    setProjectModalStep(3);
+    return;
+  }
+  if (!session) {
+    const current = getFtpSession(project.id, true);
+    session = current.protocol ? blankFtpSession(project.id) : current;
+    session.terminalTabId = terminal?.tabId || '';
+    session.protocol = protocol;
+  }
+  selectFtpSession(session);
+  setProjectTab('ftp');
+  if (!session.connected) await connectFtp();
+  if (path && session.connected && session === getFtpSession()) await refreshFtpList(path, { pushHistory: true }, session);
+}
+
+async function openFileHost(project, connect = true, target = null) {
   if (
     !project ||
     !activeWorkspaceCanModule('hosts') ||
@@ -243,7 +335,8 @@ async function openFileHost(project, connect = true, path = '') {
   const keepLocal =
     state.currentView === 'sftp' || (state.currentView === 'project' && state.activeProjectTab === 'ftp');
   const localPath = keepLocal ? state.ftpLocalCurrentPath : '';
-  if (localPath && state.ftpLocalLoaded && state.activeProject?.id !== project.id) {
+  if (target && (!hasFtpSession(target) || target.projectId !== project.id)) return;
+  if (localPath && state.ftpLocalLoaded && state.activeProject?.id !== project.id && !getFtpSession(project.id)?.localLoaded) {
     Object.assign(getFtpSession(project.id, true), {
       localCurrentPath: localPath,
       localParentPath: state.ftpLocalParentPath,
@@ -257,13 +350,12 @@ async function openFileHost(project, connect = true, path = '') {
   }
   await openProject(project.id);
   if (state.activeProject?.id !== project.id || state.currentView !== 'project') return;
-  if (state.activeProjectTab !== 'ftp') setProjectTab('ftp');
-  const session = getFtpSession();
-  if (localPath && localPath !== session.localCurrentPath) await refreshLocalFtpList(localPath);
+  const session = target || getFtpSession();
+  if (!hasFtpSession(session)) return;
+  activateFileTab(session);
+  if (localPath && !session.localLoaded && localPath !== session.localCurrentPath) await refreshLocalFtpList(localPath);
   if (session !== getFtpSession()) return;
   if (connect && !session.connected) await connectFtp();
-  if (path && session.connected && session === getFtpSession())
-    await refreshFtpList(path, { pushHistory: true }, session);
 }
 
 function showFileHostPicker(show) {
@@ -299,8 +391,8 @@ function renderFileHosts() {
     const items = group.items.map((project) => {
       const button = document.createElement('button');
       button.type = 'button';
-      const connected = getFtpSession(project.id)?.connected;
-      const login = project.ftp?.username || project.ssh?.username || '';
+      const connected = projectConnectionState(project.id).ftp;
+      const login = project.ssh?.host ? project.ssh.username : project.ftp?.username;
       button.className = 'file-host' + (connected ? ' joined' : '');
       button.title = project.name + (connected ? ' · Connected' : '');
       button.dataset.fileHost = project.id;
@@ -310,7 +402,7 @@ function renderFileHosts() {
         ${project.pinned ? icon('star') : ''}`;
       return button;
     });
-    list.append(hostGroupSection(group.name, index, items, fileWorkspace.collapsed));
+    list.append(hostGroupSection(group.name, index, items, query ? fileWorkspace.searchCollapsed : fileWorkspace.collapsed));
   }
   if (!shown.length) list.textContent = projects.length ? 'No matching hosts' : 'No file hosts available';
   if (active)
@@ -337,9 +429,9 @@ function syncFileActions() {
   fileControl('ftpRemoteParent').disabled =
     !connected || !state.ftpParentPath || state.ftpParentPath === state.ftpCurrentPath;
   fileControl('ftpRemoteRefresh').disabled = !connected;
-  fileControl('ftpUploadButton').disabled = !connected || !local || !activeWorkspaceCanUseServer('server.files.write', project?.id) || pendingActions.has('ftp:upload');
+  fileControl('ftpUploadButton').disabled = !connected || !local || !activeWorkspaceCanUseServer('server.files.write', project?.id) || pendingActions.has('ftp:upload:' + state.ftpSessionId);
   fileControl('ftpDownloadButton').disabled =
-    !connected || !remote || !state.ftpLocalCurrentPath || pendingActions.has('ftp:download');
+    !connected || !remote || !state.ftpLocalCurrentPath || pendingActions.has('ftp:download:' + state.ftpSessionId);
   els.connectFtpButton.hidden = connected;
   els.disconnectFtpButton.hidden = !connected;
   els.connectFtpButton.title = 'Connect ' + protocol;
@@ -358,7 +450,7 @@ async function trackFileTransfer(session, direction, payload, entry) {
   const project = state.projects.find((p) => p.id === session.projectId);
   if (
     !project ||
-    session !== getFtpSession(project.id) ||
+    !hasFtpSession(session) ||
     session.sessionId !== payload.sessionId ||
     !activeWorkspaceCanUseServer('server.files.read', project.id)
   )
@@ -387,7 +479,7 @@ async function trackFileTransfer(session, direction, payload, entry) {
   try {
     const transfer = direction === 'Upload' ? window.deployerx.ftpUpload : window.deployerx.ftpDownloadToDirectory;
     const result = await transfer({ ...payload, transferId: job.id });
-    if (result?.disconnected && session === getFtpSession(project.id) && session.sessionId === payload.sessionId) {
+    if (result?.disconnected && hasFtpSession(session) && session.sessionId === payload.sessionId) {
       clearRemoteSession(session);
       showToast('Transfer canceled. Reconnect to browse this host.');
     }
@@ -506,13 +598,13 @@ async function manageTransfer(job, action) {
     fileWorkspace.transfers.splice(fileWorkspace.transfers.indexOf(job), 1);
     return renderTransferHistory();
   }
-  const session = getFtpSession(job.projectId);
+  const session = getFtpSessions(job.projectId).find(item => item.sessionId === job.payload.sessionId);
   if (!session?.connected || session.sessionId !== job.payload.sessionId) {
     job.error = 'The original session ended. Reconnect and select the file again.';
     job.status = 'failed';
     return renderTransferHistory();
   }
-  const key = 'ftp:' + job.direction.toLowerCase();
+  const key = 'ftp:' + job.direction.toLowerCase() + ':' + session.sessionId;
   if (pendingActions.has(key)) {
     showToast('Wait for the current transfer to finish.');
     return;

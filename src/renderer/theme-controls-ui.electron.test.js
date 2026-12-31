@@ -139,7 +139,11 @@ app.whenReady().then(async () => {
           themeGap: rect('#topProfileButton').left - rect('#themeToggle').right,
           captionGap: caption.right - rect('#topProfileButton').right,
           captionHeight: caption.height,
-          navTop: rect('#serversButton').top,
+          navBottom: rect('#serversButton').bottom,
+          hostsHit: document.elementFromPoint(rect('#serversButton').x + 8, caption.height / 2)?.closest('button')?.id,
+          plusHit: document.elementFromPoint(rect('#hostPickerButton').x + 8, caption.height / 2)?.closest('button')?.id,
+          hostsDrag: getComputedStyle(els.serversButton).appRegion,
+          plusDrag: getComputedStyle(els.hostPickerButton).appRegion,
           switchHit: document.elementFromPoint(rect('#themeToggle').x + 8, caption.height / 2)?.closest('button')?.id,
           profileHit: document.elementFromPoint(rect('#topProfileButton').x + 8, caption.height / 2)?.closest('button')?.id,
           drag: getComputedStyle(document.querySelector('.window-titlebar')).appRegion,
@@ -149,7 +153,11 @@ app.whenReady().then(async () => {
       })()`);
       assert.ok(layout.themeGap >= 0 && layout.themeGap <= 16, 'Account button sits just after the theme switch');
       assert.ok(layout.captionGap >= 0 && layout.captionGap <= 16, 'Account button sits just before the native minimize button');
-      assert.ok(layout.navTop >= layout.captionHeight);
+      assert.ok(layout.navBottom <= layout.captionHeight);
+      assert.equal(layout.hostsHit, 'serversButton');
+      assert.equal(layout.plusHit, 'hostPickerButton');
+      assert.equal(layout.hostsDrag, 'no-drag');
+      assert.equal(layout.plusDrag, 'no-drag');
       assert.equal(layout.switchHit, 'themeToggle');
       assert.equal(layout.profileHit, 'topProfileButton');
       assert.equal(layout.drag, 'drag');

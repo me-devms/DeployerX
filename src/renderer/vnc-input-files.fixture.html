@@ -1,3 +1,15 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><link rel="stylesheet" href="./styles.css"><title>VNC regression fixture</title></head>
-<body><main style="height:100vh;position:relative;background:#101214"><div id="remote" tabindex="0" style="height:100%;width:100%"></div></main></body></html>
+<body>
+  <div class="app-shell" style="display:block">
+    <header class="header-actions" style="height:44px">
+      <button id="rdpHeaderFullscreenButton" data-tooltip="Open full view">Full view</button>
+    </header>
+    <div class="rdp-toolbar">
+      <div class="rdp-toolbar-actions"><button id="rdpFullscreenButton">Exit</button></div>
+    </div>
+    <main style="height:calc(100vh - 44px);position:relative;background:#101214">
+      <div id="remote" tabindex="0" style="height:100%;width:100%"></div>
+    </main>
+  </div>
+</body></html>

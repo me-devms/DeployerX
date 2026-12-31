@@ -49,6 +49,8 @@ async function exercise({ main, run, until, data, testServer, BrowserWindow }) {
     await run(win, "showView('servers'); renderProjects()");
     await until(win, "els.projectGrid.querySelector('[data-host-action=launch]:enabled')?.offsetWidth");
     await run(win, "els.projectGrid.querySelector('[data-host-action=launch]:enabled').click()");
+    await until(win, "els.connectTerminalButton.offsetWidth && !state.terminalUserPrompt");
+    await run(win, "els.connectTerminalButton.click(); els.terminalUserPromptConnectButton.click()");
     await until(win, "getTerminalSession()?.connected");
   };
   await until(main, "state.setup.mode === 'offline'");
@@ -111,6 +113,8 @@ async function exercise({ main, run, until, data, testServer, BrowserWindow }) {
   const target = "els.projectGrid.querySelector('[data-host-id=\"" + record.id + "\"] [data-host-action=launch]')";
   await until(main, target + '?.offsetWidth');
   await run(main, target + '.click()');
+  await until(main, 'els.connectTerminalButton.offsetWidth && !state.terminalUserPrompt');
+  await run(main, 'els.connectTerminalButton.click(); els.terminalUserPromptConnectButton.click()');
   await until(main, 'getTerminalSession()?.connected');
   const child = execFile(process.execPath, [process.argv[1], path.join(data, 'deployerx-accounts-test-guest'), 'lan-guest'],
     { windowsHide: true, timeout: 45000 });

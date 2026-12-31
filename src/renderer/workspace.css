@@ -66,34 +66,27 @@ body .app-shell:not(.rdp-fullscreen, .server-monitoring-fullscreen) {
 body .app-topbar {
   --topbar-control-height: 30px;
   height: var(--app-header-height);
-  display: grid;
-  grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
-  grid-template-columns: minmax(0, 1fr);
+  border-bottom: 0;
   padding: 0;
-  gap: 0;
   z-index: 20;
 }
-.window-titlebar, .workspace-toolbar, .window-brand {
+.window-titlebar {
   display: flex;
   align-items: center;
   min-width: 0;
-}
-.window-titlebar {
+  flex: 1;
   height: 100%;
   padding: 0 8px 0 var(--workspace-gutter);
   gap: 4px;
-  box-shadow: inset 0 -1px color-mix(in srgb, var(--line) 72%, transparent);
+  box-shadow: inset 0 -1px var(--line);
 }
-/* Center the 24px logo over the 16px Hosts icon and align their labels. */
-.window-brand { padding-left: 8px; gap: 4px; color: var(--text); font-size: 14px; font-weight: 600; margin-right: 6px; user-select: none; }
-.window-brand img { display: block; flex: none; object-fit: contain; pointer-events: none; }
 .window-titlebar :is(#topNotificationsButton, #themeToggle, #workspaceSearchToggle) {
   height: 32px; width: 34px; flex: none; border-radius: 6px;
 }
 .window-titlebar :is(#topNotificationsButton, #themeToggle, #workspaceSearchToggle, #topProfileInitial) .button-icon {
   width: 18px; height: 18px;
 }
-.app-shell.settings-active { --app-header-height: var(--titlebar-height); }
+.workspace-toolbar { display: contents; }
 .settings-active .workspace-toolbar { display: none; }
 .window-titlebar #topUpdateButton {
   flex: none; height: 30px; min-height: 30px; border-radius: 6px; gap: 6px;
@@ -151,11 +144,14 @@ body .app-topbar {
 @media (prefers-reduced-motion: reduce) {
   #workspaceSearch, #workspaceSearch .app-search { transition: none; }
 }
+.window-titlebar:has(#workspaceSearch.open) #hostIdentity { display: none; }
+@media (max-width: 1100px) {
+  .window-titlebar:has(#workspaceSearch.open) #topWorkspaceSwitcher { display: none; }
+}
 @media (max-width: 730px) {
-  .window-titlebar:has(#workspaceSearch.open) :is(.window-brand,.top-profile-dropdown) { display: none; }
+  .window-titlebar:has(#workspaceSearch.open) .top-profile-dropdown { display: none; }
 }
 @media (max-width: 480px) {
-  .window-brand span { display: none; }
   .window-titlebar:has(#workspaceSearch.open) :is(.top-notifications-dropdown,#themeToggle) { display: none; }
 }
 /* Keep the Windows caption buttons native, including Snap Layouts. */
@@ -163,10 +159,13 @@ body .app-topbar {
   padding-right: calc(8px + 100vw - env(titlebar-area-width, 100vw));
   app-region: drag;
 }
-.window-controls .window-titlebar :is(button, .top-profile-dropdown, #workspaceSearch, .top-notifications-dropdown) { app-region: no-drag; }
-.workspace-toolbar { padding: 0 var(--workspace-gutter); height: 100%; gap: 8px; }
-.app-topbar .top-navigation { flex: 1; gap: 6px; overflow: visible; }
-.app-topbar .topbar-actions { gap: 4px; flex: none; }
+.window-controls .window-titlebar :is(button, .server-tabs, .top-workspace-switcher, .top-profile-dropdown, #workspaceSearch, .top-notifications-dropdown) { app-region: no-drag; }
+/* Leave a drag target even when the tab strip fills the available width. */
+.window-controls .top-navigation { margin-right: 36px; }
+.app-topbar .top-navigation { flex: 1; min-width: 144px; height: 100%; gap: 6px; overflow: visible; }
+/* Let search shrink before it squeezes the connected tabs out of view. */
+.app-topbar .top-navigation:has(.server-tab-strip:not(.hidden)) { min-width: min(320px, 38vw); }
+.app-topbar .topbar-actions { gap: 4px; flex: 0 1 auto; }
 .app-topbar .top-notifications-badge {
   right: -3px; top: -2px; min-width: 17px; height: 17px;
   color: var(--ui); background: var(--aqua); font-weight: 700; line-height: 13px;
@@ -306,8 +305,13 @@ body.resizing-hosts, body.resizing-hosts * { cursor: col-resize !important; user
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 #hostQuantity { color: var(--muted); margin-left: 1px; white-space: nowrap; font-size: 13px; }
+#hostCollection .app-search {
+  --app-search-height: 31px; margin-left: auto; width: min(45%, 304px); flex: none;
+  background: var(--bg); border-color: var(--stroke);
+}
+#hostQuery::-webkit-search-cancel-button { display: block; cursor: pointer; }
 #hostSort {
-  margin-left: auto; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 7px;
+  flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 7px;
   border: 0; border-radius: 6px; color: var(--muted); background: transparent;
   font-size: 13px; font-weight: 520; cursor: pointer;
 }
@@ -318,6 +322,8 @@ body.resizing-hosts, body.resizing-hosts * { cursor: col-resize !important; user
 /* Let the scrollbar use the outer gutter without shifting the cards. */
 #hostCards { margin-right: calc(-1 * var(--workspace-gutter)); padding-bottom: 21px; }
 #hostCards > * { max-width: 100cqw; }
+#hostCards > .hostGroup:first-child { padding-top: 0; }
+#hostCards .groupHeading { margin-bottom: 7px; }
 .hostNoFavorites { margin: 0; padding: 72px 20px; color: var(--muted); text-align: center; font-size: 14px; }
 .hostResults { display: grid; gap: 14px 15px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .hostPinned {
@@ -348,7 +354,7 @@ body.resizing-hosts, body.resizing-hosts * { cursor: col-resize !important; user
 #projectGrid .dot { border-radius: 50%; }
 .hostGroup{padding-top:12px}
 .hostGroup+.hostGroup{padding-top:16px}
-.hostGroup:has(.hostGrid[hidden])+.hostGroup{padding-top:7px}
+.hostGroup:has(> [hidden])+.hostGroup{padding-top:7px}
 .groupHeading{display:flex;margin:0}
 .groupHeading button{min-width:0;max-width:100%;font-size:14px;height:24px;font-weight:600;gap:8px;letter-spacing:-.14px;padding:0 6px 0 0;color:var(--ink)}
 .groupHeading button:hover{background:none;color:var(--aqua)}
@@ -360,9 +366,6 @@ body.resizing-hosts, body.resizing-hosts * { cursor: col-resize !important; user
   .hostGrid { column-gap: 10px; }
 }
 @media (max-width: 580px) {
-  .window-brand { padding-left: 6px; gap: 2px; }
-  .window-brand img { width: 20px; height: 20px; }
-  .workspace-toolbar { gap: 4px; }
   .app-topbar .top-navigation { gap: 4px; }
   html[data-theme] .app-topbar .top-nav-action { padding-inline: 8px; gap: 4px; font-size: 12px; }
   #hostNavigation button { padding-inline: 7px; gap: 3px; }
@@ -501,7 +504,7 @@ button.cardAction{height:29px;border-radius:6px;border:1px solid var(--stroke);b
   .hostCollectionHead { height: 56px; }
   #hostNavigation { padding-top: 8px; }
 }
-@media (max-width: 730px) {
+@container hosts (max-width: 480px) {
   #hostQuantity, #hostSort span { display: none; }
   .hostCollectionHead { gap: 5px; }
   #hostCollectionTitle { font-size: 15px; }
@@ -588,9 +591,10 @@ body.project-view-active #projectView:not(.hidden, .windows-project) {
 #sshWorkspace.directory-rail-expanded { --directory-rail-width: var(--side); }
 #sshWorkspace.directory-rail-collapsed { grid-template-columns: minmax(0,1fr); }
 #sshWorkspace .terminal-main { grid-template-rows: var(--tabs) minmax(0,1fr) var(--foot); }
-#sshWorkspace .terminal-tab-bar { align-items: center; padding-right: 10px; background: var(--sub); gap: 3px; }
+#projectView .terminal-tab-bar { align-items: center; padding-right: 10px; background: var(--sub); gap: 3px; }
 #terminalTabs { flex: 0 1 auto; height: 100%; }
 #terminalTabs .terminal-tab { min-width: 142px; width: auto; max-width: 230px; flex: none; align-items: center; padding-inline: 9px 5px; }
+#terminalTabs .file-tab { min-width: 105px; }
 #terminalTabs .terminal-tab::after { display: none; }
 #terminalTabs .terminal-tab.active { color: var(--ink); background: var(--base); box-shadow: inset 0 -2px var(--primary); }
 #terminalTabs .terminal-tab-select { height: 100%; font-weight: 500; padding: 0 5px; gap: 9px; }
@@ -789,6 +793,10 @@ body .glyph-code, body .glyph-md { color: var(--blue); }
 
 /* File manager */
 #ftpWorkspace:not(.hidden) { display: grid; grid-template-rows: minmax(0,1fr) var(--foot); }
+#projectView:not(.choosing-host) #ftpWorkspace:not(.hidden) { grid-template-rows: var(--tabs) minmax(0,1fr) var(--foot); }
+#projectView.choosing-host #ftpWorkspace .terminal-tab-bar,
+#ftpWorkspace .terminal-tab-bar > :is(#sshPresence, #terminalFontButton, #terminalSearch, #terminalLayout) { display: none; }
+#projectView.file-transfer-view #connectionProgress { top: var(--tabs); }
 #ftpWorkspace .ftp-split-panel { grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: minmax(0,1fr); }
 #ftpWorkspace .ftp-pane, #fileHostPicker {
   display: grid;
@@ -1729,9 +1737,9 @@ dialog.connection-card {
 #terminalUserPromptModal .terminal-user-option { padding: 10px 12px; border-radius: 7px; }
 
 
-#terminalUserChoice { display: grid; gap: 6px; }
-#terminalUserChoice .dropdown-trigger { min-height: 35px; border-radius: 6px; }
-#terminalUserAuth { font-size: 12px; color: var(--muted); }
+#terminalUserPromptList { gap: 8px; }
+#terminalUserPromptModal .terminal-user-option:has(input:checked) { border-color: var(--primary); background: var(--tint); }
+#terminalUserPromptModal .terminal-user-option input { min-height: 0; margin: 0; accent-color: var(--primary); }
 #confirmModal[data-summary="import"] { width: min(520px, calc(100vw - 32px)); }
 #confirmModal[data-prompt="terminal"][data-tone="warning"] .connection-detail, .prompt-fingerprint {
   padding: 12px; border-radius: 8px; background: var(--sub); font: 14px/1.55 var(--mono);

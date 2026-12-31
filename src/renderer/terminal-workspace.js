@@ -141,7 +141,8 @@ function createTerminalPane(session) {
   const terminal = new Terminal({
     cols: 120,
     rows: 34,
-    cursorBlink: true,
+    cursorBlink: !session?.readOnly,
+    disableStdin: Boolean(session?.readOnly),
     // Cell decorations color plain prompts without changing the remote stream.
     allowProposedApi: true,
     convertEol: false,
@@ -254,7 +255,7 @@ function syncTerminalPanes(tabs, current) {
       terminalControl('terminalFinder').hidden = true;
     }
     pane.classList.toggle('active', session === current);
-    pane.classList.toggle('live', Boolean(session?.connected));
+    pane.classList.toggle('live', Boolean(session?.connected || session?.mcpSessionId));
     if (!session) continue;
     pane.dataset.tabId = session.tabId;
     pane.querySelector('strong').textContent = terminalTabDisplayLabel(session);
@@ -329,7 +330,7 @@ function searchTerminalOutput(step = 0) {
 function updateTerminalFooter(session) {
   const footer = terminalControl('terminalFooter');
   const status = terminalControl('shellStatus');
-  status.classList.toggle('live', Boolean(session?.connected));
+  status.classList.toggle('live', Boolean(session?.connected || session?.mcpSessionId));
   status.innerHTML =
     icon(session?.connected ? 'lock' : 'terminal') +
     escapeHtml(session?.connected ? 'Connected' : session?.status || 'Not connected');

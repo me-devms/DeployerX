@@ -27,12 +27,12 @@
   };
 
   const releaseFallback = {
-    tag: 'v0.2.14',
-    releaseDate: '2026-12-31T06:13:12Z',
-    page: 'https://github.com/me-devms/DeployerX/releases/tag/v0.2.14',
-    body: "## What's new in v0.2.14\n\n- Find favorites and groups in the redesigned Hosts sidebar, switch between connected servers, and use consistent confirmation dialogs throughout the app.\n- Work locally or share workspaces with teammates using invitations and access controls.\n- Use the updated SSH terminal, file transfer panel, and RDP and VNC controls.\n- On Windows Setup, new releases appear beside Search and in Notifications. Choose **Update Now** to download, follow the percentage, then choose **Install Now** or **Later**. The reminder stays available until you install.\n\n## Upgrading\n\nWindows Setup users on v0.2.13 can open **Settings**, find **App updates**, and select **Check now**. That version downloads updates automatically and can install on exit. Finish active terminal sessions and file transfers before restarting.\n\nStarting with v0.2.14, Windows Setup checks for updates shortly after launch and every minute while open. Windows Portable, macOS, and Linux users can download the matching package below.",
+    tag: 'v0.2.15',
+    releaseDate: '2026-12-31T07:52:34Z',
+    page: 'https://github.com/me-devms/DeployerX/releases/tag/v0.2.15',
+    body: "## What's new in v0.2.15\n\n- Search Hosts by name, address or group. Expand and collapse groups, and clear the search to restore your previous view.\n- Open a host first, then choose **Connect SSH** and select an account using radio buttons. To browse files without opening an SSH shell, use the folder button and choose **SFTP** or **FTP**.\n- Keep file connections and terminals in separate tabs for each server. Closing the last terminal keeps file transfers running. Use **+** to open another terminal, or close the last connection to return to Hosts.\n- Use the compact title bar and access **Files & keys** in windowed and full-screen remote desktops.\n- Follow MCP commands in separate read-only terminal tabs without interrupting your interactive shell.\n- Windows Setup now closes background copies of DeployerX during an upgrade and relaunches the installed version.\n\n## Upgrading\n\nFinish active commands and transfers before installing. In Windows Setup editions, choose **Update Now** beside Search or in Notifications, then **Install Now**. For Windows Portable, macOS and Linux, download the matching package below.",
     assets: Object.fromEntries(Object.entries(releaseAssets).map(([key, { suffix }]) => [
-      key, { url: `https://github.com/me-devms/DeployerX/releases/download/v0.2.14/DeployerX-0.2.14-${suffix}` }
+      key, { url: `https://github.com/me-devms/DeployerX/releases/download/v0.2.15/DeployerX-0.2.15-${suffix}` }
     ]))
   };
 

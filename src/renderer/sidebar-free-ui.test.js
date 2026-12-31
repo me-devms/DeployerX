@@ -112,9 +112,8 @@ async function checkLayout(width) {
     find(selector).click();
   };
   const fullWidth = (view) => {
-    const logo = find('.window-brand img');
-    check(logo?.naturalWidth > 0 && logo.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
-      view + ' should show the DeployerX logo');
+    check(!find('.window-brand') && find('.workspace').getBoundingClientRect().top === 42,
+      view + ' should start immediately below the single title bar');
     for (const selector of ['.app-shell > .workspace', view]) {
       const rect = find(selector).getBoundingClientRect();
       check(
@@ -136,10 +135,8 @@ async function checkLayout(width) {
     const rect = (selector) => find(selector).getBoundingClientRect();
     const inset = rect('#serversButton').left;
     const split = rect('#hostDivider').left;
-    const logo = rect('.window-brand img');
-    const icon = rect('#serversButton svg');
-    check(logo.left + logo.width / 2 === icon.left + icon.width / 2, 'Center the logo over the Hosts icon');
-    check(rect('.window-brand span').left === rect('#serversButton span').left, 'Align DeployerX and Hosts text');
+    check(rect('#serversButton').right <= rect('#hostPickerButton').left &&
+      rect('#hostPickerButton').bottom <= rect('.window-titlebar').bottom, 'Hosts and plus share the title bar');
     for (const selector of ['.hostShortcuts', '#hostFolderList button']) {
       const row = rect(selector);
       check(row.left === inset && split - row.right === inset,
@@ -159,6 +156,8 @@ async function checkLayout(width) {
   check(railWidth() === 200 && divider.getAttribute('aria-valuenow') === '200', 'Keyboard resize updates the actual width');
   resize('End');
   check(railWidth() <= 344 && find('#hostCards').scrollWidth === find('#hostCards').clientWidth, 'Maximum width keeps cards in bounds');
+  check(find('.hostCollectionHead').scrollWidth === find('.hostCollectionHead').clientWidth && find('#hostQuery').offsetWidth > 100,
+    'Search fits alongside the title and sort control');
   resize('Home');
   check(railWidth() === 174, 'Minimum group width');
   find('#hostNavigation').style.overflowY = 'scroll';
@@ -170,11 +169,36 @@ async function checkLayout(width) {
   const favorites = '[data-host-scope="favorites"]';
   const count = (selector) => find(selector + ' .hostCount').textContent;
   check(count(all) === '2' && count(favorites) === '1' && count('[data-host-group="Example"]') === '1', 'Shortcut and group counts');
-  check(find(card('alpha')).closest('.hostPinned') && find(card('beta')).closest('.hostResults'), 'Favorites precede the rest of the grid');
+  const filter = (id, value) => {
+    const input = find(id);
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const heading = '#hostCards .groupHeading button';
+  check(document.querySelectorAll(heading).length === 2 && find(heading + ' .count').textContent === '1' &&
+    find(card('alpha')).closest('.hostGroup').querySelector('button') === find(heading), 'Each host appears in its named group');
+  click(heading);
+  check(!visible(card('alpha')) && visible(card('beta')) && find(heading).getAttribute('aria-expanded') === 'false', 'Collapse one group');
+  filter('#hostQuery', ' ALPHA.example ');
+  check(visible(card('alpha')) && !find(card('beta')) && find('#hostQuantity').textContent === '1 host' &&
+    document.querySelectorAll(heading).length === 1, 'Address search reveals matches in collapsed groups and hides empty groups');
+  find('#hostQuery').focus();
+  const arrow = (key) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  arrow('ArrowDown');
+  check(document.activeElement === find(card('alpha') + ' .cardAction'), 'Arrow down focuses the matching Connect action');
+  arrow('ArrowUp');
+  check(document.activeElement === find('#hostQuery'), 'Arrow up returns to search');
+  filter('#hostQuery', 'missing-host');
+  check(find('#hostCards').textContent === 'No matching hosts' && find('#hostQuantity').textContent === '0 hosts', 'No results');
+  filter('#hostQuery', '');
+  check(!visible(card('alpha')) && visible(card('beta')), 'Clearing search restores collapsed groups');
+  click(heading);
   const theme = document.documentElement.dataset.theme;
   click('#themeToggle');
   check(theme !== document.documentElement.dataset.theme && railWidth() === 192 && visible(card('beta')), 'Theme toggle preserves layout');
   click('#themeToggle');
+  click('#hostCards .hostGroup:nth-child(2) .groupHeading button');
+  filter('#hostQuery', 'alpha');
   click('#workspaceSearchToggle');
   const search = find('#workspaceSearchInput');
   await waitFor(() => search.offsetWidth, 'Search expands');
@@ -183,7 +207,8 @@ async function checkLayout(width) {
   search.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(() => visible('#workspaceSearchResults [role="option"]'), 'Find beta');
   click('#workspaceSearchResults [role="option"]');
-  check(visible(card('beta')) && visible(card('alpha')) && !visible('#workspaceSearchPanel'), 'Search reveals hosts without changing the library');
+  check(visible(card('beta')) && visible(card('alpha')) && !visible('#workspaceSearchPanel') && !find('#hostQuery').value,
+    'Global search reveals a collapsed host even when the local filter excludes it');
   click('[data-host-group="Example"]');
   check(visible(card('alpha')) && !visible(card('beta')) && find('#hostQuantity').textContent === '1 host', 'Filter to a group');
   click('#workspaceSearchToggle');
@@ -198,10 +223,11 @@ async function checkLayout(width) {
   await waitFor(() => count(favorites) === '0' && visible('.hostNoFavorites'), 'Removing the last star updates the empty state');
   click(all);
   click('#hostSort');
-  check(find('#hostCards .card').dataset.hostId === 'beta', 'Sort by descending name');
+  check(find('#hostSort').dataset.order === 'desc' && find(heading + ' .ellipsis').textContent === 'Example', 'Sorting hosts preserves folder order');
   click(card('alpha') + ' .fav');
-  await waitFor(() => count(favorites) === '1' && find(card('alpha')).closest('.hostPinned'), 'Starring a host promotes it');
-  check(document.querySelectorAll('#hostCards .card').length === 2 && find('#hostCards .card').dataset.hostId === 'alpha', 'Favorites lead even when sorting descending');
+  await waitFor(() => count(favorites) === '1' && find(card('alpha') + ' .fav').getAttribute('aria-pressed') === 'true', 'Starring a host updates Favorites');
+  check(document.querySelectorAll('#hostCards .card').length === 2 && find(card('alpha')).closest('.hostGroup').querySelector('button') === find(heading),
+    'Starring keeps a single card in the original folder');
   click('#hostSort');
   click('#topProfileButton');
   check(!/full screen/i.test(find('#topProfileMenu').innerText), 'No app-wide full screen in the menu');
@@ -209,13 +235,23 @@ async function checkLayout(width) {
   click('#accountSettings');
   fullWidth('#teamView');
   check(!/sidebar/i.test(find('#teamView').innerText), 'Settings exposes an obsolete toggle');
-  check(!visible('#sftpButton') && !visible('#hostPickerButton') && !visible('#serversButton'), 'Settings hides workspace navigation');
+  check(!find('#sftpButton') && !visible('#hostPickerButton') && !visible('#serversButton'), 'Settings hides workspace navigation');
   click('#settingsBack');
-  click('#sftpButton');
+  await openFileLibrary();
   await waitFor(() => visible('#fileHostResults [data-file-host]'), 'SFTP host picker');
+  click('#fileHostResults .groupHeading button');
+  filter('#fileHostQuery', 'alpha');
+  check(visible('[data-file-host="alpha"]') && !find('[data-file-host="beta"]'), 'SFTP search also reveals collapsed matches');
+  filter('#fileHostQuery', '');
+  check(!visible('[data-file-host="alpha"]') && visible('[data-file-host="beta"]'), 'SFTP restores its own collapsed groups');
   fullWidth('#projectView');
   click('#serversButton');
-  click(card('alpha') + ' [data-host-action="launch"]');
+  filter('#hostQuery', 'alpha');
+  find('#hostQuery').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await waitFor(() => visible('#connectTerminalButton'), 'Terminal landing page');
+  check(!state.terminalUserPrompt && !state.activeTerminalSessionId, 'Opening a host waits for Connect');
+  click('#connectTerminalButton');
+  click('#terminalUserPromptConnectButton');
   await waitFor(() => visible('#sshWorkspace .xterm') && state.terminalConnected, 'SSH workspace');
   fullWidth('#projectView');
   click('#directoryRailToggle');

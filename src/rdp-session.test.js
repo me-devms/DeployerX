@@ -77,7 +77,7 @@ const tls = require('node:tls');
 const fs = require('node:fs');
 const { once } = require('node:events');
 
-async function openTestProxy(t, accept, timeout = 1500, verifyCertificate) {
+async function openTestProxy(t, accept, timeout = 1500) {
   const peers = new Set();
   const server = net.createServer(socket => {
     peers.add(socket);
@@ -88,7 +88,7 @@ async function openTestProxy(t, accept, timeout = 1500, verifyCertificate) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const errors = [];
-  const manager = new RdpSessionManager({ connectTimeoutMs: timeout, verifyCertificate,
+  const manager = new RdpSessionManager({ connectTimeoutMs: timeout,
     onEvent: event => { if (event.type === 'proxy-error') errors.push(event.message); } });
   const session = await manager.start({ rdp: { host: '127.0.0.1', port: server.address().port } });
   const socket = new WebSocket(session.proxyUrl);
@@ -107,7 +107,6 @@ const confirm = Buffer.from('030000130ed000000000000200080002000000', 'hex');
 test('assembles split X.224 headers, negotiates TLS and relays a multi-frame desktop stream', { timeout: 5000 }, async t => {
   const fixture = name => fs.readFileSync(require.resolve('ssh2/test/fixtures/https_' + name + '.pem'));
   const context = tls.createSecureContext({ cert: fixture('cert'), key: fixture('key') });
-  let trusted = 0;
   const proxy = await openTestProxy(t, socket => {
     socket.write(confirm.subarray(0, 2));
     setTimeout(() => {
@@ -116,7 +115,7 @@ test('assembles split X.224 headers, negotiates TLS and relays a multi-frame des
       secure.on('error', () => {});
       secure.pipe(secure);
     }, 10);
-  }, 1500, ({ fingerprint }) => { assert.match(fingerprint, /^[A-F0-9:]{95}$/); trusted++; return true; });
+  });
   const reply = once(proxy.socket, 'message');
   proxy.start();
   assert.ok((await reply)[0].includes(confirm));
@@ -140,7 +139,7 @@ test('assembles split X.224 headers, negotiates TLS and relays a multi-frame des
   });
   proxy.socket.send(payload);
   assert.deepEqual(await result, payload);
-  assert.equal(trusted, 1);
+  assert.match(proxy.manager.trusted.get(proxy.session.destination), /^[A-F0-9:]{95}$/);
   assert.deepEqual(proxy.errors, []);
 });
 
@@ -172,21 +171,38 @@ test('stopping a proxy while TLS is pending closes its upstream socket', { timeo
   assert.deepEqual(proxy.errors, []);
 });
 
-test('rejects untrusted certificates by default and checks changed fingerprints again', async () => {
-  const peer = fingerprint256 => ({
+test('auto-trusts RDP by host and port and asks only when a fingerprint changes', async () => {
+  const destination = '192.168.1.201:3389';
+  const decisions = [];
+  const manager = new RdpSessionManager({ confirmCertificateChange: request => {
+    decisions.push(request);
+    return request.fingerprint === 'replacement';
+  } });
+  const verify = (fingerprint256, address = destination) => manager.verifyPeer({
     authorized: false, authorizationError: 'self signed certificate',
     getPeerCertificate: () => ({ subject: { CN: 'server' }, fingerprint256 })
-  });
-  const endpoint = { host: 'server' };
-  const verify = (manager, hash) => manager.verifyPeer(peer(hash), endpoint, 'server:3389', new AbortController().signal);
-  await assert.rejects(verify(new RdpSessionManager(), 'one'), /not trusted/);
-  const decisions = [];
-  const manager = new RdpSessionManager({ verifyCertificate: request => {
-    decisions.push(request.changed);
-    return !request.changed;
-  } });
-  await verify(manager, 'one');
-  await verify(manager, 'one');
-  await assert.rejects(verify(manager, 'two'), /not trusted/);
-  assert.deepEqual(decisions, [false, true]);
+  }, address, new AbortController().signal);
+  await verify('original');
+  await verify('original');
+  await verify('other', '192.168.1.201:3390');
+  assert.deepEqual(decisions, []);
+  await assert.rejects(verify('unexpected'), /not trusted/);
+  await verify('original');
+  await verify('replacement');
+  await verify('replacement');
+  assert.deepEqual(decisions, [
+    { destination, fingerprint: 'unexpected' },
+    { destination, fingerprint: 'replacement' }
+  ]);
+});
+
+test('missing certificates and interrupted handshakes cannot establish RDP trust', async () => {
+  const manager = new RdpSessionManager();
+  const destination = 'server:3389';
+  const socket = { getPeerCertificate: () => ({ fingerprint256: 'original' }) };
+  const { signal } = new AbortController();
+  await assert.rejects(manager.verifyPeer({ getPeerCertificate: () => null }, destination, signal), /fingerprint/);
+  await assert.rejects(manager.verifyPeer(socket, destination, AbortSignal.abort()), { name: 'AbortError' });
+  await assert.rejects(manager.verifyPeer({ ...socket, destroyed: true }, destination, signal), /disconnected/);
+  assert.equal(manager.trusted.has(destination), false);
 });

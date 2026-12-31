@@ -44,7 +44,7 @@ test('Connect All bypasses the user prompt and selects each default SSH user', (
   assert.match(renderer, /function defaultTerminalUser\(project\)[\s\S]*project\?\.ssh\?\.defaultUserId[\s\S]*users\[0\] \|\| null/);
   assert.match(renderer, /connectServerMonitoringSsh\(project\.id, \{ useDefaultUser: true \}\)/);
   assert.match(renderer, /async function connectTerminal[^{]*options = \{\}\) \{/);
-  assert.match(renderer, /const selectedUser = options\.useDefaultUser\s*\? defaultTerminalUser\(project\)\s*:\s*retryUser \|\| await promptForTerminalUser\(project, terminalSession\)/);
+  assert.match(renderer, /const selectedUser = options\.useDefaultUser\s*\? defaultTerminalUser\(project\)\s*:\s*retryUser \|\| await promptForTerminalUser\(project, terminalSession, options\)/);
 });
 
 test('renders only SSH servers and routes monitoring events by project', () => {

@@ -27,21 +27,12 @@
   --terminal-text: #d4d4d8;
   --monitor-lock-overlay: rgba(247, 248, 251, 0.58);
   --titlebar-height: 42px;
-  --app-header-height: calc(var(--titlebar-height) + 46px);
+  --app-header-height: var(--titlebar-height);
   --font-sans: "Figtree", "Segoe UI", sans-serif;
 }
 
 .desktop-settings { border-bottom: 1px solid var(--line); margin: 12px 0; }
 .desktop-settings select { max-width: 100%; width: 100%; }
-.vnc-file-controls {
-  display: flex;
-  position: absolute;
-  right: 12px;
-  top: 12px;
-  z-index: 6;
-  background: var(--surface);
-  border-radius: 8px;
-}
 
 .vnc-files-panel {
   position: absolute;
@@ -4751,7 +4742,7 @@ canvas.rdp-canvas {
   top: 0;
   left: 50%;
   display: block;
-  width: min(230px, calc(100% - 104px));
+  width: min(230px, calc(100% - 152px));
   transform: translateX(-50%);
   line-height: 31px;
   pointer-events: none;

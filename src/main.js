@@ -7,7 +7,7 @@ const { LocalIpc } = require('./local-ipc');
 const { WorkspaceHost } = require('./workspace-sharing');
 const { SharedDesktop } = require('./shared-workspace-client');
 const { LanHost, LanWindow, sessionActions } = require('./lan-workspace');
-const { connectionFor, requireAccess } = require('./local-access');
+const { connectionFor, fileConnectionFor, requireAccess } = require('./local-access');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs/promises');
@@ -2610,6 +2610,7 @@ async function disconnectMcpIntegration() {
   }
   if (failures.length) throw new Error(`Could not disconnect every MCP client. ${failures.join(' ')}`);
   await ensureMcpServer().stop();
+  stopMcpSshSessions();
   const settings = await readSettings();
   const current = normalizeMcpIntegration(settings.mcpIntegration || {});
   const next = normalizeMcpIntegration({
@@ -3162,6 +3163,7 @@ function initializeLocalWorkspaces(settings) {
   });
   localIpc = new LocalIpc(localService, localSessions, {
     primary: client => client === mainWindow?.webContents,
+    stopMcpSshSessions,
     newWindow: createCollaborationWindow,
     start: startLocalSession,
     desktop: startLocalDesktop,
@@ -3200,13 +3202,7 @@ function initializeLocalWorkspaces(settings) {
 
 function clearMcpConnections() {
   ++mcpWorkspaceGeneration;
-  for (const entries of mcpSshConnections.values()) {
-    for (const entry of entries) {
-      clearTimeout(entry.idleTimer);
-      entry.connection?.end();
-    }
-  }
-  mcpSshConnections.clear();
+  stopMcpSshSessions();
 }
 
 function bindLocalLifecycle(window) {
@@ -3357,8 +3353,7 @@ async function startStoredSession(channel, input, legacy) {
       requireAccess(saved.serverType === kind);
       input[kind] = saved[kind];
     } else {
-      input.project = connectionFor(saved, kind === 'ftp' ? 'ftp' : 'ssh', kind === 'ftp' ? input.ftpUserId : input.sshUserId);
-      if (kind === 'ftp') input.protocol = 'auto';
+      input.project = kind === 'ftp' ? fileConnectionFor(saved, input) : connectionFor(saved, 'ssh', input.sshUserId);
     }
   }
   requireAccess(!localMode);
@@ -3372,7 +3367,7 @@ async function startLocalSession(link, project, input) {
     return { sessionId };
   }
   if (kind === 'ftp') {
-    const result = await connectFtp(project, sessionId, 'auto');
+    const result = await connectFtp(project, sessionId, input.protocol);
     return { ok: true, ...result };
   }
   const invalid = validateConnectionProject(project, { requireSsh: true });
@@ -3488,10 +3483,10 @@ function createWindow(options = {}) {
     rdpSessionManager?.closeAll().catch(() => {});
   });
   rdpSessionManager = new RdpSessionManager({
-    verifyCertificate: ({ destination, fingerprint, reason, changed }, signal) => {
+    confirmCertificateChange: ({ destination, fingerprint }, signal) => {
       return requestInAppConfirmation({
-        message: changed ? 'Remote Desktop certificate changed' : 'Trust this Remote Desktop certificate?',
-        detail: reason + '\n\nCheck this fingerprint with the server administrator before continuing. Trust lasts until DeployerX closes.',
+        message: 'Remote Desktop certificate changed',
+        detail: 'This server presented a different certificate since you last connected. Check this fingerprint with the server administrator before continuing. Trust lasts until DeployerX closes.',
         identity: { address: destination, fingerprint },
         confirmLabel: 'Trust certificate'
       }, signal);
@@ -3975,7 +3970,7 @@ function toFtpConnectionConfig(project, protocol = 'auto') {
   const sshPort = normalizedConnectionPort(ssh.port, 22) || 22;
   const ftpPort = normalizedConnectionPort(ftp.port, 0);
   const useSsh = protocol !== 'ftp' && String(ssh.host || '').trim() !== '';
-  const plainFtpEndpoint = protocol === 'ftp' || (!useSsh && isPlainFtpPort(ftpPort));
+  const plainFtpEndpoint = protocol === 'ftp' || (protocol === 'auto' && !useSsh && isPlainFtpPort(ftpPort));
 
   if (plainFtpEndpoint) {
     return {
@@ -4337,7 +4332,7 @@ function emitTerminal(sessionId, type, payload) {
   }
 }
 
-function emitMcpTerminal(project, type, payload, sessionId = '') {
+function emitMcpTerminal(project, type, payload, sessionId) {
   if (mcpProjectScopes.get(project) !== mcpWorkspaceGeneration) return;
   if (!mainWindow || mainWindow.isDestroyed()) return;
   mainWindow.webContents.send('mcp-terminal:event', {
@@ -4359,82 +4354,75 @@ function mcpConnectionEntries(projectId, create = false) {
   return entries || null;
 }
 
-function removeMcpConnectionEntry(projectId, entry) {
+function closeMcpConnection(entry, error = new Error('MCP session stopped.')) {
+  if (entry.closed) return;
+  entry.closed = true;
   clearTimeout(entry.idleTimer);
-  entry.ready = false;
-  const entries = mcpConnectionEntries(projectId);
-  if (!entries) return;
-  entries.delete(entry);
-  if (!entries.size) mcpSshConnections.delete(String(projectId || ''));
+  const entries = mcpConnectionEntries(entry.projectId);
+  entries?.delete(entry);
+  if (!entries?.size) mcpSshConnections.delete(entry.projectId);
+  entry.cancel?.(error);
+  entry.connection.end();
+  entry.networkAccess?.release().catch(() => {});
+}
+
+function stopMcpSshSessions(sessionId) {
+  for (const entries of mcpSshConnections.values()) {
+    for (const entry of entries) {
+      if (sessionId !== undefined && entry.sessionId !== sessionId) continue;
+      closeMcpConnection(entry);
+      if (sessionId !== undefined) return true;
+    }
+  }
+  return false;
 }
 
 function releaseMcpConnectionEntry(entry) {
-  if (!entry || entry.busy < 1) return;
-  entry.busy -= 1;
-  if (!entry.busy && entry.ready) {
-    entry.idleTimer = setTimeout(() => {
-      entry.ready = false;
-      entry.connection.end();
-    }, 60000);
-    entry.idleTimer.unref?.();
-  }
-}
-
-function reusableSshConnection(projectId) {
-  const id = String(projectId || '');
-  const terminal = !localMode && [...activeTerminals.entries()].find(([, entry]) => entry.projectId === id && entry.connection && entry.stream && !entry.mcpBusy);
-  if (terminal) {
-    terminal[1].mcpBusy = 1;
-    return { connection: terminal[1].connection, reused: true, terminalSessionId: terminal[0], terminalEntry: terminal[1] };
-  }
-  const managed = [...(mcpConnectionEntries(id) || [])].find((entry) => entry.ready && entry.connection && entry.busy === 0);
-  if (managed) {
-    clearTimeout(managed.idleTimer);
-    managed.busy = 1;
-    return { connection: managed.connection, reused: true, terminalSessionId: '', entry: managed };
-  }
-  return null;
+  entry.cancel = null;
+  entry.sessionId = null;
+  if (entry.closed) return;
+  entry.idleTimer = setTimeout(() => closeMcpConnection(entry), 60000);
+  entry.idleTimer.unref?.();
 }
 
 async function managedMcpSshConnection(project) {
   const projectId = String(project.id || '');
-  const reusable = reusableSshConnection(projectId);
-  if (reusable) return reusable;
+  const sessionId = `mcp-${crypto.randomUUID()}`;
+  const config = toConnectionConfig(project);
+  const target = JSON.stringify([config.host, config.port, config.username]);
+  const entries = mcpConnectionEntries(projectId, true);
+  // Only an idle MCP transport can be reused. Interactive shells own their connections.
+  const idle = [...entries].find(item => !item.sessionId && item.target === target);
+  emitMcpTerminal(project, 'connecting', { username: config.username }, sessionId);
+  if (idle) {
+    clearTimeout(idle.idleTimer);
+    idle.sessionId = sessionId;
+    return { entry: idle, reused: true };
+  }
 
   const connection = new Client();
-  const entry = { connection, networkAccess: null, ready: false, promise: null, busy: 1 };
-  const entries = mcpConnectionEntries(projectId, true);
+  const entry = { projectId, sessionId, target, connection };
   entries.add(entry);
-  const promise = new Promise(async (resolve, reject) => {
-    let opening = true;
-    const fail = (error) => {
-      removeMcpConnectionEntry(projectId, entry);
-      entry.networkAccess?.release().catch(() => {});
-      connection.end();
-      if (opening) reject(error);
-      else emitMcpTerminal(project, 'connection-error', String(error?.message || error));
-    };
-    connection.once('ready', () => {
-      opening = false;
-      entry.ready = true;
-      resolve({ connection, reused: false, terminalSessionId: '', entry });
+  try {
+    await new Promise((resolve, reject) => {
+      entry.cancel = reject;
+      connection.once('ready', resolve);
+      connection.on('error', error => closeMcpConnection(entry, error));
+      connection.once('close', () => closeMcpConnection(entry, new Error('MCP SSH connection closed.')));
+      connectClientWithProjectRoute(connection, project, config, {
+        protocol: 'ssh',
+        isCurrent: () => !entry.closed && mcpProjectScopes.get(project) === mcpWorkspaceGeneration
+      }).then(access => {
+        if (entry.closed) access.release().catch(() => {});
+        else entry.networkAccess = access;
+      }, reject);
     });
-    connection.on('error', fail);
-    connection.on('close', () => {
-      if (opening) reject(new Error('SSH connection closed before it was ready.'));
-      removeMcpConnectionEntry(projectId, entry);
-      entry.networkAccess?.release().catch(() => {});
-    });
-    try {
-      entry.networkAccess = await connectClientWithProjectRoute(connection, project, toConnectionConfig(project), {
-        protocol: 'ssh', isCurrent: () => mcpProjectScopes.get(project) === mcpWorkspaceGeneration
-      });
-    } catch (error) {
-      fail(error);
-    }
-  });
-  entry.promise = promise;
-  return promise;
+    return { entry, reused: false };
+  } catch (error) {
+    closeMcpConnection(entry, error);
+    emitMcpTerminal(project, 'failed', String(error?.message || error), sessionId);
+    throw error;
+  }
 }
 
 function appendMcpCommandOutput(chunks, data, currentBytes) {
@@ -4457,9 +4445,9 @@ async function executeManagedMcpSshCommand(project, command, timeoutMs, { onOutp
     await mainWindowLoadPromise;
   }
   requireAccess(mcpProjectScopes.get(project) === mcpWorkspaceGeneration, 'The active workspace changed.');
-  const { connection, reused, terminalSessionId, entry, terminalEntry } = await managedMcpSshConnection(project);
+  const { entry, reused } = await managedMcpSshConnection(project);
   requireAccess(mcpProjectScopes.get(project) === mcpWorkspaceGeneration, 'The active workspace changed.');
-  const sessionId = `mcp-${Date.now()}-${crypto.randomUUID()}`;
+  const { connection, sessionId } = entry;
   let mirrorEndedWithCarriageReturn = false;
   const mirror = (type, payload) => {
     // Exec output has no PTY to translate LF into terminal CRLF; preserve CR across chunks.
@@ -4471,9 +4459,12 @@ async function executeManagedMcpSshCommand(project, command, timeoutMs, { onOutp
       });
       mirrorEndedWithCarriageReturn = text.endsWith('\r');
     }
-    if (terminalSessionId) emitTerminal(terminalSessionId, type, payload);
-    else emitMcpTerminal(project, type, payload, sessionId);
+    emitMcpTerminal(project, type, payload, sessionId);
   };
+  if (entry.closed) {
+    mirror('failed', 'MCP SSH connection closed.');
+    throw new Error('MCP SSH connection closed.');
+  }
   mirror('started', { command, reusedConnection: reused });
   mirror('log', `\r\n\x1b[36m[MCP Agent]\x1b[0m $ ${command}\r\n`);
 
@@ -4489,36 +4480,36 @@ async function executeManagedMcpSshCommand(project, command, timeoutMs, { onOutp
       settled = true;
       clearTimeout(timer);
       releaseMcpConnectionEntry(entry);
-      if (terminalEntry) terminalEntry.mcpBusy = Math.max(0, Number(terminalEntry.mcpBusy || 0) - 1);
       if (error) {
-        if (terminalSessionId) {
-          mirror('error', `\r\n\x1b[31m[MCP Agent]\x1b[0m ${String(error?.message || error)}\r\n`);
-        } else {
-          mirror('failed', String(error?.message || error));
-        }
+        mirror('failed', String(error?.message || error));
         reject(error);
       } else {
-        mirror('completed', { exitCode: result.exit_code, signal: result.signal });
         mirror('log', `\r\n\x1b[36m[MCP Agent]\x1b[0m command finished with exit code ${result.exit_code ?? 'unknown'}.\r\n`);
+        mirror('completed', { exitCode: result.exit_code, signal: result.signal });
         resolve(result);
       }
     };
-    const timer = setTimeout(() => {
+    entry.cancel = error => {
+      finish(error);
       stream?.close?.();
-      finish(new Error(`SSH command timed out after ${timeoutMs} ms.`));
+    };
+    const timer = setTimeout(() => {
+      closeMcpConnection(entry, new Error(`SSH command timed out after ${timeoutMs} ms.`));
     }, timeoutMs);
 
-    connection.exec(command, (error, channel) => {
+    const onChannel = (error, channel) => {
       if (error) return finish(error);
       if (settled) { channel.close(); return; }
       stream = channel;
       channel.on('data', (data) => {
+        if (settled) return;
         const text = data.toString();
         stdoutBytes = appendMcpCommandOutput(stdout, data, stdoutBytes);
         mirror('log', text);
         onOutput?.('stdout', text);
       });
       channel.stderr?.on('data', (data) => {
+        if (settled) return;
         const text = data.toString();
         stderrBytes = appendMcpCommandOutput(stderr, data, stderrBytes);
         mirror('error', text);
@@ -4535,7 +4526,9 @@ async function executeManagedMcpSshCommand(project, command, timeoutMs, { onOutp
         live_session_id: sessionId
       }));
       channel.on('error', finish);
-    });
+    };
+    try { connection.exec(command, onChannel); }
+    catch (error) { closeMcpConnection(entry, error); }
   });
 }
 
@@ -5069,10 +5062,12 @@ function ftpSessionOrThrow(sessionId) {
 }
 
 async function connectPlainFtp(project, sessionId) {
-  const validationError = validateConnectionProject({ ...project, ssh: {} });
+  const endpoint = { ...project.ftp, host: project.ftp?.host || project.ssh?.host };
+  const validationError = validateConnectionProject({ ...project, ftp: endpoint, ssh: {} });
   if (validationError) throw new Error(validationError);
+  if (!endpoint.password || endpoint.authType === 'key') throw new Error('Plain FTP requires password authentication.');
   const ftp = new FtpClient(20000);
-  const config = toFtpConnectionConfig(project, 'ftp');
+  const config = toFtpConnectionConfig({ ...project, ftp: endpoint }, 'ftp');
   const session = { ftp, sftp: null, connection: null, networkAccess: null };
   activeFtpSessions.set(sessionId, session);
   try {
@@ -5139,6 +5134,7 @@ function connectSftp(project, sessionId) {
 }
 
 function connectFtp(project, sessionId, protocol = 'auto') {
+  if (!['auto', 'ftp', 'sftp'].includes(protocol)) throw new Error('Unknown file transfer protocol.');
   const usePlainFtp = protocol === 'ftp' || (protocol === 'auto' && !projectHasSshDetails(project) && isPlainFtpPort(project?.ftp?.port));
   return usePlainFtp
     ? connectPlainFtp(project, sessionId)
@@ -5661,6 +5657,7 @@ function stopTerminal(sessionId) {
 
 function emergencyStop() {
   desktopStartGeneration++;
+  stopMcpSshSessions();
   for (const sessionId of [...activeTerminals.keys()]) {
     stopTerminal(sessionId);
   }
@@ -5729,13 +5726,6 @@ app.on('before-quit', () => {
   vncSessionManager?.closeAll().catch(() => {});
   releaseAllVncNetworkSessions().catch(() => {});
   releaseAllWindowsVpnProfiles().catch(() => {});
-  for (const entries of mcpSshConnections.values()) {
-    for (const entry of entries) {
-      clearTimeout(entry.idleTimer);
-      entry.connection?.end();
-    }
-  }
-  mcpSshConnections.clear();
   if (tray && !tray.isDestroyed()) tray.destroy();
   tray = null;
   if (mcpServer) mcpServer.stop().catch(() => {});
@@ -6131,6 +6121,8 @@ ipcMain.handle('mcp-integration:connect-client', async (_event, clientId) => con
 ipcMain.handle('mcp-integration:disconnect-client', async (_event, clientId) => disconnectMcpClientIntegration(clientId));
 ipcMain.handle('mcp-integration:connect-all', async () => connectAllMcpClientsIntegration());
 ipcMain.handle('mcp-integration:disconnect', async () => disconnectMcpIntegration());
+ipcMain.handle('mcp-integration:cancel-command', (_event, id) =>
+  typeof id === 'string' && id.startsWith('mcp-') && stopMcpSshSessions(id));
 ipcMain.handle('auth:updateProfile', async (_event, { uid, firstName, lastName } = {}) => {
   firstName = String(firstName || '').trim();
   lastName = String(lastName || '').trim();

@@ -30,6 +30,7 @@ function transportInput(action, input) {
   // Never accept or transmit a project configuration when opening a connection.
   const { sessionId, project, sshUserId, ftpUserId, cols, rows } = input;
   return { sessionId, project: { id: project?.id }, sshUserId: sshUserId || project?.ssh?.defaultUserId,
+    ...(action === 'ftp:connect' && ['ftp', 'sftp'].includes(input.protocol) ? { protocol: input.protocol } : {}),
     ftpUserId, cols: size(cols || 80), rows: size(rows || 24) };
 }
 const size = value => Math.min(2000, Math.max(1, Math.trunc(Number(value)) || 1));

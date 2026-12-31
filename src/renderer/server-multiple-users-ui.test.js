@@ -175,7 +175,9 @@ test('wires the responsive SSH user editor and validation controls', async () =>
   assert.match(renderer, /function validateModalSshUsers\(\)/);
   assert.match(renderer, /Each SSH user must have a unique username/);
   assert.match(renderer, /state\.modalDraft\.ssh\.defaultUserId = user\.id/);
-  assert.match(renderer, /function promptForTerminalUser\(project, terminalSession\)/);
+  assert.match(renderer, /function promptForTerminalUser\(project, terminalSession,/);
+  assert.doesNotMatch(html, /id="terminalUserSelect"/);
+  assert.match(renderer, /type="radio" name="terminal-user"/);
   assert.match(renderer, /if \(users\.length <= 1\) return Promise\.resolve\(users\[0\] \|\| null\)/);
   assert.match(renderer, /terminalSession\.sshUserId = selectedUser\.id/);
   assert.match(renderer, /function terminalConnectionProject\(project, selectedUser\)[\s\S]*?users: userId \? \[user\] : \[\],[\s\S]*?defaultUserId: userId/);

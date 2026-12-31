@@ -8,9 +8,16 @@ async function exercise() {
   const { Backend } = await import('../../node_modules/@devolutions/iron-remote-desktop-rdp/iron-remote-desktop-rdp.js');
   await prepareIronRdpClient();
   document.hasFocus = () => true;
-  const canvas = document.createElement('canvas');
-  document.querySelector('#remote').append(canvas);
-  canvas.tabIndex = 0;
+  document.body.classList.add('project-view-active');
+  for (const node of document.querySelectorAll('#startupLoader, #setupModal, #toast, #dashboardView, #serversView, #sshWorkspace, #vncCanvas, .project-tabs')) {
+    node.classList.add('hidden');
+  }
+  for (const node of document.querySelectorAll('.app-shell, #projectView, #rdpWorkspace, #rdpCanvas')) {
+    node.classList.remove('hidden');
+  }
+  document.querySelector('#projectView').classList.add('windows-project', 'terminal-connected');
+  document.querySelector('#rdpWorkspace').classList.add('rdp-connected');
+  const canvas = document.querySelector('#rdpCanvas');
   const sent = [], errors = [], clipboard = [], native = [];
   let exit = 0;
   window.deployerx = {
@@ -38,7 +45,28 @@ async function exercise() {
   };
   client.attachInput();
   client.focus();
-  const visible = document.querySelector('.vnc-file-controls button').getClientRects().length > 0;
+  const panel = document.querySelector('.vnc-files-panel');
+  for (const fullscreen of [false, true]) {
+    document.querySelector('.app-shell').classList.toggle('rdp-fullscreen', fullscreen);
+    const toolbar = fullscreen ? '.rdp-toolbar-actions' : '.header-actions';
+    const toggle = document.querySelector(toolbar + ' .desktop-files-action');
+    const rect = toggle.getBoundingClientRect();
+    if (toggle.textContent || !toggle.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) {
+      throw new Error('Expected a reachable keyboard icon in ' + toolbar);
+    }
+    const remote = canvas.getBoundingClientRect();
+    if (document.elementFromPoint(remote.right - 48, remote.top + 24) !== canvas) {
+      throw new Error('A button covers the remote window controls');
+    }
+    toggle.focus();
+    toggle.click();
+    if (!panel.getClientRects().length) throw new Error('Files & keys did not open');
+    panel.querySelector('[data-close]').click();
+    if (panel.getClientRects().length || document.activeElement !== canvas) {
+      throw new Error('Closing Files & keys should restore desktop focus');
+    }
+  }
+  document.querySelector('.app-shell').classList.remove('rdp-fullscreen');
   const press = (code, keys = {}) => {
     for (const type of ['keydown', 'keyup']) canvas.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, code, ...keys }));
   };
@@ -76,18 +104,18 @@ async function exercise() {
   await client.pastePending;
   const late = sent.splice(0);
   client.disconnect();
-  return { shortcuts, pastes, dropPaste, clipboard, served, offered, exit, errors, late, native, visible,
-    removed: !document.querySelector('.vnc-file-controls') };
+  return { shortcuts, pastes, dropPaste, clipboard, served, offered, exit, errors, late, native,
+    removed: !document.querySelector('.desktop-files-action, .vnc-files-panel') };
 }
 
 app.whenReady().then(async () => {
   let window;
   try {
-    window = new BrowserWindow({ show: false, webPreferences: { offscreen: true, backgroundThrottling: false } });
-    await window.loadFile(path.join(__dirname, 'vnc-input-files.fixture.html'));
+    window = new BrowserWindow({ show: false, width: 1024, height: 720, webPreferences: { offscreen: true, backgroundThrottling: false } });
+    await window.loadFile(path.join(__dirname, 'index.html'));
     const result = await window.webContents.executeJavaScript('(' + exercise.toString() + ')()');
     assert.deepEqual(result.errors, []);
-    assert.equal(result.visible && result.removed, true);
+    assert.equal(result.removed, true);
     assert.equal(result.exit, 1);
     assert.deepEqual(result.shortcuts, [1,-1,29,56,0xe053,-0xe053,-56,-29,0xe05b,19,-19,-0xe05b]);
     assert.deepEqual(result.pastes, [29,47,-47,-29,29,42,47,-47,-42,-29,42,0xe052,-0xe052,-42]);

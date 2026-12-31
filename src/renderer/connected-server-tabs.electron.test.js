@@ -5,6 +5,8 @@ if (process.type === 'renderer') {
   const uploads = [];
   const deleted = [];
   let terminalEvent;
+  let mcpEvent;
+  const stoppedMcp = [];
   let rdpEvent, vncEvent;
   let vncStartError;
   let finishFtp;
@@ -12,6 +14,10 @@ if (process.type === 'renderer') {
     getSetup: async () => ({ setupComplete: true, mode: 'offline' }),
     listProjects: async () => ({ projects: [] }),
     onTerminalEvent: (callback) => { terminalEvent = callback; },
+    onMcpTerminalEvent: callback => { mcpEvent = callback; },
+    emitMcp: (type, sessionId, payload) => mcpEvent({ projectId: 'api', projectName: 'API gateway', type, sessionId, payload }),
+    stopMcpSession: async id => { stoppedMcp.push(id); },
+    stoppedMcp: () => stoppedMcp,
     startTerminal: async ({ sessionId }) => ({ sessionId }),
     emitTerminal: (type, sessionId, payload) => terminalEvent({ type, sessionId, payload }),
     stopTerminal: async (sessionId) => {
@@ -104,6 +110,7 @@ if (process.type === 'renderer') {
       await capture('ssh-disconnected');
       await run(checkConnected);
       await capture('ssh-connected');
+      await run(checkMcpTabs);
       await run(checkServerEdit);
       await capture('edit-server');
       await run(checkDelete);
@@ -232,7 +239,14 @@ async function checkNavigation() {
   checkSingleWorkspace();
   const api = els.projectGrid.querySelector('[data-host-id="api"]');
   check(api.querySelector('[data-host-action="favorite"][aria-pressed="true"]')?.offsetWidth, 'Connected favorite retains its star');
-  check(api.closest('.hostPinned'), 'Connected favorite appears in the first section');
+  const production = api.closest('.hostGroup');
+  check(production.querySelector('.groupHeading .ellipsis').textContent === 'Production' &&
+    production.querySelector('.count').textContent === '2', 'Connected favorite counts toward its original folder');
+  const sort = document.getElementById('hostSort');
+  sort.click();
+  check(els.projectGrid.querySelector('[data-host-id="api"]').closest('.hostGroup').querySelector('.card').dataset.hostId === 'worker',
+    'Descending name sort applies within each folder');
+  sort.click();
   els.projectGrid.querySelector('[data-host-group="Production"]').click();
   check(els.projectGrid.querySelector('[data-host-id="api"] .sessionPick')?.offsetWidth, 'Original group shows the connected host and its terminals');
   els.projectGrid.querySelector('[data-host-scope="all"]').click();
@@ -386,7 +400,11 @@ async function checkMonitor() {
 
 async function checkDisconnected() {
   await openProject('staging');
-  await closeTerminalTab(getTerminalSession().tabId);
+  els.terminalTabs.querySelector('[data-terminal-tab-close]').click();
+  await settle();
+  check(state.currentView === 'servers' && els.serversView.offsetWidth && !els.projectView.offsetWidth,
+    'Closing the last disconnected terminal returns to Hosts');
+  await openProject('staging');
   await settle();
   window.directoryVisible = () => Boolean(document.getElementById('directoryRail').offsetWidth);
   check(!directoryVisible() && !els.directoryRailToggle.offsetWidth, 'Before SSH the terminal gets the full width');
@@ -421,6 +439,72 @@ async function checkConnected() {
   els.directoryRailToggle.click();
   await window.deployerx.emitTerminal('log', second, 'ls\r\napps  backups  logs  releases  README.md\r\ndeploy@api:~$ ');
   await settle();
+}
+
+async function checkMcpTabs() {
+  const api = window.deployerx;
+  const shell = getTerminalSession();
+  const other = getTerminalSessionById(first);
+  const originalOutput = shell.output;
+  const otherOutput = other.output;
+  const originalTerminal = terminal;
+  const stopped = api.stopped().length;
+  const originalInput = shell.commandBuffer;
+  shell.commandBuffer = 'my unfinished input';
+  terminal.focus();
+  const focus = document.activeElement;
+  const open = id => {
+    api.emitMcp('connecting', id, { username: 'deploy' });
+    api.emitMcp('started', id, {});
+  };
+  open('mcp-a');
+  open('mcp-b');
+  api.emitMcp('log', 'mcp-a', 'first agent output');
+  api.emitMcp('error', 'mcp-b', 'second agent error');
+  await settle();
+  const [a, b] = getTerminalTabs().filter(tab => tab.readOnly);
+  check(a.label === 'MCP Agent' && b.label === 'MCP Agent 2', 'Concurrent MCP commands have distinct tabs');
+  check(getTerminalSession() === shell && originalTerminal === terminal && document.activeElement === focus,
+    'Background MCP activity preserves the interactive shell and keyboard focus');
+  check(shell.output === originalOutput && other.output === otherOutput && state.activeTerminalSessionId === second &&
+    shell.commandBuffer === 'my unfinished input' && dashboardStats().counts.MCP === 1,
+    'Neither interactive terminal receives agent data');
+  check(a.output.includes('first agent output') && !a.output.includes('second agent error') &&
+    b.output.includes('second agent error') && !b.output.includes('first agent output'), 'Agent output is isolated');
+  els.terminalTabs.querySelector('[data-terminal-tab-select="' + a.tabId + '"]').click();
+  await settle();
+  check(getTerminalSession() === a && terminal !== originalTerminal && terminal.options.disableStdin &&
+    !state.activeTerminalSessionId && !state.terminalConnected && !directoryVisible(), 'Agent has a dedicated read-only pane');
+  check(!els.projectView.classList.contains('terminal-needs-connect') && els.connectTerminalButton.disabled,
+    'Agent output stays accessible without an interactive SSH connect overlay');
+  api.emitMcp('completed', 'mcp-a', { exitCode: 0 });
+  check(!a.mcpSessionId && b.mcpSessionId === 'mcp-b' && !els.projectView.classList.contains('terminal-needs-connect'),
+    'Finished output remains visible while other commands run');
+  open('mcp-c');
+  api.emitMcp('log', 'mcp-a', 'late data');
+  check(a.mcpSessionId === 'mcp-c' && !a.output.includes('late data') && a.output.includes('first agent output'),
+    'Sequential commands reuse the transcript and ignore stale output');
+  const staleClose = closeTerminalTab(a.tabId);
+  api.emitMcp('completed', 'mcp-c', { exitCode: 0 });
+  open('mcp-d');
+  els.confirmModalConfirmButton.click();
+  await staleClose;
+  check(getTerminalTabs().includes(a) && a.mcpSessionId === 'mcp-d' && !api.stoppedMcp().length,
+    'A stale confirmation cannot close a newer agent command');
+  activateTerminalTab(shell.tabId);
+  const closing = closeTerminalTab(b.tabId);
+  els.confirmModalConfirmButton.click();
+  await closing;
+  api.emitMcp('failed', 'mcp-b', 'Stopped');
+  api.emitMcp('completed', 'mcp-d', { exitCode: 0 });
+  await closeTerminalTab(a.tabId);
+  await settle();
+  check(api.stoppedMcp().join() === 'mcp-b' && api.stopped().length === stopped && getTerminalTabs().length === 2,
+    'Only the running MCP command is stopped and late events do not recreate its tab');
+  check(getTerminalSession() === shell && shell.connected && other.connected && terminal === originalTerminal &&
+    shell.commandBuffer === 'my unfinished input',
+    'Both interactive shells survive closing agent tabs');
+  shell.commandBuffer = originalInput;
 }
 
 async function checkServerEdit() {
@@ -553,7 +637,8 @@ async function checkTerminalMenu() {
   openMenu(original)[3].click();
   els.confirmModalConfirmButton.click();
   await settle();
-  check(!getTerminalSession().sessionId && getTerminalSession() !== original, 'Closing the last tab restores the empty terminal');
+  check(!getTerminalSession() && state.currentView === 'servers' && els.serversView.offsetWidth,
+    'Closing the last tab without any file connections returns to Hosts without creating a terminal');
 }
 
 async function checkDesktopProgress() {
@@ -655,8 +740,7 @@ async function checkHostPicker() {
     { id: 'lab', name: 'Lab', serverType: 'vnc', vnc: { host: 'lab.example.test' } }
   ].map(normalizeProject);
   renderProjects();
-  const filesButton = document.getElementById('sftpButton');
-  check(filesButton.previousElementSibling === els.serversButton && plus.previousElementSibling === filesButton && plus.offsetWidth, 'First connection is available beside Hosts and SFTP');
+  check(!document.getElementById('sftpButton') && plus.previousElementSibling === els.serversButton && plus.offsetWidth, 'First connection is available beside Hosts');
   open();
   check(row('api') && !row('db') && els.hostPickerNew.offsetWidth, 'Initial menu shows favorites and New host');
   type('unknown');
@@ -677,8 +761,12 @@ async function checkHostPicker() {
   open(' API-Prod ');
   row('api').querySelector('.host-picker-action').click();
   await settle();
+  check(!state.activeTerminalSessionId && !state.terminalUserPrompt && els.connectTerminalButton.offsetWidth, 'Host picker opens the terminal without starting SSH');
+  els.connectTerminalButton.click();
+  els.terminalUserPromptConnectButton.click();
+  await settle();
   const sessionId = state.activeTerminalSessionId;
-  check(sessionId && state.activeProject.id === 'api' && !picker.matches(':popover-open'), 'Connect starts SSH directly');
+  check(sessionId && state.activeProject.id === 'api' && !picker.matches(':popover-open'), 'Confirming the account starts SSH');
   open('api');
   check(row('api').disabled, 'A pending shell cannot be started twice');
   await window.deployerx.emitTerminal('connected', sessionId);
@@ -688,7 +776,9 @@ async function checkHostPicker() {
   type('reader');
   key('Enter');
   await settle();
-  check(state.terminalUserPrompt?.projectId === 'db', 'Multiple saved users still prompt for an account');
+  check(!state.terminalUserPrompt && state.activeProject.id === 'db', 'No account prompt until the user clicks Connect');
+  els.connectTerminalButton.click();
+  check(state.terminalUserPrompt?.projectId === 'db' && els.terminalUserPromptList.querySelectorAll('input[type="radio"]').length > 1, 'Multiple saved users use radio buttons');
   els.terminalUserPromptCancelButton.click();
   open('files.example.test');
   check(row('files') && !results.querySelector('test'), 'Server names are plain text');

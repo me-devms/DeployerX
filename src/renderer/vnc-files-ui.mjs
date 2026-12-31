@@ -1,14 +1,10 @@
 import { readDrop } from './desktop-drop.mjs';
-import { addDesktopControls, dragSelection } from './desktop-controls.mjs';
+import { addDesktopControls, attachDesktopFileActions, dragSelection } from './desktop-controls.mjs';
 import { remoteChild } from './vnc-file-transfer.mjs';
 
 export function attachVncFiles(client) {
   const api = window.deployerx;
   const transfer = client.rfb?.fileTransfer;
-  const controls = document.createElement('div');
-  controls.className = 'vnc-file-controls';
-  controls.innerHTML = '<button type="button" class="button outline compact" aria-expanded="false">Files & keys</button>';
-  const toggle = controls.firstElementChild;
   const panel = document.createElement('section');
   panel.className = 'vnc-files-panel hidden';
   panel.setAttribute('aria-label', 'VNC files and keyboard');
@@ -31,7 +27,7 @@ export function attachVncFiles(client) {
     <p data-role="status" role="status" aria-live="polite"></p>
     <button type="button" class="button outline compact" data-action="cancel" hidden>Cancel transfer</button>`;
   addDesktopControls(panel, client);
-  client.target.parentElement.append(controls, panel);
+  client.target.parentElement.append(panel);
   const find = (role) => panel.querySelector(`[data-role="${role}"]`);
   const action = (name) => panel.querySelector(`[data-action="${name}"]`);
   const folder = find('path');
@@ -51,7 +47,7 @@ export function attachVncFiles(client) {
   let visible = true;
   let panelOpen = false;
   const updateVisibility = () => {
-    controls.classList.toggle('hidden', !visible);
+    controls.setVisible(visible);
     panel.classList.toggle('hidden', !visible || !panelOpen);
   };
   const supported = client.allowFiles && Boolean(transfer?.supported);
@@ -70,7 +66,7 @@ export function attachVncFiles(client) {
   const open = () => {
     panelOpen = true;
     updateVisibility();
-    toggle.setAttribute('aria-expanded', 'true');
+    controls.setExpanded(true);
     if (visible && supported) folder.focus({ preventScroll: true });
   };
   const report = (error) => {
@@ -278,8 +274,12 @@ export function attachVncFiles(client) {
       if (!disposed) setBusy(false);
     }
   }
-  toggle.onclick = () => { if (panel.classList.contains('hidden')) { open(); if (supported && !find('list').children.length) browse(currentPath); } else action('close').click(); };
-  action('close').onclick = () => { panelOpen = false; updateVisibility(); toggle.setAttribute('aria-expanded', 'false'); client.focus(); };
+  const controls = attachDesktopFileActions(() => {
+    if (panelOpen) return action('close').click();
+    open();
+    if (supported && !find('list').children.length) browse(currentPath);
+  });
+  action('close').onclick = () => { panelOpen = false; updateVisibility(); controls.setExpanded(false); client.focus(); };
   action('browse').onclick = () => browse();
   action('up').onclick = () => browse(currentPath.slice(0, currentPath.lastIndexOf('/')) || '/');
   action('upload').onclick = () => find('upload').click();
@@ -339,7 +339,7 @@ export function attachVncFiles(client) {
       disposed = true;
       discard();
       transfer?.cancel();
-      controls.remove();
+      controls.dispose();
       panel.remove();
       removeError?.();
       client.target.removeEventListener('dragover', drag);

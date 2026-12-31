@@ -23,7 +23,7 @@ async function prepareHeader(name) {
 }
 function measurementScript(name) {
   return `(() => {
-    const ids = ['workspaceSearch', 'themeToggle', 'topUpdateButton', 'topWorkspaceSwitcher', 'topNotificationsButton', 'topProfileButton', 'serversButton', 'sftpButton'];
+    const ids = ['workspaceSearch', 'themeToggle', 'topUpdateButton', 'topWorkspaceSwitcher', 'topNotificationsButton', 'topProfileButton', 'serversButton'];
     const controls = ids.map((id) => document.getElementById(id)).filter(Boolean);
     const rects = controls.map((element) => element.getBoundingClientRect());
     const overlaps = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1

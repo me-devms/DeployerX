@@ -38,7 +38,7 @@ test('keeps SSH shells isolated by tab and starts every terminal at the authenti
   assert.equal(source.includes('await window.deployerx.stopTerminal(session.sessionId)'), true, 'closing a tab stops only its own shell');
   assert.equal(source.includes('if (!isVisibleTerminalSession(terminalSession)) return;'), true, 'background connections cannot steal focus');
   assert.equal(source.includes("document.body.classList.toggle('project-view-active', isProject)"), true, 'project view locks document scrolling');
-  assert.match(source, /els\.connectTerminalButton\.addEventListener\('click', \(\) => \{\s+connectTerminal\(\)\.catch\(\(error\) => showAlert\(error\.message \|\| 'Could not connect SSH\.'\)\);\s+\}\);/, 'connect button must call connectTerminal without passing the click event as the project');
+  assert.match(source, /els\.connectTerminalButton\.addEventListener\('click', \(\) => \{\s+connectTerminal\(state\.activeProject, getTerminalSession\(\), \{ confirmSingle: true \}\)/, 'center Connect prompts for the active terminal account without passing the click event as the project');
 });
 
 test('restores terminal rendering and keyboard focus after navigation', async () => {
