@@ -27,12 +27,12 @@
   };
 
   const releaseFallback = {
-    tag: 'v0.2.15',
-    releaseDate: '2026-12-31T07:52:34Z',
-    page: 'https://github.com/me-devms/DeployerX/releases/tag/v0.2.15',
-    body: "## What's new in v0.2.15\n\n- Search Hosts by name, address or group. Expand and collapse groups, and clear the search to restore your previous view.\n- Open a host first, then choose **Connect SSH** and select an account using radio buttons. To browse files without opening an SSH shell, use the folder button and choose **SFTP** or **FTP**.\n- Keep file connections and terminals in separate tabs for each server. Closing the last terminal keeps file transfers running. Use **+** to open another terminal, or close the last connection to return to Hosts.\n- Use the compact title bar and access **Files & keys** in windowed and full-screen remote desktops.\n- Follow MCP commands in separate read-only terminal tabs without interrupting your interactive shell.\n- Windows Setup now closes background copies of DeployerX during an upgrade and relaunches the installed version.\n\n## Upgrading\n\nFinish active commands and transfers before installing. In Windows Setup editions, choose **Update Now** beside Search or in Notifications, then **Install Now**. For Windows Portable, macOS and Linux, download the matching package below.",
+    tag: 'v0.2.16',
+    releaseDate: '2027-01-02',
+    page: 'https://github.com/me-devms/DeployerX/releases/tag/v0.2.16',
+    body: "## What's new in v0.2.16\n\n- Open a host and choose **SSH Terminal**, **SFTP**, or **FTP**. You can transfer files without starting a shell. The available options depend on your host settings and permissions.\n- Keep the host tab open after a connection drops. Reconnect from the same tab or close an idle host without a disconnect prompt.\n- Check the host group and login address in the terminal footer. The Files panel now reuses directory rows when you search, sort, or upload files.\n- Review MCP commands in a read-only tab that stays open between runs. An idle tab no longer counts as a live connection.\n- See one **MCP connected** alert per host for new command, file, and metrics connections. After a minute without a new connection, the next one marks the alert unread again. Successful manual connections stay in recent activity, and failed attempts still trigger alerts.\n\n## Upgrading\n\nFinish active commands and transfers before installing. If you installed DeployerX with Windows Setup, choose **Update Now** beside Search or in Notifications, then **Install Now**. For Windows Portable, macOS, and Linux, choose the matching package on [GitHub Releases](https://github.com/me-devms/DeployerX/releases/tag/v0.2.16).",
     assets: Object.fromEntries(Object.entries(releaseAssets).map(([key, { suffix }]) => [
-      key, { url: `https://github.com/me-devms/DeployerX/releases/download/v0.2.15/DeployerX-0.2.15-${suffix}` }
+      key, { url: `https://github.com/me-devms/DeployerX/releases/download/v0.2.16/DeployerX-0.2.16-${suffix}` }
     ]))
   };
 

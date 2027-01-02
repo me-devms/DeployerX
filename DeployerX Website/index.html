@@ -14,17 +14,18 @@
     <meta name="twitter:card" content="summary_large_image">
     <title>DeployerX – SSH, SFTP and remote desktops</title>
     <link rel="icon" type="image/png" href="assets/deployerx-logo.png">
-    <link rel="stylesheet" href="css/tokens.css?v=0.2.15">
-    <link rel="stylesheet" href="css/base.css?v=0.2.15">
-    <link rel="stylesheet" href="css/components.css?v=0.2.15">
-    <link rel="stylesheet" href="css/responsive.css?v=0.2.15">
+    <link rel="stylesheet" href="css/tokens.css?v=0.2.16">
+    <link rel="stylesheet" href="css/base.css?v=0.2.16">
+    <link rel="stylesheet" href="css/components.css?v=0.2.16">
+    <link rel="stylesheet" href="css/responsive.css?v=0.2.16">
     <script>document.documentElement.className = document.documentElement.className.replace('no-js', 'js');</script>
-    <script src="js/main.js?v=0.2.15" defer></script>
+    <script src="js/main.js?v=0.2.16" defer></script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "DeployerX",
+        "softwareVersion": "0.2.16",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Windows 10, Windows 11, macOS, Linux",
         "description": "A local-first workspace for SSH, SFTP, real-time monitoring, and remote server administration.",
@@ -120,7 +121,7 @@
           <div class="hero-copy">
             <a class="release-pill" href="#release-notes-dialog" data-release-notes-trigger>
               <span class="live-dot"></span>
-              <span><span data-latest-version>v0.2.15</span> available</span>
+              <span><span data-latest-version>v0.2.16</span> available</span>
               <strong>See what's new</strong>
               <svg><use href="#icon-arrow"></use></svg>
             </a>
@@ -130,7 +131,7 @@
             <div class="hero-actions">
               <button class="button button-primary" type="button" data-download-trigger>
                 <svg><use href="#icon-download"></use></svg>
-                <span>Download <span data-latest-version>v0.2.15</span></span>
+                <span>Download <span data-latest-version>v0.2.16</span></span>
               </button>
               <a class="button button-secondary" href="https://github.com/me-devms/DeployerX" target="_blank" rel="noreferrer">
                 <svg><use href="#icon-github"></use></svg>
@@ -200,7 +201,7 @@
           <div class="workflow-layout">
             <ol class="workflow-steps">
               <li class="reveal" data-reveal><span>01</span><div><h3>Save a host</h3><p>Choose Continue locally, then open Hosts and select + and New host. Enter the address and sign-in details.</p></div></li>
-              <li class="reveal" data-reveal><span>02</span><div><h3>Start a session</h3><p>Select Connect for an SSH terminal or a remote desktop. Open another host to work in a second tab.</p></div></li>
+              <li class="reveal" data-reveal><span>02</span><div><h3>Start a session</h3><p>Select Connect, then choose SSH Terminal, SFTP or FTP. For a remote desktop, Connect starts the desktop session.</p></div></li>
               <li class="reveal" data-reveal><span>03</span><div><h3>Check the server</h3><p>Run a saved command, inspect live metrics or open SFTP to move files. Return to a connected host with Resume.</p></div></li>
             </ol>
             <div class="workflow-console reveal" data-reveal aria-label="DeployerX operation flow illustration">
@@ -375,13 +376,13 @@ npm start</code></pre>
             <p>Read the latest changes and upgrade instructions before you restart.</p>
           </div>
           <article class="release-entry reveal" data-reveal>
-            <header><div><strong>v0.2.15</strong><span>Latest release</span></div><time datetime="2026-12-31">December 31, 2026</time></header>
+            <header><div><strong>v0.2.16</strong><span>Latest release</span></div><time datetime="2027-01-02">January 2, 2027</time></header>
             <div class="release-content">
-              <div><span class="change-label added">Added</span><ul><li>Open FTP and SFTP in separate tabs and keep transfers running after closing the last SSH terminal.</li></ul></div>
-              <div><span class="change-label improved">Improved</span><ul><li>Search grouped hosts, choose an SSH account and follow MCP commands in read-only tabs.</li></ul></div>
-              <div><span class="change-label improved">Updates</span><ul><li>Windows Setup closes background copies of the app and relaunches DeployerX after the upgrade.</li></ul></div>
+              <div><span class="change-label added">Added</span><ul><li>Choose SSH Terminal, SFTP or FTP when you open a host. Transfer files without starting a shell.</li></ul></div>
+              <div><span class="change-label improved">Improved</span><ul><li>Reconnect in the same host tab after a dropped connection. Check the group and login address in the terminal footer.</li></ul></div>
+              <div><span class="change-label improved">Alerts</span><ul><li>Review MCP connections in one alert per host. Successful manual connections appear in recent activity.</li></ul></div>
             </div>
-            <footer><a href="https://github.com/me-devms/DeployerX/releases/tag/v0.2.15" data-release-notes-trigger data-latest-release-link>Read the complete release <svg><use href="#icon-arrow"></use></svg></a><a href="https://github.com/me-devms/DeployerX/releases" target="_blank" rel="noreferrer">All releases</a></footer>
+            <footer><a href="https://github.com/me-devms/DeployerX/releases/tag/v0.2.16" data-release-notes-trigger data-latest-release-link>Read the complete release <svg><use href="#icon-arrow"></use></svg></a><a href="https://github.com/me-devms/DeployerX/releases" target="_blank" rel="noreferrer">All releases</a></footer>
           </article>
         </div>
       </section>
@@ -438,7 +439,7 @@ npm start</code></pre>
           </div>
           <div class="final-cta reveal" data-reveal>
             <div><p>READY WHEN YOU ARE</p><h2>Bring daily server operations into one workspace.</h2></div>
-            <div><button class="button button-primary" type="button" data-download-trigger><svg><use href="#icon-download"></use></svg>Download <span data-latest-version>v0.2.15</span></button><a class="button button-secondary" href="https://github.com/me-devms/DeployerX" target="_blank" rel="noreferrer"><svg><use href="#icon-github"></use></svg>View on GitHub</a></div>
+            <div><button class="button button-primary" type="button" data-download-trigger><svg><use href="#icon-download"></use></svg>Download <span data-latest-version>v0.2.16</span></button><a class="button button-secondary" href="https://github.com/me-devms/DeployerX" target="_blank" rel="noreferrer"><svg><use href="#icon-github"></use></svg>View on GitHub</a></div>
           </div>
         </div>
       </section>
@@ -456,22 +457,22 @@ npm start</code></pre>
           </button>
         </header>
         <div class="download-dialog-intro">
-          <p class="section-kicker">Latest release <span></span> <strong data-latest-version>v0.2.15</strong></p>
+          <p class="section-kicker">Latest release <span></span> <strong data-latest-version>v0.2.16</strong></p>
           <h2 id="download-dialog-title">Download DeployerX</h2>
           <p>Choose your operating system.</p>
         </div>
         <div class="download-platforms">
-          <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.15/DeployerX-0.2.15-Setup-x64.exe" data-release-asset="windows">
+          <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.16/DeployerX-0.2.16-Setup-x64.exe" data-release-asset="windows">
             <span class="download-option-icon platform-windows"><svg><use href="#icon-windows"></use></svg></span>
             <span class="download-option-copy"><strong>Windows</strong><em>Setup · x64</em></span>
             <svg class="download-option-arrow"><use href="#icon-download"></use></svg>
           </a>
-          <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.15/DeployerX-0.2.15-arm64.dmg" data-release-asset="mac">
+          <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.16/DeployerX-0.2.16-arm64.dmg" data-release-asset="mac">
             <span class="download-option-icon platform-apple"><svg><use href="#icon-apple"></use></svg></span>
             <span class="download-option-copy"><strong>Mac</strong><em>DMG · Apple silicon</em></span>
             <svg class="download-option-arrow"><use href="#icon-download"></use></svg>
           </a>
-          <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.15/DeployerX-0.2.15-x86_64.AppImage" data-release-asset="linux">
+          <a class="download-option" href="https://github.com/me-devms/DeployerX/releases/download/v0.2.16/DeployerX-0.2.16-x86_64.AppImage" data-release-asset="linux">
             <span class="download-option-icon platform-linux"><svg><use href="#icon-linux"></use></svg></span>
             <span class="download-option-copy"><strong>Linux</strong><em>AppImage · x64</em></span>
             <svg class="download-option-arrow"><use href="#icon-download"></use></svg>
@@ -489,7 +490,7 @@ npm start</code></pre>
       <div class="release-dialog-shell">
         <header class="release-dialog-header">
           <div>
-            <p class="section-kicker">Release notes <span></span> <strong data-release-notes-version>v0.2.15</strong></p>
+            <p class="section-kicker">Release notes <span></span> <strong data-release-notes-version>v0.2.16</strong></p>
             <h2 id="release-notes-dialog-title" data-release-notes-title>What's new in DeployerX</h2>
             <p class="release-dialog-meta" data-release-notes-meta>Loading the latest release notes...</p>
           </div>
@@ -515,7 +516,7 @@ npm start</code></pre>
         <div><h2>Project</h2><a href="https://github.com/me-devms/DeployerX">GitHub</a><a href="https://github.com/me-devms/DeployerX/issues">Issues</a><a href="https://github.com/me-devms/DeployerX#contributing-and-attribution">Contributing</a></div>
         <div><h2>Reference</h2><a href="https://github.com/me-devms/DeployerX#accounts-and-sharing">Accounts and sharing</a><a href="https://github.com/me-devms/DeployerX/blob/master/THIRD_PARTY_NOTICES.md">Third-party notices</a><a href="#technology">Technology</a></div>
       </div>
-      <div class="shell footer-bottom"><p>Created and maintained by <a href="https://everythingx.in/" target="_blank" rel="noreferrer">EverythingX</a>.</p><p>&copy; <span id="current-year">2026</span> DeployerX</p></div>
+      <div class="shell footer-bottom"><p>Created and maintained by <a href="https://everythingx.in/" target="_blank" rel="noreferrer">EverythingX</a>.</p><p>&copy; <span id="current-year">2027</span> DeployerX</p></div>
     </footer>
     <div class="copy-status sr-only" role="status" aria-live="polite"></div>
   </body>
