@@ -257,6 +257,7 @@ function blankTerminalSession(projectId = '', { tabId = '', label = '', startupD
     sshUserId: '',
     sshUsername: '',
     sessionId: null,
+    connectInline: false,
     connected: false,
     connectionFailed: false,
     status: 'Not connected',
@@ -1416,9 +1417,12 @@ async function openNewTerminalTab(source = null, { confirmSingle = false } = {})
   const project = state.activeProject;
   const projectId = project?.id;
   if (!projectId || isRdpProject()) return;
+  cancelTerminalTabClick();
   const user = source?.sshUserId && project.ssh?.users?.find((item) => item.id === source.sshUserId);
   const session = createTerminalTabSession(projectId, { startupDirectory: user ? source.currentDirectory : '' });
   const tabs = getTerminalTabs(projectId) || (state.terminalSessions[projectId] = []);
+  // The tab and its footer show progress without covering the other open sessions.
+  session.connectInline = tabs.length > 0 || state.activeProjectTab === 'ftp';
   tabs.push(session);
   activateTerminalTab(session.tabId);
   if (state.activeProjectTab === 'ftp') setProjectTab('ssh');
@@ -4487,7 +4491,8 @@ function restoreTerminalInteraction({ focus = true } = {}) {
     fitTerminal();
     terminal.refresh(0, Math.max(0, terminal.rows - 1));
     resizeActiveTerminal();
-    if (focus && state.terminalConnected && !isWorkspaceOverlayOpen() &&
+    const acceptsInput = state.terminalConnected || (state.activeTerminalSessionId && getTerminalSession()?.connectInline);
+    if (focus && acceptsInput && !isWorkspaceOverlayOpen() &&
         !document.activeElement.closest('#terminalFinder, [data-terminal-tab-rename-input]')) terminal.focus();
   });
 }
@@ -9976,8 +9981,8 @@ async function ensureTerminal(terminalSession, project) {
   if (isVisibleTerminalSession(terminalSession)) {
     state.activeTerminalSessionId = sessionId;
     state.pendingTerminalInput = terminalSession.pendingInput;
-    renderVisibleTerminalSession(terminalSession);
     updateTerminalStatus('Connecting...', false);
+    if (terminalSession.connectInline) restoreTerminalInteraction();
   } else {
     renderTerminalTabs(project.id);
     renderProjects();
@@ -10007,13 +10012,8 @@ async function ensureTerminal(terminalSession, project) {
   if (nextSessionId !== sessionId) {
     removeTerminalSessionRegistration(sessionId);
     state.terminalSessionProjectIds[nextSessionId] = project.id;
-  }
-  terminalSession.sessionId = nextSessionId;
-  if (isVisibleTerminalSession(terminalSession)) {
-    state.activeTerminalSessionId = nextSessionId;
-    if (!terminalSession.connected) updateTerminalStatus('Connecting...', false);
-  } else {
-    renderTerminalTabs(project.id);
+    terminalSession.sessionId = nextSessionId;
+    if (isVisibleTerminalSession(terminalSession)) state.activeTerminalSessionId = nextSessionId;
   }
   setTimeout(() => {
     if (!isVisibleTerminalSession(terminalSession)) return;

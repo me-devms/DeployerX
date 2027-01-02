@@ -196,7 +196,7 @@ function pendingConnection(project) {
   }
   const session = getTerminalSession();
   const pending = session?.sessionId;
-  if (!pending || session.connected) return;
+  if (!pending || session.connected || session.connectInline) return;
   return {
     address: connectionAddress(project.ssh, session.sshUsername),
     cancel() {

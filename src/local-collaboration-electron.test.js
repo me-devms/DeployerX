@@ -54,7 +54,7 @@ if (!process.versions.electron) {
     }
     const server = await testServer();
     const owner = await fixture.exports();
-    await exercise(owner, server.address().port, () => BrowserWindow.getAllWindows().find(w => w !== owner));
+    await exercise(owner, server, () => BrowserWindow.getAllWindows().find(w => w !== owner));
     assert.deepEqual(errors, []);
     server.close();
     app.exit(0);
@@ -69,7 +69,10 @@ async function testServer() {
   const { privateKey } = require('node:crypto').generateKeyPairSync('rsa', {
     modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }
   });
+  let nextLogin = 0;
   const server = new Server({ hostKeys: [privateKey] }, client => {
+    const login = ++nextLogin;
+    let shells = 0;
     client.on('error', () => {});
     client.on('authentication', ctx => {
       if (ctx.method === 'password' && ctx.username === 'demo' && ctx.password === 'fixture-secret') ctx.accept();
@@ -78,10 +81,15 @@ async function testServer() {
     client.on('session', accept => {
       const session = accept();
       session.on('pty', accept => accept());
-      session.on('shell', accept => {
+      session.on('shell', (accept, reject) => {
+        if (shells === 2) return reject();
         const stream = accept();
+        server.shellLogins.push(login);
+        shells++;
+        stream.once('close', () => shells--);
         stream.on('data', data => {
           if (data.toString().includes('DeployerXReady')) stream.write('\x1b]1337;DeployerXReady\x07ready');
+          else stream.write(data);
         });
       });
       session.on('exec', (accept, reject, info) => {
@@ -93,6 +101,7 @@ async function testServer() {
       });
     });
   });
+  server.shellLogins = [];
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
   return server;
 }
@@ -107,7 +116,8 @@ async function until(win, js) {
     "JSON.stringify([state.setup.mode, state.currentView, state.teams.teams.length,state.teams.activeTeam?.role, state.activeProject?.name, state.projects.map(p=>p.name),getTerminalSession()?.status,document.querySelector('#localAccountError').innerText,document.querySelector('#setupModal').innerText.slice(0,400)])"));
 }
 
-async function exercise(owner, port, otherWindow) {
+async function exercise(owner, server, otherWindow) {
+  const port = server.address().port;
   await until(owner, "state.setup.mode === 'offline'");
   const profile = require('electron').app.getPath('userData');
   const store = path.join(profile, 'projects.json');
@@ -166,6 +176,21 @@ async function exercise(owner, port, otherWindow) {
   }
   await until(owner, "document.querySelectorAll('#sshPresence .collab-avatar.is-live').length===2");
   await until(guest, "document.querySelectorAll('#sshPresence .collab-avatar.is-live').length===2");
+  const [ownerLogin, guestLogin] = server.shellLogins;
+  assert.notEqual(ownerLogin, guestLogin, 'Collaborators have separate SSH connections');
+  for (const count of [2, 3, 4]) {
+    await run(owner, 'els.terminalNewTabButton.click()');
+    await until(owner, `getTerminalTabs().length === ${count} && getTerminalSession()?.connected && getTerminalSession().output.includes('ready')`);
+  }
+  assert.equal(server.shellLogins[2], ownerLogin, 'Plus opens a second PTY without a new login');
+  assert.notEqual(server.shellLogins[3], ownerLogin, 'A server shell limit falls back to a separate login');
+  assert.equal(server.shellLogins[4], server.shellLogins[3], 'Further tabs reuse the new connection');
+  await run(owner, 'deployerx.stopTerminal(getTerminalSession().sessionId)');
+  await run(owner, 'deployerx.stopTerminal(getTerminalTabs()[2].sessionId)');
+  await run(owner, 'deployerx.stopTerminal(getTerminalTabs()[0].sessionId)');
+  await run(owner, "activateTerminalTab(getTerminalTabs()[1].tabId); terminal.input('still-running')");
+  await until(owner, "getTerminalSession().connected && getTerminalSession().output.includes('still-running')");
+  assert.equal(await run(guest, "getTerminalSession().output.includes('still-running')"), false);
   await run(guest, "deployerx.sendTerminalInput({sessionId:getTerminalSession().sessionId,input:'test-only'})");
   await until(owner, "sshPresence.title.includes('Mohit · Typing')");
   await run(guest, "deployerx.sendTerminalInput({sessionId:getTerminalSession().sessionId,input:'\\r'})");

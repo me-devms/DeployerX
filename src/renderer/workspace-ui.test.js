@@ -418,8 +418,26 @@ async function exerciseShell() {
   els.sshEditorBackButton.click();
   check(state.currentView === 'project', 'Return after saving');
   for (let count = 2; count <= 6; count++) {
-    await openNewTerminalTab();
-    await window.deployerx.emitTerminal('connected', state.activeTerminalSessionId);
+    els.terminalNewTabButton.click();
+    await waitFor(() => getTerminalTabs().length === count && state.activeTerminalSessionId, 'Plus opens a shell');
+    const next = getTerminalSession();
+    check(!next.connected && byId('connectionProgress').hidden && !byId('terminalConnectOverlay').offsetWidth &&
+      terminal.element.offsetWidth && byId('shellStatus').textContent.includes('Connecting'),
+      'Pending tabs show the terminal with progress in the footer');
+    if (count === 2) {
+      await waitFor(() => document.activeElement === terminal.textarea, 'Focus the new terminal immediately');
+      terminal.input('pwd');
+      check(next.pendingInput === 'pwd' && !first.pendingInput, 'Queue early typing for the new shell only');
+      els.terminalTabs.querySelector('[data-terminal-tab-select]').click();
+      check(getTerminalSession() === first && state.terminalConnected && terminal === terminalPanes.get(first).terminal,
+        'Switch back to the original live shell while the new one is opening');
+    }
+    await window.deployerx.emitTerminal('connected', next.sessionId);
+    if (count === 2) {
+      check(getTerminalSession() === first && window.deployerx.inputs().at(-1).sessionId === next.sessionId &&
+        window.deployerx.inputs().at(-1).input === 'pwd', 'A background shell receives its input without taking focus');
+      activateTerminalTab(next.tabId);
+    }
     check(split.offsetWidth && !split.disabled, 'Split is available with multiple terminals');
     split.click();
     check(byId('layoutMenu').matches(':popover-open'), 'Split opens the layout menu');
@@ -818,6 +836,7 @@ async function exerciseTerminalFiles() {
   check(els.terminalUserPromptList.querySelector('input:checked').value === 'ops', 'SSH keeps its own default user');
   els.terminalUserPromptConnectButton.click();
   await waitFor(() => state.activeTerminalSessionId, 'Open SSH alongside SFTP');
+  check(byId('connectionProgress').hidden && els.terminal.querySelector('.xterm').offsetWidth, 'Plus from SFTP also opens SSH inline');
   await api.emitTerminal('connected', state.activeTerminalSessionId);
   check(getTerminalSession().sshUserId === 'ops' && standalone.sshUserId === 'deploy' && standalone.sessionId !== state.activeTerminalSessionId,
     'SSH and SFTP use distinct accounts and connections');

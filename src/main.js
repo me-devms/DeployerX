@@ -3364,7 +3364,7 @@ async function startStoredSession(channel, input, legacy) {
 async function startLocalSession(link, project, input) {
   const { kind, id: sessionId, projectId } = link;
   if (kind === 'terminal') {
-    await startTerminal(project, sessionId, input);
+    await startTerminal(project, sessionId, input, link);
     return { sessionId };
   }
   if (kind === 'ftp') {
@@ -4537,116 +4537,131 @@ function quoteTerminalShellPath(remotePath) {
   return `'${String(remotePath || '').replace(/'/g, `'\\''`)}'`;
 }
 
-async function startTerminal(project, sessionId, size = {}) {
+function releaseTerminal(sessionId, terminal, { closeStream = false } = {}) {
+  activeTerminals.delete(sessionId);
+  clearTimeout(terminal.startupTimer);
+  cancelTerminalUpload(sessionId);
+  const { transport, connection } = terminal;
+  transport.sessions.delete(sessionId);
+  if (closeStream) terminal.stream?.close();
+  if (transport.sessions.size) return;
+  serverMonitoringSessionManager.stopByConnection(connection);
+  connection.end();
+  transport.networkAccess?.release().catch(() => {});
+}
+
+async function startTerminal(project, sessionId, size = {}, owner = {}, allowReuse = true) {
   const validationError = validateConnectionProject(project, { requireSsh: true });
   if (validationError) throw new Error(validationError);
+  if (activeTerminals.has(sessionId)) throw new Error('Duplicate terminal session.');
 
-  const connection = new Client();
   const connectionConfig = toConnectionConfig(project);
-  const terminalState = { connection, stream: null, projectId: String(project.id || ''), networkAccess: null, sftpUnavailable: false };
+  // Match the authorized account and route, including changed credentials, without
+  // keeping a second plaintext copy of the secrets in the lookup key.
+  const key = crypto.createHash('sha256').update(JSON.stringify([
+    owner.teamId, owner.uid, project.id, project.ssh.defaultUserId, connectionConfig, normalizeProjectProxy(project.proxy || {})
+  ])).digest('hex');
+  // Prefer the newest connection in case an older one already hit its shell limit.
+  const existing = allowReuse && owner.client && project.id && [...activeTerminals.values()].findLast(tab =>
+    tab.stream && !tab.stream.destroyed && tab.transport.client === owner.client && tab.transport.key === key);
+  const transport = existing?.transport || { client: owner.client, key, connection: new Client(), sessions: new Set() };
+  const { connection } = transport;
+  const terminalState = { connection, transport, stream: null, projectId: String(project.id || ''), sftpUnavailable: false };
+  const isCurrent = () => activeTerminals.get(sessionId) === terminalState;
   activeTerminals.set(sessionId, terminalState);
+  transport.sessions.add(sessionId);
 
+  const cols = Math.max(Number(size.cols || 120), 80);
+  const rows = Math.max(Number(size.rows || 34), 24);
+  const fail = error => emitTerminal(sessionId, 'failed', normalizeTerminalConnectionError(error, project, connectionConfig).message);
+  const onShell = (error, stream) => {
+    if (!isCurrent()) return stream?.close();
+    if (error) {
+      releaseTerminal(sessionId, terminalState);
+      // Some servers limit the number of simultaneous shells per SSH connection.
+      if (existing) return startTerminal(project, sessionId, size, owner, false).catch(fail);
+      return fail(error);
+    }
+    terminalState.stream = stream;
+    emitTerminal(sessionId, 'log', 'SSH connected.\r\n');
+    attachTerminalStream(sessionId, terminalState, cols, rows, size.startupDirectory);
+  };
+  const openShell = () => {
+    if (!isCurrent()) return;
+    try {
+      connection.shell({ term: 'xterm-256color', cols, rows, width: cols * 9, height: rows * 18 }, onShell);
+    } catch (error) {
+      onShell(error);
+    }
+  };
+  if (existing) return openShell();
+
+  // Each tab owns a PTY. Only a transport failure affects all of its tabs.
+  const closeAll = error => {
+    for (const id of transport.sessions) {
+      releaseTerminal(id, activeTerminals.get(id));
+      if (error) emitTerminal(id, 'failed', normalizeTerminalConnectionError(error, project, connectionConfig).message);
+      else emitTerminal(id, 'closed', 'Terminal closed.');
+    }
+  };
+  connection.once('ready', openShell);
+  connection.on('error', closeAll);
+  connection.once('close', () => closeAll());
   try {
-    terminalState.networkAccess = await connectClientWithProjectRoute(connection, project, connectionConfig, {
-      protocol: 'ssh', isCurrent: () => activeTerminals.get(sessionId) === terminalState
-    });
+    const access = await connectClientWithProjectRoute(connection, project, connectionConfig, { protocol: 'ssh', isCurrent });
+    if (transport.sessions.size) transport.networkAccess = access;
+    else await access.release();
   } catch (error) {
-    if (activeTerminals.get(sessionId) !== terminalState) return;
-    activeTerminals.delete(sessionId);
+    if (!isCurrent()) return;
+    releaseTerminal(sessionId, terminalState);
     throw normalizeTerminalConnectionError(error, project, connectionConfig);
   }
+}
 
-  connection.on('ready', () => {
-    if (activeTerminals.get(sessionId) !== terminalState) return connection.end();
-    emitTerminal(sessionId, 'log', 'SSH connected.\r\n');
-    const cols = Math.max(Number(size.cols || 120), 80);
-    const rows = Math.max(Number(size.rows || 34), 24);
-    const width = cols * 9;
-    const height = rows * 18;
-    connection.shell(
-      {
-        term: 'xterm-256color',
-        cols,
-        rows,
-        width,
-        height
-      },
-      (error, stream) => {
-        if (activeTerminals.get(sessionId) !== terminalState) return connection.end();
-        if (error) {
-          emitTerminal(sessionId, 'failed', normalizeTerminalConnectionError(error, project, connectionConfig).message);
-          activeTerminals.delete(sessionId);
-          connection.end();
-          return;
-        }
-
-        terminalState.stream = stream;
-        const startupMarker = '\x1b]1337;DeployerXReady\x07';
-        let startupOutput = '';
-        let startupComplete = false;
-        let startupTimer;
-        const emitStartupOutput = (type, data) => {
-          if (activeTerminals.get(sessionId) !== terminalState) return;
-          const text = data.toString();
-          if (startupComplete) {
-            emitTerminal(sessionId, type, text);
-            return;
-          }
-          startupOutput += text;
-          const markerIndex = startupOutput.indexOf(startupMarker);
-          if (markerIndex < 0) return;
-          startupComplete = true;
-          clearTimeout(startupTimer);
-          const visibleOutput = startupOutput.slice(markerIndex + startupMarker.length);
-          startupOutput = '';
-          if (visibleOutput) emitTerminal(sessionId, type, visibleOutput);
-        };
-        startupTimer = setTimeout(() => {
-          if (startupComplete || activeTerminals.get(sessionId) !== terminalState) return;
-          startupComplete = true;
-          emitTerminal(sessionId, 'log', startupOutput);
-          startupOutput = '';
-        }, 5000);
-        startupTimer.unref?.();
-        stream.on('data', (data) => emitStartupOutput('log', data));
-        if (stream.stderr) {
-          stream.stderr.on('data', (data) => emitStartupOutput('error', data));
-        }
-        stream.on('close', () => {
-          clearTimeout(startupTimer);
-          if (activeTerminals.get(sessionId) !== terminalState) return;
-          emitTerminal(sessionId, 'closed', 'Terminal closed.');
-          serverMonitoringSessionManager.stopByConnection(connection);
-          activeTerminals.delete(sessionId);
-          connection.end();
-        });
-
-        const promptDirectoryTracking = "if [ -n \"$BASH_VERSION\" ]; then PS1='\\[\\e]1337;DeployerXPwd=$PWD\\a\\]'\"$PS1\"; fi";
-        const completionCaseHandling = "if [ -n \"$BASH_VERSION\" ]; then bind 'set completion-ignore-case on'; fi";
-        const startupDirectory = String(size.startupDirectory || '').trim();
-        const changeDirectory = startupDirectory ? `cd -- ${quoteTerminalShellPath(startupDirectory)}; ` : '';
-        stream.write(`stty sane cols ${cols} rows ${rows}; ${promptDirectoryTracking}; ${completionCaseHandling}; ${changeDirectory}printf '\\r\\033[1A\\033[2K\\r'; printf '\\033]1337;DeployerXReady\\a'; stty echo echonl\n`);
-        emitTerminal(sessionId, 'connected', 'Terminal connected.');
-      }
-    );
-  });
-
-  connection.on('error', (error) => {
+function attachTerminalStream(sessionId, terminalState, cols, rows, directory) {
+  const { stream } = terminalState;
+  const startupMarker = '\x1b]1337;DeployerXReady\x07';
+  let startupOutput = '';
+  let startupComplete = false;
+  const emitStartupOutput = (type, data) => {
     if (activeTerminals.get(sessionId) !== terminalState) return;
-    emitTerminal(sessionId, 'failed', normalizeTerminalConnectionError(error, project, connectionConfig).message);
-    serverMonitoringSessionManager.stopByConnection(connection);
-    activeTerminals.delete(sessionId);
-    terminalState.networkAccess?.release().catch(() => {});
+    const text = data.toString();
+    if (startupComplete) {
+      emitTerminal(sessionId, type, text);
+      return;
+    }
+    startupOutput += text;
+    const markerIndex = startupOutput.indexOf(startupMarker);
+    if (markerIndex < 0) return;
+    startupComplete = true;
+    clearTimeout(terminalState.startupTimer);
+    const visibleOutput = startupOutput.slice(markerIndex + startupMarker.length);
+    startupOutput = '';
+    if (visibleOutput) emitTerminal(sessionId, type, visibleOutput);
+  };
+  terminalState.startupTimer = setTimeout(() => {
+    if (startupComplete || activeTerminals.get(sessionId) !== terminalState) return;
+    startupComplete = true;
+    emitTerminal(sessionId, 'log', startupOutput);
+    startupOutput = '';
+  }, 5000);
+  terminalState.startupTimer.unref?.();
+  stream.on('data', (data) => emitStartupOutput('log', data));
+  if (stream.stderr) {
+    stream.stderr.on('data', (data) => emitStartupOutput('error', data));
+  }
+  stream.on('close', () => {
+    if (activeTerminals.get(sessionId) !== terminalState) return;
+    releaseTerminal(sessionId, terminalState);
+    emitTerminal(sessionId, 'closed', 'Terminal closed.');
   });
 
-  connection.on('close', () => {
-    if (activeTerminals.get(sessionId) === terminalState) {
-      emitTerminal(sessionId, 'closed', 'Terminal closed.');
-      serverMonitoringSessionManager.stopByConnection(connection);
-      activeTerminals.delete(sessionId);
-    }
-    terminalState.networkAccess?.release().catch(() => {});
-  });
+  const promptDirectoryTracking = "if [ -n \"$BASH_VERSION\" ]; then PS1='\\[\\e]1337;DeployerXPwd=$PWD\\a\\]'\"$PS1\"; fi";
+  const completionCaseHandling = "if [ -n \"$BASH_VERSION\" ]; then bind 'set completion-ignore-case on'; fi";
+  const startupDirectory = String(directory || '').trim();
+  const changeDirectory = startupDirectory ? `cd -- ${quoteTerminalShellPath(startupDirectory)}; ` : '';
+  stream.write(`stty sane cols ${cols} rows ${rows}; ${promptDirectoryTracking}; ${completionCaseHandling}; ${changeDirectory}printf '\\r\\033[1A\\033[2K\\r'; printf '\\033]1337;DeployerXReady\\a'; stty echo echonl\n`);
+  emitTerminal(sessionId, 'connected', 'Terminal connected.');
 }
 
 function resizeTerminal(sessionId, cols, rows) {
@@ -5644,14 +5659,9 @@ function disconnectFtp(sessionId) {
 }
 
 function stopTerminal(sessionId) {
-  cancelTerminalUpload(sessionId);
   const terminal = activeTerminals.get(sessionId);
   if (!terminal) return false;
-  serverMonitoringSessionManager.stopByConnection(terminal.connection);
-  if (terminal.stream) terminal.stream.close();
-  terminal.connection.end();
-  activeTerminals.delete(sessionId);
-  terminal.networkAccess?.release().catch(() => {});
+  releaseTerminal(sessionId, terminal, { closeStream: true });
   emitTerminal(sessionId, 'closed', 'Terminal stopped.');
   return true;
 }
@@ -6813,15 +6823,16 @@ ipcMain.handle('workspace:commands:validate', async (_event, payload = {}) => {
   return true;
 });
 
-ipcMain.handle('terminal:start', async (_event, payload) => {
+ipcMain.handle('terminal:start', async (event, payload) => {
   const member = await ensureActiveWorkspacePermission('server.terminal.open');
   ensureWorkspaceServerAllowed(member, payload.project?.id);
   const sessionId = payload.sessionId || `${Date.now()}`;
+  const owner = event?.sender && { client: event.sender, uid: member?.uid, teamId: member && cloudUnlock.teamId };
   startTerminal(payload.project, sessionId, {
     cols: payload.cols,
     rows: payload.rows,
     startupDirectory: payload.startupDirectory
-  }).catch((error) => {
+  }, owner).catch((error) => {
     emitTerminal(sessionId, 'failed', normalizeTerminalConnectionError(error, payload.project).message);
   });
   return { sessionId };
