@@ -141,6 +141,9 @@ function createTerminalPane(session) {
   const terminal = new Terminal({
     cols: 120,
     rows: 34,
+    cursorStyle: 'bar',
+    cursorInactiveStyle: 'bar',
+    cursorWidth: 2,
     cursorBlink: !session?.readOnly,
     disableStdin: Boolean(session?.readOnly),
     // Cell decorations color plain prompts without changing the remote stream.
@@ -328,14 +331,22 @@ function searchTerminalOutput(step = 0) {
 }
 
 function updateTerminalFooter(session) {
-  const footer = terminalControl('terminalFooter');
   const status = terminalControl('shellStatus');
   status.classList.toggle('live', Boolean(session?.connected || session?.mcpSessionId));
   status.innerHTML =
     icon(session?.connected ? 'lock' : 'terminal') +
     escapeHtml(session?.connected ? 'Connected' : session?.status || 'Not connected');
-  const account = session?.sshUsername || state.activeProject?.ssh?.username;
-  footer.querySelector('.shell-account').textContent = [account, state.activeProject?.name].filter(Boolean).join('@');
+  const project = state.activeProject;
+  const identity = terminalControl('hostIdentity');
+  identity.hidden = !project || isRdpProject(project);
+  if (!identity.hidden) {
+    const username = session?.sshUsername || (project.ssh?.host ? project.ssh.username : project.ftp?.username);
+    const address = [username, serverHost(project)].filter(Boolean).join('@');
+    const group = serverGroupName(project);
+    identity.querySelector('.shell-group').textContent = group;
+    identity.querySelector('.shell-account').textContent = address;
+    identity.title = [group, address].filter(Boolean).join(' · ');
+  }
   const path = session?.currentDirectory || session?.homeDirectory;
   const directory = terminalControl('shellDirectory');
   directory.hidden = !session?.connected || !path;

@@ -4,7 +4,7 @@ const notificationCategories = {
   invitations: ['mail', 'Workspace invitations', 'Invitations sent to your account.'],
   sync: ['cloud', 'Cloud sync', 'Problems refreshing your workspace or hosts.'],
   backups: ['archive', 'Backups and restores', 'Completed account exports, restores and local imports.'],
-  connections: ['activity', 'Host connections', 'New connections and failed attempts.'],
+  connections: ['activity', 'Host connections', 'MCP connections and failed connection attempts.'],
   transfers: ['folder-open', 'File transfers', 'Completed and failed uploads and downloads.'],
   updates: ['refresh', 'App updates', 'Show release alerts and unread counts. Pending updates stay in the header and inbox.']
 };
@@ -58,6 +58,23 @@ class NotificationProfile {
     if (!this.allows(item.category)) return;
     this.activity.unshift({ ...item, id: 'event:' + ++this.sequence, time: Date.now(), transient: true });
     if (this.activity.length > 50) this.activity.length = 50;
+  }
+
+  recordMcpConnection(projectId, protocol) {
+    if (!this.allows('connections')) return;
+    const index = this.activity.findIndex(item => item.mcp && item.projectId === projectId);
+    if (index !== -1) {
+      // Group parallel commands and short-lived file/metrics connections. Respect
+      // read and dismiss actions until the host has been quiet for a minute.
+      const [previous] = this.activity.splice(index, 1);
+      const now = Date.now();
+      if (now - previous.time >= 60000) previous.status = 'unread';
+      previous.time = now;
+      previous.protocol = protocol;
+      this.activity.unshift(previous);
+      return;
+    }
+    this.record({ category: 'connections', action: 'host', projectId, protocol, mcp: true, title: 'MCP connected' });
   }
 
   setStatus(items, status) {

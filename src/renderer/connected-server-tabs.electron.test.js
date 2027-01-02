@@ -98,6 +98,7 @@ if (process.type === 'renderer') {
       };
       const screenshot = await capture('server-tabs');
       await run(checkNavigation);
+      await run(checkMcpOnlyHost);
       window.setSize(1000, 720);
       await run(checkOverflow);
       window.setContentSize(1500, 900);
@@ -304,12 +305,45 @@ async function checkNavigation() {
   check(state.activeTerminalSessionId === worker && tabs() === 'worker,files', 'Closing active server selects its neighbor');
   check(state.projects.length === 4 && state.projects.find((project) => project.id === 'api').pinned, 'Saved projects and favorite survive');
   await window.deployerx.emitTerminal('closed', worker);
-  check(tabs() === 'files', 'Network disconnect removes the last shell from the strip');
+  check(tabs() === 'worker,files' && els.connectTerminalButton.offsetWidth && dashboardStats().connected === 1,
+    'Network disconnect leaves the host open for a new connection without counting it as live');
   select('files');
   await settle();
+  bar.querySelector('[data-server-id="worker"] .server-tab-close').click();
+  await settle();
+  check(tabs() === 'files' && !els.confirmModal.offsetWidth && state.activeProject.id === 'files',
+    'An idle host closes without a disconnect prompt or disturbing another host');
   await closeServer('files');
   check(window.deployerx.stopped().at(-1) === files && !bar.offsetHeight && state.currentView === 'servers', 'Closing last tab disconnects FTP and returns to Hosts');
   check(els.projectGrid.querySelectorAll('[data-host-id]').length === 4, 'Closing sessions leaves all saved hosts in the library');
+}
+
+async function checkMcpOnlyHost() {
+  const api = window.deployerx;
+  api.emitMcp('connecting', 'mcp-first', { username: 'deploy' });
+  api.emitMcp('started', 'mcp-first', {});
+  api.emitMcp('log', 'mcp-first', 'first result');
+  const tab = bar.querySelector('[data-server-id="api"]');
+  const badge = tab.querySelector('small');
+  const width = tab.offsetWidth;
+  check(badge.textContent === '1' && state.currentView === 'servers', 'Background MCP opens a host without taking focus');
+  api.emitMcp('completed', 'mcp-first', { exitCode: 0 });
+  check(tab.isConnected && badge.textContent === '0' && !dashboardStats().connected,
+    'An idle MCP host stays open without counting as connected');
+  check(tab.offsetWidth === width, 'The MCP badge keeps the tab width stable (' + width + ' to ' + tab.offsetWidth + ')');
+  api.emitMcp('connecting', 'mcp-next', { username: 'deploy' });
+  check(bar.firstElementChild === tab && tabs() === 'api' && badge.textContent === '1', 'Next command reuses the same host tab');
+  api.emitMcp('failed', 'mcp-next', 'Connection lost');
+  check(tab.isConnected && badge.textContent === '0' && !dashboardStats().connected, 'A failed command leaves the host idle');
+  select('api');
+  await settle();
+  const agent = getTerminalSession();
+  check(agent?.readOnly && agent.output.includes('first result') && agent.output.includes('Connection lost'),
+    'The idle host opens the agent transcript');
+  tab.querySelector('.server-tab-close').click();
+  await settle();
+  check(!bar.childElementCount && !els.confirmModal.offsetWidth && !api.stoppedMcp().length,
+    'Closing the idle host requires no disconnect or stop request');
 }
 
 async function checkOverflow() {
@@ -761,7 +795,9 @@ async function checkHostPicker() {
   open(' API-Prod ');
   row('api').querySelector('.host-picker-action').click();
   await settle();
-  check(!state.activeTerminalSessionId && !state.terminalUserPrompt && els.connectTerminalButton.offsetWidth, 'Host picker opens the terminal without starting SSH');
+  check(!state.activeTerminalSessionId && !state.terminalUserPrompt && els.connectTerminalButton.offsetWidth &&
+    tabs() === 'api' && bar.querySelector('[aria-current]') && !bar.querySelector('small').offsetWidth,
+    'Host picker opens a selected tab without a session count or connection');
   els.connectTerminalButton.click();
   els.terminalUserPromptConnectButton.click();
   await settle();
@@ -784,9 +820,14 @@ async function checkHostPicker() {
   check(row('files') && !results.querySelector('test'), 'Server names are plain text');
   key('Enter');
   await settle();
+  check(!state.ftpConnected && !getFtpSession().connectingId && !els.connectTerminalButton.offsetWidth,
+    'A file-only host waits for a protocol selection and omits SSH');
+  document.getElementById('connectFtpOption').click();
+  await settle();
   window.deployerx.finishFtp();
   await settle();
-  check(state.activeProjectTab === 'ftp' && state.ftpConnected, 'FTP-only hosts start a file transfer session');
+  check(state.activeProjectTab === 'ftp' && state.ftpConnected && getFtpSession().protocol === 'FTP',
+    'The FTP option opens a file transfer session');
   open('api');
   key('Enter');
   await settle();

@@ -68,6 +68,32 @@ test('MCP delegates SSH to DeployerX without exposing credentials and emits live
   assert.match(failed.result.content[0].text, /\[redacted\]/);
 });
 
+test('MCP reports file and metrics connections only after the service is ready', async t => {
+  const { Client } = require('ssh2');
+  const project = { id: 'api', name: 'API', ssh: { host: 'api.example.test', username: 'deploy' } };
+  const connections = [];
+  const server = new DeployerXMcpServer({
+    getProjects: async () => [project],
+    onToolConnected: (host, protocol) => connections.push([host.id, protocol])
+  });
+  const args = { server_id: project.id };
+  t.mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
+  t.mock.method(Client.prototype, 'end', () => {});
+  const open = t.mock.method(Client.prototype, 'sftp', callback => callback(new Error('SFTP unavailable')));
+  await server.callTool('deployerx_list_servers');
+  await assert.rejects(server.callTool('deployerx_sftp_list', args), /SFTP unavailable/);
+  assert.deepEqual(connections, []);
+  open.mock.mockImplementation(callback => callback(null, {
+    readdir: (_path, done) => done(null, []), end() {}
+  }));
+  await server.callTool('deployerx_sftp_list', args);
+  assert.deepEqual(connections, [['api', 'SFTP']]);
+  // SSH access succeeded even if the host cannot run the collector.
+  t.mock.method(Client.prototype, 'exec', (_command, callback) => callback(new Error('No collector')));
+  await assert.rejects(server.callTool('deployerx_get_server_metrics', args), /No collector/);
+  assert.deepEqual(connections, [['api', 'SFTP'], ['api', 'SSH']]);
+});
+
 test('MCP contains repeated SSH errors during handshake-timeout cleanup', async () => {
   const sockets = new Set();
   const silentSshServer = net.createServer((socket) => {

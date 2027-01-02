@@ -230,18 +230,8 @@ function syncConnectionProgress() {
 function syncWorkspaceHeader() {
   if (state.setup.mode === 'local') collaboration.renderLive();
   syncConnectionProgress();
-  const project = state.activeProject;
-  const isProject = state.currentView === 'project';
-  const files = state.currentView === 'sftp' || (isProject && state.activeProjectTab === 'ftp');
+  const files = state.currentView === 'sftp' || (state.currentView === 'project' && state.activeProjectTab === 'ftp');
   els.projectView.classList.toggle('file-transfer-view', files);
-  const identity = document.getElementById('hostIdentity');
-  identity.hidden = !isProject || files || !project || isRdpProject(project);
-  if (!identity.hidden) {
-    const username = getTerminalSession(project.id)?.sshUsername || project.ssh?.username;
-    identity.firstElementChild.textContent = serverGroupName(project);
-    identity.lastElementChild.textContent = (username ? username + '@' : '') + serverHost(project);
-    identity.title = identity.innerText;
-  }
 }
 
 function bindHostSearch(containerId, inputId, resultsId, selector, view, render) {

@@ -401,11 +401,10 @@
                 <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-plus"></use></svg>
               </button>
               <div id="serverTabStrip" class="server-tab-strip hidden">
-                <nav id="connectedServerTabs" class="server-tabs" aria-label="Connected hosts"></nav>
+                <nav id="connectedServerTabs" class="server-tabs" aria-label="Open hosts"></nav>
               </div>
             </nav>
             <div class="topbar-actions">
-              <div id="hostIdentity" hidden><span></span><b></b></div>
               <div id="topWorkspaceSwitcher" class="top-workspace-switcher">
                 <select id="topWorkspaceSelect" aria-label="Active workspace" disabled>
                   <option value="">Local workspace</option>
@@ -766,16 +765,36 @@
                   <button type="button" class="tool-button" id="closeSearch" title="Close search" aria-label="Close search" ><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-x"></use></svg></button>
                 </div>
                 <div id="terminalConnectOverlay" class="terminal-connect-overlay">
-                  <button id="connectTerminalButton" class="button solid terminal-connect-button" type="button">
-                    <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                      <use href="#icon-server"></use>
-                    </svg>
-                    Connect SSH
-                  </button>
+                  <section class="connection-picker" data-prompt="swap" aria-labelledby="connectionHeading">
+                    <h2 id="connectionHeading">Connect to <span id="connectionHostName"></span></h2>
+                    <p id="connectionHostAddress" class="connection-address"></p>
+                    <p id="connectionQuestion">How would you like to connect?</p>
+                    <div class="connection-options" role="group" aria-labelledby="connectionQuestion">
+                      <button id="connectTerminalButton" class="connection-option" type="button">
+                        <svg class="button-icon" aria-hidden="true"><use href="#icon-terminal"></use></svg>
+                        <strong>SSH Terminal</strong>
+                        <small>Run commands on the server</small>
+                      </button>
+                      <button id="connectSftpOption" class="connection-option" type="button">
+                        <svg class="button-icon" aria-hidden="true"><use href="#icon-lock"></use></svg>
+                        <strong>SFTP</strong>
+                        <small>Transfer files securely over SSH</small>
+                      </button>
+                      <button id="connectFtpOption" class="connection-option" type="button">
+                        <svg class="button-icon" aria-hidden="true"><use href="#icon-folder"></use></svg>
+                        <strong>FTP</strong>
+                        <small>Transfer files with an FTP account</small>
+                      </button>
+                    </div>
+                  </section>
                 </div>
               </div>
               <footer id="terminalFooter">
-                <span id="shellStatus"></span><span class="shell-account ellipsis"></span>
+                <span id="shellStatus"></span>
+                <div id="hostIdentity" hidden>
+                  <span class="shell-group ellipsis"></span>
+                  <span class="shell-account ellipsis"></span>
+                </div>
                 <button type="button" id="shellDirectory" title="Show working directory in Files"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-folder"></use></svg><span class="ellipsis"></span></button>
                 <span class="stretch"></span><span>UTF-8</span><span>LF</span><span><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-terminal"></use></svg> SSH</span>
               </footer>
@@ -819,19 +838,21 @@
 
               <section id="sshDirectoryPanel" class="ssh-directory-panel" aria-labelledby="showFiles">
                 <div class="ssh-directory-path-row">
-                  <button id="sshDirectoryUpButton" class="button outline compact icon-only" type="button" aria-label="Parent folder" title="Parent folder"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-up"></use></svg></button>
                   <div class="path-control">
-                      <nav aria-label="Remote path" hidden></nav>
-                      <input id="sshDirectoryPath" type="text" spellcheck="false" aria-label="Remote folder path" placeholder="Waiting for SSH shell..." />
-                    </div>
-                  <button id="sshDirectoryRefreshButton" class="button outline compact icon-only" type="button" aria-label="Refresh folder" title="Refresh folder">
+                    <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-folder"></use></svg>
+                    <nav aria-label="Remote path" hidden></nav>
+                    <input id="sshDirectoryPath" type="text" spellcheck="false" aria-label="Remote folder path" placeholder="Waiting for SSH shell..." />
+                  </div>
+                  <button id="sshDirectoryUpButton" class="tool-button" type="button" aria-label="Parent folder" title="Parent folder">
+                    <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                  </button>
+                  <button id="sshDirectoryRefreshButton" class="tool-button" type="button" aria-label="Refresh folder" title="Refresh folder">
                     <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-refresh"></use></svg>
                   </button>
-
                 </div>
                 <div class="file-tools">
                   <label class="app-search"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-search"></use></svg><input id="directorySearch" type="search" placeholder="Find files" aria-label="Find files in this folder" /></label>
-                  <button id="sshDirectoryDownloadButton" class="button outline compact icon-only" type="button" aria-label="Download selected item" title="Download selected item">
+                  <button id="sshDirectoryDownloadButton" class="tool-button" type="button" aria-label="Download selected item" title="Download selected item">
                     <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-download"></use></svg>
                   </button>
                   <button id="sshUploadButton" class="button outline compact icon-only" type="button" aria-label="Upload file to current directory" title="Upload file">
@@ -1651,7 +1672,7 @@ tool_timeout_sec = 300</pre>
 
               <section id="settingsAboutPanel" class="settings-panel settings-guide" data-settings-panel="about">
                 <div class="settings-panel-body settings-page-body about-settings-body">
-                  <header class="settings-page-header"><div><h2>About</h2><p>View app details, updates, and resources.</p></div></header>
+                  <header class="settings-page-header"><div><h2>About</h2><p>View app details and check for updates.</p></div></header>
                   <header class="about-product-header">
                     <span class="about-product-logo" aria-hidden="true">
                       <img src="../../assets/deployerx-logo.png" alt="" />
@@ -1699,29 +1720,6 @@ tool_timeout_sec = 300</pre>
                         <span><strong>Update notifications</strong><small>Get release alerts. Pending updates stay in the header and inbox.</small></span>
                         <input type="checkbox" role="switch" data-notification-preference="updates" aria-label="Update notifications" />
                       </label>
-                    </div>
-                  </section>
-                  <section class="about-section">
-                    <h3>Resources</h3>
-                    <div class="settings-card about-resources">
-                      <details>
-                        <summary><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-keyboard"></use></svg><span>Keyboard shortcuts<small>Find shortcuts for hosts, terminals, and files.</small></span></summary>
-                        <ul>
-                          <li>Press <kbd>/</kbd> to find a host in Hosts.</li>
-                          <li>Press <kbd>Ctrl + R</kbd> to refresh the current view.</li>
-                          <li>Hold <kbd>Ctrl</kbd> and scroll to zoom the terminal.</li>
-                          <li>Press <kbd>Ctrl + S</kbd> to save a remote file in the editor.</li>
-                          <li>Press <kbd>Ctrl + Z</kbd> in the file browser to undo the last transfer when available.</li>
-                        </ul>
-                      </details>
-                      <details>
-                        <summary><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-layers"></use></svg><span>Application components<small>See which technologies power DeployerX.</small></span></summary>
-                        <ul>
-                          <li>Electron provides the desktop window.</li>
-                          <li>xterm.js displays SSH terminals.</li>
-                          <li>Firebase supports sign-in and shared workspaces.</li>
-                        </ul>
-                      </details>
                     </div>
                   </section>
 

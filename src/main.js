@@ -2357,6 +2357,7 @@ function ensureMcpServer() {
   if (!mcpServer) {
     mcpServer = new DeployerXMcpServer({
       getProjects: currentMcpProjects,
+      onToolConnected: (project, protocol) => emitMcpTerminal(project, 'connected', { protocol }),
       sshOperations: {
         execute: executeManagedMcpSshCommand
       },

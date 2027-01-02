@@ -279,11 +279,12 @@ async function deleteRemoteItem(sftp, remotePath, recursive) {
   return { type: 'directory' };
 }
 
-async function withSftp(project, operation) {
+async function withSftp(project, operation, onConnected) {
   const client = await connect(project, true);
   try {
     const sftp = await openSftp(client);
     try {
+      onConnected?.(project, 'SFTP');
       return await operation(sftp);
     } finally {
       sftp.end();
@@ -345,9 +346,10 @@ async function executeSshCommand(project, command, timeoutMs) {
   });
 }
 
-async function collectServerMetrics(project) {
+async function collectServerMetrics(project, onConnected) {
   const client = await connect(project, false);
   try {
+    onConnected?.(project, 'SSH');
     const firstOutput = await executeCollectorCommand(client, buildCollectorCommand(), { timeoutMs: 10000 });
     const first = parseCollectorOutput(firstOutput, { sampledAt: Date.now() });
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -432,9 +434,10 @@ function toolResult(result) {
 }
 
 class DeployerXMcpServer {
-  constructor({ getProjects, sshOperations = {} }) {
+  constructor({ getProjects, sshOperations = {}, onToolConnected }) {
     this.getProjects = getProjects;
     this.sshOperations = sshOperations;
+    this.onToolConnected = onToolConnected;
     this.server = null;
     this.port = 0;
     this.token = '';
@@ -662,7 +665,7 @@ class DeployerXMcpServer {
     const project = await this.projectById(args.server_id);
     try {
       if (name === 'deployerx_get_server_metrics') {
-        return { server_id: String(project.id), sample: await collectServerMetrics(project) };
+        return { server_id: String(project.id), sample: await collectServerMetrics(project, this.onToolConnected) };
       }
       if (name === 'deployerx_ssh_execute') {
         const command = asNonEmptyString(args.command, 'command');
@@ -687,9 +690,10 @@ class DeployerXMcpServer {
           ...(await execute(project, command, timeoutMs, { onOutput }))
         };
       }
+      const runSftp = operation => withSftp(project, operation, this.onToolConnected);
       if (name === 'deployerx_sftp_list') {
         const remotePath = String(args.path || '.').trim() || '.';
-        return withSftp(project, async (sftp) => {
+        return runSftp(async (sftp) => {
           const entries = await sftpCall(sftp, 'readdir', remotePath);
           return {
             server_id: String(project.id),
@@ -707,7 +711,7 @@ class DeployerXMcpServer {
       if (name === 'deployerx_sftp_read') {
         const remotePath = asNonEmptyString(args.path, 'path');
         const encoding = args.encoding === 'base64' ? 'base64' : 'utf8';
-        return withSftp(project, async (sftp) => {
+        return runSftp(async (sftp) => {
           const stats = await sftpCall(sftp, 'stat', remotePath);
           if (stats.isDirectory()) throw new Error('The requested SFTP path is a directory.');
           if (Number(stats.size) > MAX_FILE_BYTES) throw new Error('Remote file exceeds the 2 MiB MCP read limit.');
@@ -721,7 +725,7 @@ class DeployerXMcpServer {
         const encoding = args.encoding === 'base64' ? 'base64' : 'utf8';
         const content = Buffer.from(String(args.content ?? ''), encoding);
         if (content.length > MAX_FILE_BYTES) throw new Error('Content exceeds the 2 MiB MCP write limit.');
-        return withSftp(project, async (sftp) => {
+        return runSftp(async (sftp) => {
           if (args.overwrite === false && (await pathExists(sftp, remotePath))) throw new Error('Remote path already exists and overwrite is false.');
           if (args.create_parents) await ensureRemoteDirectory(sftp, path.posix.dirname(remotePath));
           await sftpCall(sftp, 'writeFile', remotePath, content);
@@ -730,7 +734,7 @@ class DeployerXMcpServer {
       }
       if (name === 'deployerx_sftp_mkdir') {
         const remotePath = asNonEmptyString(args.path, 'path');
-        return withSftp(project, async (sftp) => {
+        return runSftp(async (sftp) => {
           if (args.recursive === false) await sftpCall(sftp, 'mkdir', remotePath);
           else await ensureRemoteDirectory(sftp, remotePath);
           return { server_id: String(project.id), path: remotePath, created: true };
@@ -739,7 +743,7 @@ class DeployerXMcpServer {
       if (name === 'deployerx_sftp_move') {
         const sourcePath = asNonEmptyString(args.source_path, 'source_path');
         const destinationPath = asNonEmptyString(args.destination_path, 'destination_path');
-        return withSftp(project, async (sftp) => {
+        return runSftp(async (sftp) => {
           await sftpCall(sftp, 'rename', sourcePath, destinationPath);
           return { server_id: String(project.id), source_path: sourcePath, destination_path: destinationPath };
         });
@@ -747,7 +751,7 @@ class DeployerXMcpServer {
       if (name === 'deployerx_sftp_delete') {
         const remotePath = asNonEmptyString(args.path, 'path');
         if (remotePath === '/' || remotePath === '.') throw new Error('Refusing to delete the remote root or current directory.');
-        return withSftp(project, async (sftp) => ({
+        return runSftp(async (sftp) => ({
           server_id: String(project.id),
           path: remotePath,
           ...(await deleteRemoteItem(sftp, remotePath, args.recursive === true)),

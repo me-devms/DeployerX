@@ -9,6 +9,7 @@ if (!process.versions.electron) {
 } else if (process.type === 'renderer') {
   const { contextBridge } = require('electron');
   let update;
+  let mcpEvent;
   let downloads = 0;
   let installs = 0;
   let finishDownload;
@@ -18,6 +19,8 @@ if (!process.versions.electron) {
     getSetup: async () => ({ setupComplete: true, mode: 'offline' }),
     listProjects: async () => ({ projects: [], cloudError }),
     resizeTerminal: () => {},
+    onMcpTerminalEvent: handler => { mcpEvent = handler; },
+    emitMcp: event => mcpEvent(event),
     listIncomingInvites: async () => inbox,
     setInbox: value => { inbox = value; },
     setError: value => { cloudError = value; },
@@ -163,6 +166,8 @@ async function checkLocal() {
   panel.querySelector('[data-notifications-close]').click();
   pref('enabled').click();
   pref('connections').click();
+  window.deployerx.emitMcp({ type: 'connected', projectId: 'api', payload: { protocol: 'SFTP' } });
+  check(!notificationProfile.activity.some(item => item.mcp), 'Muted connections do not collect MCP alerts');
   check(count() === 1, 'Current release reappears when enabled');
   await openBell();
   find('.notification-toggle').click();
@@ -291,6 +296,34 @@ async function checkInvites() {
   Object.assign(getTerminalSession('api', true), { sessionId: 'ssh-api', connected: true });
   renderProjects();
   renderProjects();
+  check(count() === 3 && !notificationItems().some(item => item.category === 'connections'),
+    'Manual SSH connections leave the bell unchanged');
+  check(state.recentActivity.some(item => item.projectId === 'api' && item.action === 'Connected'),
+    'Manual connections still appear in session history');
+  const emit = (type, sessionId, payload) => window.deployerx.emitMcp({ type, projectId: 'api', sessionId, payload });
+  emit('connecting', 'failed');
+  emit('failed', 'failed', 'Connection lost');
+  emit('connecting', 'first');
+  check(count() === 3, 'Pending and failed handshakes never announce a successful connection');
+  emit('started', 'first', { reusedConnection: false });
+  emit('completed', 'first', { exitCode: 0 });
+  const alert = notificationItems().find(item => item.mcp);
+  check(count() === 4 && alert?.summary === 'MCP connected to API gateway', 'MCP identifies the host alongside a manual shell');
+  notificationProfile.setStatus([alert], 'read');
+  alert.time -= 61000;
+  emit('connecting', 'second');
+  emit('started', 'second', { reusedConnection: true });
+  emit('completed', 'second', { exitCode: 0 });
+  check(count() === 3, 'Reusing an SSH connection does not re-alert');
+  emit('connected', null, { protocol: 'SFTP' });
+  check(count() === 4 && alert.protocol === 'SFTP', 'New access after inactivity reuses the existing row');
+  notificationProfile.setStatus([alert], 'cleared');
+  emit('connected', null, { protocol: 'SSH' });
+  check(count() === 3, 'Rapid tool calls respect dismissal');
+  alert.time -= 61000;
+  emit('connected', null, { protocol: 'SSH' });
+  emit('connected', null, { protocol: 'SSH' });
+  check(notificationProfile.activity.filter(item => item.mcp).length === 1, 'One MCP row per host');
   els.toast.classList.remove('visible');
   showView('servers');
   await openBell();
@@ -345,6 +378,8 @@ async function checkOverflow() {
   check(rows().at(-1).contains(document.activeElement), 'End reaches last notification');
   find('[data-notifications-clear]').click();
   check(!count() && !rows().length && notificationItems().length === 1, 'Clear unread does not clear a read notification');
+  recordActivity('api', 'SSH', 'Connection failed');
+  check(count() === 1 && panel.innerText.includes('Connection failed'), 'Manual connection failures still notify');
   recordActivity('api', 'SSH', 'Upload completed');
   find('.notification-open').focus();
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

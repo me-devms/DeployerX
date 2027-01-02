@@ -257,7 +257,7 @@ test('keeps optional Proxy and FTP steps after SSH and allows saving from SSH', 
   assert.match(renderer, /function promptForFtpUser\(project\)/);
   assert.match(renderer, /const hasSsh = Boolean\(String\(project\?\.ssh\?\.host \|\| ''\)\.trim\(\)\);/);
   assert.match(renderer, /hasSsh \? 'Use SSH user' : `FTP user \$\{index \+ 1\}`/);
-  assert.match(renderer, /state\.activeProjectTab = normalizedProject\.ftp\?\.host && !normalizedProject\.ssh\?\.host \? 'ftp' : 'ssh'/);
+  assert.match(renderer, /els\.connectTerminalButton\.hidden = !project\?\.ssh\?\.host/);
   assert.match(renderer, /if \(state\.activeProjectTab === 'ftp'\)[\s\S]*els\.connectFtpButton\.focus\(\)/);
   assert.match(main, /validateConnectionProject\(project, \{ requireSsh: true \}\)/);
   assert.match(main, /if \(!hasSsh && !hasFtp\) return 'Configure an SSH or FTP connection for the host\.'/);

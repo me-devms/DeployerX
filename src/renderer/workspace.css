@@ -144,7 +144,6 @@ body .app-topbar {
 @media (prefers-reduced-motion: reduce) {
   #workspaceSearch, #workspaceSearch .app-search { transition: none; }
 }
-.window-titlebar:has(#workspaceSearch.open) #hostIdentity { display: none; }
 @media (max-width: 1100px) {
   .window-titlebar:has(#workspaceSearch.open) #topWorkspaceSwitcher { display: none; }
 }
@@ -203,6 +202,7 @@ html[data-theme] .app-topbar .top-nav-action.active, .app-topbar .server-tab:has
 .app-topbar .server-tabs { height: 36px; align-items: center; gap: 5px; background: none; scrollbar-width: none; }
 .app-topbar .server-tab { padding: 0 4px 0 10px; gap: 3px; max-width: min(236px, 27vw); }
 .app-topbar .server-tab-select { padding: 0; height: 32px; gap: 8px; font: inherit; color: inherit; }
+.app-topbar .server-tab-select small { font-variant-numeric: tabular-nums; }
 .app-topbar .server-tab-select small, .hostGroup .count {
   font-size: 11px;
   border-radius: 5px;
@@ -223,11 +223,6 @@ html[data-theme] .app-topbar .top-nav-action.active, .app-topbar .server-tab:has
 #topProfileMenu .top-profile-menu-option.active { background: var(--tint); color: var(--primary); }
 #topWorkspaceSwitcher:has(select:disabled) { display: none; }
 .app-topbar :is(.project-os-icon, .project-os-icon .button-icon, .top-icon-action > .button-icon, .top-nav-action .button-icon) { width: 16px; height: 16px; }
-#hostIdentity { display: flex; gap: 12px; align-items: center; border-right: 1px solid var(--line); padding-right: 16px; margin-right: 5px; font-size: 12px; }
-#hostIdentity > * { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 15vw; }
-#hostIdentity span { color: var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); padding: 3px 7px; border-radius: 6px; font-weight: 600; font-size: 11px; }
-#hostIdentity b { color: var(--muted); font-weight: 500; }
-@media (max-width: 1150px) { #hostIdentity { display: none; } }
 #ftpContextMenu { max-height: min(65vh, 510px); overflow-y: auto; z-index: 100; min-width: 190px; padding: 6px; border-radius: 9px; }
 #ftpContextMenu button { display: flex; align-items: center; gap: 9px; font-size: 13px; height: 32px; }
 #ftpContextMenu button[aria-checked="true"] { color: var(--primary); background: var(--tint); }
@@ -667,7 +662,72 @@ body.project-view-active #projectView:not(.hidden, .windows-project) {
 @container (max-width: 320px) { #terminal .terminal-screen { padding: 9px; } }
 #terminal .terminal-screen .xterm { padding: 0; }
 #projectView.terminal-needs-connect #terminal:has(.pane:nth-child(2)) { filter: none; pointer-events: auto; user-select: text; }
-#terminal:has(.pane:nth-child(2)) ~ .terminal-connect-overlay { inset: auto 12px 12px auto; }
+#terminalConnectOverlay {
+  container-type: size;
+  background: color-mix(in srgb, var(--base) 55%, rgb(var(--scrim, 3 7 15)));
+}
+#projectView.terminal-needs-connect #terminalFooter .stretch ~ span { display: none; }
+#sshWorkspace .terminal-main:has(#terminalTabs:empty) {
+  grid-template-rows: minmax(0, 1fr) var(--foot);
+  & .terminal-tab-bar { display: none; }
+}
+.connection-card.connection-picker {
+  width: min(600px, 100% - 32px);
+  padding: 32px 24px 24px;
+}
+.connection-picker footer:empty { display: none; }
+.connection-picker .connection-path { margin-bottom: 20px; }
+#connectionQuestion { margin: 0 0 10px; color: var(--text); font-size: 14px; font-weight: 600; }
+.connection-options { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.connection-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 20px 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ui);
+  color: var(--ink);
+  text-align: center;
+  cursor: pointer;
+}
+.connection-option .button-icon {
+  width: 42px;
+  height: 42px;
+  margin-bottom: 6px;
+  padding: 9px;
+  border-radius: 10px;
+  color: var(--signal);
+  background: color-mix(in srgb, var(--signal) 10%, transparent);
+}
+.connection-option strong { font-size: 16px; font-weight: 650; }
+.connection-option small { font-size: 13px; line-height: 1.4; text-wrap: balance; color: var(--muted); }
+.connection-option:is(:hover, :focus-visible):enabled { border-color: var(--signal); background: var(--hover); }
+.connection-option:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.connection-option:disabled { opacity: .55; cursor: default; }
+@container (max-height: 430px) {
+  .connection-card.connection-picker { padding-block: 16px; }
+  .connection-picker .connection-path { margin-bottom: 10px; }
+  .connection-option { padding-block: 10px; }
+}
+@container (max-width: 520px) {
+  .connection-card.connection-picker { padding: 20px 14px; }
+  .connection-options { gap: 6px; }
+  .connection-option { padding: 12px 4px; }
+  .connection-option strong { font-size: 13px; }
+  .connection-option small { display: none; }
+}
+/* A disconnected pane must leave the other shells usable. */
+#terminal:has(.pane:nth-child(2)) ~ #terminalConnectOverlay {
+  inset: auto 12px 12px auto;
+  container-type: normal;
+  & .connection-picker { width: auto; max-height: none; padding: 0; border: none; }
+  & :is(.connection-path, .prompt-copy, #connectionQuestion, small, #connectSftpOption, #connectFtpOption) { display: none; }
+  & .connection-picker .prompt-body { margin: 0; }
+  & .connection-option { flex-direction: row; padding: 6px 10px; }
+  & .button-icon { width: 20px; height: 20px; padding: 0; margin: 0; background: none; }
+}
 #terminalFooter, .directory-footer, #metricsDock footer, .ftp-summary, .transfer-footer {
   display: flex; align-items: center; gap: 14px; height: var(--foot); padding: 0 16px;
   border-top: 1px solid var(--line); background: var(--surface); color: var(--muted);
@@ -680,8 +740,26 @@ body.project-view-active #projectView:not(.hidden, .windows-project) {
 #terminalFooter svg, .directory-footer svg, .directory-columns svg, #metricsDock footer svg { height: 14px; width: 14px; }
 #terminalFooter #shellStatus { flex: none; }
 #terminalFooter #shellStatus.live, #terminalFooter button:hover { color: var(--primary); }
-#terminalFooter .shell-account { border-left: 1px solid var(--line); padding-left: 14px; display: block; }
-#terminalFooter #shellDirectory { max-width: 39%; }
+#terminalFooter { container: terminal-footer / inline-size; }
+#hostIdentity {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding-left: 14px; border-left: 1px solid var(--line);
+}
+#hostIdentity .shell-group {
+  color: var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent);
+  padding: 3px 7px; border-radius: 6px; font-weight: 600; font-size: 11px;
+  max-width: min(22cqi, 240px);
+}
+#hostIdentity .shell-account { font-weight: 500; }
+#terminalFooter #shellDirectory { min-width: 14px; max-width: 39%; flex-shrink: 3; }
+@container terminal-footer (max-width: 600px) {
+  #terminalFooter .stretch ~ span { display: none; }
+  #terminalFooter #shellDirectory { max-width: 25%; }
+}
+@container terminal-footer (max-width: 440px) {
+  #hostIdentity { padding-left: 8px; gap: 6px; }
+  #terminalFooter #shellDirectory .ellipsis { display: none; }
+}
 #sshWorkspace.directory-rail-collapsed .terminal-tab-bar { padding-right: 40px; }
 #directoryRailToggle, #sshWorkspace.directory-rail-collapsed #directoryRailToggle {
   inset: 5px 9px auto auto; transform: none; background: var(--tint); color: var(--primary);
@@ -698,14 +776,30 @@ body.project-view-active #projectView:not(.hidden, .windows-project) {
 .dock-tabs [aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px var(--primary); }
 .dock-tabs [aria-pressed="true"] svg { color: var(--primary); }
 #sshDirectoryPanel { flex: 1; display: grid; grid-template-rows: 46px 44px 32px minmax(0,1fr) var(--foot); gap: 0; padding: 0; }
-#directoryRail .ssh-directory-path-row { display: flex; align-items: center; padding: 0 10px; }
-#sshDirectoryPath { border: none; padding: 0; flex: 1; font: 500 13px var(--font-sans); background: none; }
-#directoryRail .ssh-directory-path-row .button, #sshDirectoryDownloadButton {
-  color: var(--muted); border: none; background: transparent; height: 28px; width: 28px; min-height: 0; min-width: 0;
+#sshDirectoryPanel .ssh-directory-path-row, #sshDirectoryPanel .file-tools {
+  display: flex; align-items: center; gap: 6px; padding-inline: 14px 9px; min-width: 0;
+}
+#sshDirectoryPanel .path-control {
+  grid-template-columns: 14px minmax(0, 1fr); align-items: center; gap: 8px; padding: 0 6px 0 10px;
+  height: 31px; overflow: hidden; border: 1px solid var(--stroke); border-radius: 6px; background: var(--control-bg);
+}
+#sshDirectoryPanel .path-control > svg { width: 14px; height: 14px; color: var(--muted); }
+#sshDirectoryPanel .path-control nav {
+  height: 100%; margin-left: -4px; padding-left: 4px;
+  mask-image: linear-gradient(to right, transparent, black 6px);
+}
+#sshDirectoryPanel .path-control nav button:first-child { padding-left: 0; }
+#sshDirectoryPanel #sshDirectoryPath {
+  min-width: 0; height: 100%; padding: 0 4px 0 0; font: 500 13px var(--font-sans);
+  border: 0; border-radius: 0; background: var(--control-bg); box-shadow: none; outline: none;
+}
+#sshDirectoryPanel :is(.path-control, .app-search):focus-within {
+  border-color: var(--focus); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 18%, transparent);
 }
 #sshDirectoryDownloadButton:disabled { display: none; }
-#sshDirectoryPanel .file-tools { display: flex; padding: 0 9px 10px 14px; gap: 6px; align-items: center; }
+#sshDirectoryPanel .file-tools { padding-bottom: 10px; --app-search-height: 31px; }
 #sshDirectoryPanel .app-search, #ftpWorkspace .app-search { min-width: 0; width: auto; flex: 1; height: 31px; min-height: 31px; background: var(--bg); border-color: var(--stroke); border-radius: 6px; }
+#sshDirectoryPanel .app-search { background: var(--control-bg); transition-property: border-color, box-shadow; }
 #sshDirectoryPanel .app-search input, #ftpWorkspace .app-search input { font-size: 12px; }
 #sshUploadButton, #ftpWorkspace .send-file { width: auto; display: flex; gap: 6px; padding: 0 10px; height: 31px; min-height: 0; font-size: 12px; font-weight: 600; color: var(--primary); background: var(--tint); border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent); border-radius: 6px; }
 #sshDirectoryPanel .directory-columns, #sshDirectoryList .ssh-directory-row {
@@ -716,7 +810,7 @@ body.project-view-active #projectView:not(.hidden, .windows-project) {
 .directory-columns button { font-weight: 600; color: var(--ink); }
 .directory-columns button svg { color: var(--blue); }
 #sshDirectoryList { grid-row: 4; overflow: auto; padding: 3px 0; }
-#sshDirectoryList .ssh-directory-row { height: 35px; border: 0; border-radius: 6px; padding-block: 0; }
+#sshDirectoryList .ssh-directory-row { height: 35px; content-visibility: auto; border: 0; border-radius: 6px; padding-block: 0; }
 #sshDirectoryList .ssh-directory-row:hover, #ftpWorkspace .ftp-row:hover { background: var(--hover); }
 #sshDirectoryList .ssh-directory-name, #ftpWorkspace .ftp-name { text-align: left; color: var(--ink); font-size: 13px; gap: 9px; display: flex; align-items: center; }
 #sshDirectoryList .ssh-directory-name strong, #ftpWorkspace .ftp-name strong { font-size: 13px; font-weight: 600; }
@@ -781,7 +875,6 @@ body .glyph-code, body .glyph-md { color: var(--blue); }
 }
 
 #terminal .paneHead { font-family: var(--font-sans); font-weight: 500; line-height: 1.4; }
-#sshDirectoryPanel #sshDirectoryPath { background: var(--control-bg); }
 #projectView:not(.windows-project) > .view-header .header-actions .button.hidden,
 #projectView:not(.windows-project) > .view-header #rdpHeaderFullscreenButton,
 #projectView:not(.windows-project) > .view-header #projectFtpTab,
@@ -1266,7 +1359,7 @@ body .glyph-code, body .glyph-md { color: var(--blue); }
 .about-section > h3 { font-weight: 600; font-size: 16px; margin: 0 0 12px; }
 #teamView .about-update-card { padding: 0; gap: 0; border-radius: 12px; }
 #teamView .about-update-body { display: flex; align-items: center; gap: 15px; padding: 16px var(--inset); flex-wrap: wrap; }
-#teamView .about-update-body > svg, .about-resources summary > svg { width: 38px; height: 38px; padding: 10px; color: var(--primary); background: var(--tint); border-radius: 10px; }
+#teamView .about-update-body > svg { width: 38px; height: 38px; padding: 10px; color: var(--primary); background: var(--tint); border-radius: 10px; }
 #teamView .about-update-copy { flex: 1 1 200px; min-width: 0; }
 #teamView .about-update-copy .app-update-header, #teamView .about-update-body .backup-actions { border: 0; padding: 0; margin: 0; min-height: auto; display: flex; flex-wrap: wrap; gap: 9px; justify-content: start; align-items: center; }
 #teamView .about-update-copy .about-version-badge { color: var(--ink); padding: 0; font-size: 14px; background: none; border: 0; font-weight: 600; }
@@ -1274,16 +1367,6 @@ body .glyph-code, body .glyph-md { color: var(--blue); }
 #teamView .about-update-card .notification-preference > svg:first-child { color: var(--purple); }
 #teamView #appUpdateMeta:empty { display: none; }
 #teamView #appUpdateDetail, #teamView #settingsAppVersion { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
-#teamView .about-resources { padding: 0; gap: 0; border-radius: 12px; }
-.about-resources details + details { border-top: 1px solid var(--line); }
-.about-resources summary { list-style: none; display: flex; align-items: center; cursor: pointer; gap: 15px; min-height: 80px; padding: 16px var(--inset); font-size: 14px; font-weight: 600; }
-.about-resources summary:hover { background: var(--layer); }
-.about-resources summary::after { content: ''; width: 7px; height: 7px; border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg); margin-left: auto; }
-.about-resources details[open] summary::after { transform: rotate(135deg); }
-.about-resources summary > svg { color: var(--blue); background: var(--layer); }
-.about-resources details + details summary > svg { color: var(--gold); }
-.about-resources small { display: block; font-size: 13px; font-weight: 500; color: var(--muted); margin-top: 3px; }
-.about-resources ul { margin: 0; padding: 0 24px 18px 44px; line-height: 2; color: var(--text); }
 @container settings (max-width: 480px) {
   #teamView .about-product-meta { align-items: start; }
   #teamView .about-update-body .button { padding-inline: 8px; }
@@ -1389,7 +1472,6 @@ body .glyph-code, body .glyph-md { color: var(--blue); }
 .path-control nav button:hover { color: var(--primary); background: var(--layer); }
 .path-control nav svg { width: 12px; height: 12px; color: var(--faint); flex: none; }
 #ftpWorkspace .ftp-path-field-local nav { margin-right: 30px; }
-#sshDirectoryPanel .path-control { overflow: hidden; }
 #terminalFinder .app-search { height: 30px; width: min(34vw,230px); }
 
 

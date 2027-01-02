@@ -251,15 +251,15 @@ async function checkTerminalFonts() {
     requestedFonts = true;
     throw new DOMException('Denied', 'NotAllowedError');
   };
-  state.activeProject = normalizeProject({ id: 'font-test', name: 'Example', serverType: 'ubuntu' });
+  state.activeProject = normalizeProject({ id: 'font-test', name: 'Example', serverType: 'ubuntu', ssh: { host: 'example.test' } });
   showView('project');
   setProjectTab('ssh');
   const fontButton = document.getElementById('terminalFontButton');
   const menu = document.getElementById('terminalFontMenu');
   check(fontButton.hidden, 'Appearance stays hidden until the terminal is connected');
   const session = getTerminalSession(state.activeProject.id, true);
-  session.connected = true;
-  renderTerminalTabs();
+  state.activeTerminalSessionId = 'font-session';
+  updateTerminalStatus('Connected', true);
   fontButton.click();
   await frame();
   check(!fontButton.textContent.trim() && fontButton.querySelector('use').getAttribute('href') === '#icon-palette',

@@ -23,6 +23,8 @@ if (process.type === 'renderer') {
     resizeTerminal: () => {},
     getTerminalHomeDirectory: async () => ({}),
     getProjectLocalSettings: async () => ({}),
+    ftpConnect: async ({ sessionId, protocol }) => ({ sessionId, protocol, path: '/' }),
+    ftpList: async ({ path }) => ({ path, items: [] }),
     localList: async () => ({ path: '/home/ops', items: [] }),
     connections: () => ({ terminals: terminals.map(t => t.id), monitors })
   });
@@ -94,8 +96,12 @@ async function exerciseMonitoring() {
   click('#projectGrid [data-host-id="files"] [data-host-action="options"]');
   menu('Open host');
   await waitFor(() => state.activeProject?.id === 'files', 'file-only host');
+  await waitFor(() => find('#connectFtpOption')?.offsetWidth, 'file connection picker');
+  const shellHidden = find('#connectTerminalButton').hidden;
+  click('#connectFtpOption');
+  await waitFor(() => state.ftpConnected, 'FTP connection');
   return {
     favorites, selectedBeforeConnect, status, openedServer, groupAfterConnect, stillFavorite,
-    resumedTab, fileTab: state.activeProjectTab, ...window.deployerx.connections()
+    resumedTab, shellHidden, fileTab: state.activeProjectTab, ...window.deployerx.connections()
   };
 }

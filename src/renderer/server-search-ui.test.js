@@ -36,7 +36,7 @@ test('moves host creation to the plus menu and host file actions to Backup', asy
 test('places host navigation before global search and profile in the title bar', async () => {
   const html = await fs.readFile(path.join(__dirname, 'index.html'), 'utf8');
   assert.match(html, /class="window-titlebar"\s*>\s*<div class="workspace-toolbar"[\s\S]*?id="workspaceSearchToggle"[\s\S]*?id="topNotificationsButton"[\s\S]*?id="themeToggle"[\s\S]*?id="topProfileButton"/);
-  assert.match(html, /class="workspace-toolbar"[\s\S]*?id="serversButton"[\s\S]*?id="connectedServerTabs"[^>]*aria-label="Connected hosts"/);
+  assert.match(html, /class="workspace-toolbar"[\s\S]*?id="serversButton"[\s\S]*?id="connectedServerTabs"[^>]*aria-label="Open hosts"/);
   assert.match(html, /id="serversView"[^>]*>\s*<div id="projectGrid"/);
 });
 

@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { runInNewContext } = require('node:vm');
 
 const rendererDirectory = path.join(__dirname, '..', 'renderer');
 
@@ -38,7 +39,31 @@ test('keeps SSH shells isolated by tab and starts every terminal at the authenti
   assert.equal(source.includes('await window.deployerx.stopTerminal(session.sessionId)'), true, 'closing a tab stops only its own shell');
   assert.equal(source.includes('if (!isVisibleTerminalSession(terminalSession)) return;'), true, 'background connections cannot steal focus');
   assert.equal(source.includes("document.body.classList.toggle('project-view-active', isProject)"), true, 'project view locks document scrolling');
-  assert.match(source, /els\.connectTerminalButton\.addEventListener\('click', \(\) => \{\s+connectTerminal\(state\.activeProject, getTerminalSession\(\), \{ confirmSingle: true \}\)/, 'center Connect prompts for the active terminal account without passing the click event as the project');
+});
+
+test('SSH Connect requests account confirmation when reconnecting or opening the first tab', async () => {
+  const source = await fs.readFile(path.join(rendererDirectory, 'renderer.js'), 'utf8');
+  const listener = source.match(/els\.connectTerminalButton\.addEventListener\([\s\S]*?^\}\);/m);
+  assert.ok(listener, 'Connect button listener is registered');
+
+  const project = { id: 'api' };
+  const session = { tabId: 'shell-1' };
+  let selected = session;
+  const handlers = {};
+  const calls = [];
+  runInNewContext(listener[0], {
+    els: { connectTerminalButton: { addEventListener(type, handler) { handlers[type] = handler; } } },
+    state: { activeProject: project },
+    getTerminalSession: () => selected,
+    connectTerminal: async (host, tab, options) => calls.push(['reconnect', host, tab, options.confirmSingle]),
+    openNewTerminalTab: async (source, options) => calls.push(['new', source, options.confirmSingle])
+  });
+
+  await handlers.click({ type: 'click' });
+  assert.deepEqual(calls, [['reconnect', project, session, true]]);
+  selected = null;
+  await handlers.click({ type: 'click' });
+  assert.deepEqual(calls.slice(1), [['new', null, true]]);
 });
 
 test('restores terminal rendering and keyboard focus after navigation', async () => {

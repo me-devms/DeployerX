@@ -49,12 +49,13 @@ const transferLabels = {
   canceled: { label: 'Canceled', empty: 'No canceled transfers' }
 };
 
-function fileDate(value) {
+const fileTimeFormat = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hour12: false });
+const fileDayFormat = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+
+function fileDate(value, today = new Date().toDateString()) {
   const date = new Date(value);
   if (!value || !Number.isFinite(date.getTime())) return '—';
-  return date.toDateString() === new Date().toDateString()
-    ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-    : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return (date.toDateString() === today ? fileTimeFormat : fileDayFormat).format(date);
 }
 
 function sortedFileEntries(entries, filter, pane) {
@@ -95,6 +96,8 @@ function initializeFileWorkspace() {
       if (event.key === 'Enter') queueMicrotask(() => input.blur());
     });
   }
+  on('connectSftpOption', () => openTerminalFiles(getTerminalSession(), 'SFTP'));
+  on('connectFtpOption', () => openTerminalFiles(getTerminalSession(), 'FTP'));
   on('terminalFilesButton', (event) => {
     const terminal = getTerminalSession();
     if (!state.activeProject || !activeWorkspaceCanUseServer('server.files.read', state.activeProject.id)) return;
@@ -287,6 +290,7 @@ async function closeFileTab(session) {
       : getConnectedTerminalSession(projectId) || getTerminalTabs(projectId)?.find(tab => tab.sessionId || tab.mcpSessionId);
     const remaining = getFtpSessions(projectId).find(file => file.protocol);
     if (state.currentView === 'project' && !shell && !remaining) {
+      state.openServerIds.delete(projectId);
       renderTerminalTabs();
       showView('servers');
     } else if (state.currentView === 'project' && selected && state.activeProjectTab === 'ftp') {

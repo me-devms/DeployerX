@@ -26,7 +26,7 @@
   <img src="docs/images/hosts-light.png" alt="DeployerX Hosts view with favorites, groups and two connected servers in the tab bar" width="100%">
 </picture>
 
-*The screenshots show the current source build with sample hosts. The [latest published release](https://github.com/me-devms/DeployerX/releases/latest) may have a different interface.*
+*The screenshots use sample hosts. The interface may differ between the source build and the [latest published release](https://github.com/me-devms/DeployerX/releases/latest).*
 
 ## Download
 
@@ -44,19 +44,20 @@ Windows and macOS may display a warning for unsigned packages. Check that your d
 
 1. Choose **Continue locally** to try DeployerX without creating an account. Choose **Set up local workspaces** if you need separate users and permissions.
 2. Open **Hosts**, select **+**, then **New host**. Give the host a name and choose its system and connection method.
-3. Enter the address, port, and credentials. Save the host and select **Connect**. If you saved multiple SSH users, choose the account for this session.
-4. Open another host with **+** or return to **Hosts** and choose **Resume**. Press `/` in the host library to search.
+3. Enter the address, port, and credentials. Save the host and select **Connect**.
+4. For a shell or file transfer, choose **SSH Terminal**, **SFTP**, or **FTP** from the available options. You can transfer files without opening a terminal. If prompted, choose the account for this session.
+5. Open another host with **+** or return to **Hosts** and choose **Resume** for a live session. Press `/` in the host library to search.
 
 ## Inside the workspace
 
 | Area | What you can do |
 | --- | --- |
-| **Hosts** | Pin favorites, organize hosts into groups, and switch between connected servers in the tab bar. |
+| **Hosts** | Pin favorites, organize hosts into groups, and switch between tabs. A host can stay open while disconnected. |
 | **SSH** | Open multiple terminals per host, split the view, run saved commands, and customize fonts and colors. |
 | **Files** | Browse files beside a terminal, edit remote text, or open the SFTP workspace for transfers and transfer history. |
 | **Remote desktop** | Connect through RDP or VNC, switch displays, and send keyboard shortcuts to the remote computer. |
 | **Live metrics** | Check CPU, memory, disk, network, and uptime on supported hosts. |
-| **Notifications** | Review invitations, connection events, transfers, backups, and pending app updates. |
+| **Notifications** | Review invitations, failed connection attempts, MCP connections, transfers, backups, and pending app updates. |
 
 ![Two connected server tabs with an SSH terminal and the remote Files panel open](docs/images/terminal.png)
 
@@ -78,6 +79,8 @@ You can keep hosts on one computer, share selected hosts with teammates, or conf
 | Use cloud workspaces | Review [Google sign-in and workspace access](GOOGLE_WORKSPACE_ACCESS.md) before configuring Firebase or granting access. |
 
 **AI client integration.** Open **Settings → Integrations** to connect a supported client to the local Model Context Protocol (MCP) server. The server listens on `127.0.0.1` by default. Its token is scoped to one workspace. Switching workspaces does not move that token. Only connect trusted clients and review the hosts they can access.
+
+With **Host connections** notifications enabled, DeployerX groups new MCP connections for commands, file transfers, and metrics into one alert per host. After a minute without a new connection, the next one marks the alert unread again. Successful manual connections appear in recent activity without triggering an alert.
 
 ## Run from source
 
