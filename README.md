@@ -114,11 +114,13 @@ The [multi-platform workflow](.github/workflows/build-all.yml) builds Windows, m
 
 ### Website deployment
 
-Before tagging a release, update the package version, website download links, and bundled release notes. Keep the notes in `docs/releases/vX.Y.Z.md` in sync with the website fallback.
+For custom release notes, add `docs/releases/vX.Y.Z.md` before publishing. Otherwise GitHub generates the notes. The website build reads the latest stable GitHub release, including its version, publication date, full notes, and download URLs. It uses the first three bullet points as highlights and embeds the release data in the page for visitors who cannot reach the GitHub API. No website files need a version bump.
 
 After GitHub publishes the desktop packages, the build calls [Validate and deploy website](.github/workflows/deploy-website.yml). Publishing a stable release directly on GitHub also triggers deployment. Only the latest stable release goes to [deployer-x.everythingx.in](https://deployer-x.everythingx.in/). Website changes pushed to `master` run validation only.
 
-The workflow uses the repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The token needs **Cloudflare Pages → Edit** on the EverythingX account. To retry a deployment without rebuilding the desktop packages, run **Validate and deploy website** from **Actions** on the branch or tag matching the latest release.
+The build checks that GitHub has uploaded Windows Setup, both Mac DMGs, and the Linux AppImage before replacing the live site. To refresh the site after editing notes or adding missing downloads, run **Validate and deploy website** from **Actions** on `master`. It uses the latest published version even if `package.json` has changed.
+
+The workflow uses the repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The token needs **Cloudflare Pages → Edit** on the EverythingX account.
 
 ## Contributing and attribution
 

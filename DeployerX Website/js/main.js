@@ -19,22 +19,8 @@
   let currentReleaseVerified = false;
   let releaseNotesTrigger = null;
 
-  const releaseAssets = {
-    windows: { suffix: 'Setup-x64.exe', label: 'Setup · x64' },
-    arm64: { suffix: 'arm64.dmg', label: 'DMG · Apple silicon' },
-    x64: { suffix: 'x64.dmg', label: 'DMG · Intel' },
-    linux: { suffix: 'x86_64.AppImage', label: 'AppImage · x64' }
-  };
-
-  const releaseFallback = {
-    tag: 'v0.2.16',
-    releaseDate: '2027-01-02',
-    page: 'https://github.com/me-devms/DeployerX/releases/tag/v0.2.16',
-    body: "## What's new in v0.2.16\n\n- Open a host and choose **SSH Terminal**, **SFTP**, or **FTP**. You can transfer files without starting a shell. The available options depend on your host settings and permissions.\n- Keep the host tab open after a connection drops. Reconnect from the same tab or close an idle host without a disconnect prompt.\n- Check the host group and login address in the terminal footer. The Files panel now reuses directory rows when you search, sort, or upload files.\n- Review MCP commands in a read-only tab that stays open between runs. An idle tab no longer counts as a live connection.\n- See one **MCP connected** alert per host for new command, file, and metrics connections. After a minute without a new connection, the next one marks the alert unread again. Successful manual connections stay in recent activity, and failed attempts still trigger alerts.\n\n## Upgrading\n\nFinish active commands and transfers before installing. If you installed DeployerX with Windows Setup, choose **Update Now** beside Search or in Notifications, then **Install Now**. For Windows Portable, macOS, and Linux, choose the matching package on [GitHub Releases](https://github.com/me-devms/DeployerX/releases/tag/v0.2.16).",
-    assets: Object.fromEntries(Object.entries(releaseAssets).map(([key, { suffix }]) => [
-      key, { url: `https://github.com/me-devms/DeployerX/releases/download/v0.2.16/DeployerX-0.2.16-${suffix}` }
-    ]))
-  };
+  const { platforms: releaseAssets, fromGitHub, escapeHtml, highlights } = DeployerXRelease;
+  const releaseFallback = JSON.parse(document.getElementById('release-data').textContent);
 
   async function macArchitecture() {
     const hints = navigator.userAgentData;
@@ -66,16 +52,13 @@
     });
     const releaseLink = document.querySelector('[data-release-notes-link]');
     if (releaseLink) releaseLink.href = release.page;
-    const entry = document.querySelector('.release-entry');
-    if (release.tag !== releaseFallback.tag) {
-      entry.querySelector('header strong').textContent = release.tag;
-      const date = entry.querySelector('time');
-      date.dateTime = release.releaseDate;
-      date.textContent = formatReleaseDate(release.releaseDate);
-      const content = entry.querySelector('.release-content');
-      content.className = 'release-notes-content';
-      content.innerHTML = renderReleaseMarkdown(release.body);
+    const date = document.querySelector('[data-release-date]');
+    date.dateTime = release.releaseDate;
+    date.textContent = formatReleaseDate(release.releaseDate);
+    if (release.body !== releaseFallback?.body) {
+      document.querySelector('[data-release-highlights]').innerHTML = highlights(release.body);
     }
+
     const links = [...downloadDialog.querySelectorAll('[data-release-asset]')];
     let available = 0;
     for (const link of links) {
@@ -105,45 +88,22 @@
         signal: AbortSignal.timeout(5000)
       });
       if (!response.ok) throw new Error('Latest release request failed.');
-      const data = await response.json();
-      const tag = data.tag_name;
-      if (!/^v\d+\.\d+\.\d+$/.test(tag) || tag.localeCompare(releaseFallback.tag, 'en', { numeric: true }) < 0) {
-        throw new Error('Missing or stale release.');
+      const release = fromGitHub(await response.json());
+      if (releaseFallback && release.tag.localeCompare(releaseFallback.tag, 'en', { numeric: true }) < 0) {
+        throw new Error('Stale GitHub release.');
       }
-      const version = tag.slice(1);
-      const assets = Object.fromEntries(Object.entries(releaseAssets).map(([key, { suffix }]) => {
-        const asset = data.assets.find(item => item.name === 'DeployerX-' + version + '-' + suffix);
-        return [key, asset && { url: asset.browser_download_url, size: asset.size }];
-      }));
-      if (!Object.values(assets).some(Boolean)) throw new Error('Missing release assets.');
-      const release = {
-        tag, assets,
-        releaseDate: data.published_at || data.created_at,
-        page: data.html_url,
-        body: data.body?.trim() || (tag === releaseFallback.tag ? releaseFallback.body : '')
-      };
       renderLatestRelease(release, true, await macChip);
       return release;
     } catch {
-      renderLatestRelease(releaseFallback, false, await macChip);
       return releaseFallback;
     }
   }
 
-  // Make the correct installer available even while GitHub is responding.
+  // The generated page is usable immediately, even when GitHub rate-limits the browser.
   const latestReleasePromise = macChip.then(chip => {
-    renderLatestRelease(releaseFallback, false, chip);
+    if (releaseFallback) renderLatestRelease(releaseFallback, false, chip);
     return fetchLatestRelease();
   });
-
-  function escapeHtml(value) {
-    return String(value ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
 
   function renderReleaseMarkdown(markdown = '') {
     const lines = String(markdown || '').replace(/\r/g, '').split('\n');
@@ -180,6 +140,11 @@
     const status = releaseNotesDialog.querySelector('[data-release-notes-status]');
     if (releaseNotesContent) releaseNotesContent.innerHTML = '<p class="release-notes-loading">Loading the latest release notes...</p>';
     const release = await latestReleasePromise;
+    if (!release) {
+      releaseNotesContent.textContent = 'Open the release on GitHub to read the latest notes.';
+      status.textContent = 'GitHub is unavailable.';
+      return;
+    }
     if (version) version.textContent = release.tag || 'Latest';
     if (title) title.textContent = 'DeployerX ' + release.tag;
     if (meta) meta.textContent = release.releaseDate ? formatReleaseDate(release.releaseDate) : 'Latest published release';

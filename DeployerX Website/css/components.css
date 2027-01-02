@@ -185,7 +185,7 @@
 .change-label.added { color: var(--teal-bright); }
 .change-label.improved { color: var(--blue); }
 .change-label.fixed { color: var(--purple); }
-.release-content ul { display: grid; gap: 12px; margin: 0; padding-left: 18px; color: var(--text-muted); font-size: 13px; }
+.release-content p { margin: 0; color: var(--text-muted); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
 .release-entry footer { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
 .release-entry footer a { display: inline-flex; align-items: center; gap: 8px; color: var(--teal-bright); font-size: 13px; font-weight: 700; }
 .release-entry footer a:last-child { color: var(--text-muted); font-weight: 600; }

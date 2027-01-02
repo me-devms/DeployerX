@@ -58,25 +58,33 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Check the latest stable release
+      - name: Generate website from the latest stable release
         id: release
+        working-directory: DeployerX Website
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
         run: |
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          tag=${RELEASE_TAG:-v$(node -p "require('./package.json').version")}
-          if [[ "$tag" != "$latest" ]]; then
-            echo "Skipping deployment because $tag is not the latest stable release ($latest)."
-            exit 0
-          fi
-          echo "current=true" >> "$GITHUB_OUTPUT"
-      - name: Stage public website files
-        if: steps.release.outputs.current == 'true'
-        working-directory: DeployerX Website
-        run: |
-          mkdir ../public
-          cp -R index.html _headers css js assets ../public/
+          # Allow time for GitHub to expose a newly published release and its uploaded assets.
+          for delay in 0 5 15 30; do
+            sleep "$delay"
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json" || continue
+            latest=$(jq -er .tag_name "$RUNNER_TEMP/release.json")
+            if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "$latest" ]]; then
+              if [[ "$delay" == 30 ]]; then
+                echo "Skipping $RELEASE_TAG because GitHub lists $latest as the latest stable release."
+                exit 0
+              fi
+              continue
+            fi
+            if node build-release.js "$RUNNER_TEMP/release.json" ../public; then
+              echo "Generated the website for $latest"
+              echo "current=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::error::Could not build the website from a complete GitHub release."
+          exit 1
       - name: Install Wrangler
         if: steps.release.outputs.current == 'true'
         run: npm install --prefix "$RUNNER_TEMP/pages" --no-audit --no-fund wrangler@4.177.0
