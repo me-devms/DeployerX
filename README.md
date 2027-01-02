@@ -112,6 +112,14 @@ The [multi-platform workflow](.github/workflows/build-all.yml) builds Windows, m
 - **Build only** — Run `build-all.bat 1.2.3` to build and download packages for the specified version.
 - **Publish** — Add `--release` or push a stable version tag such as `v1.2.3`. The workflow checks the Windows installer, blockmap, and update manifest before publication. An ordinary branch push leaves the published desktop release unchanged.
 
+### Website deployment
+
+Before tagging a release, update the package version, website download links, and bundled release notes. Keep the notes in `docs/releases/vX.Y.Z.md` in sync with the website fallback.
+
+After GitHub publishes the desktop packages, the build calls [Validate and deploy website](.github/workflows/deploy-website.yml). Publishing a stable release directly on GitHub also triggers deployment. Only the latest stable release goes to [deployer-x.everythingx.in](https://deployer-x.everythingx.in/). Website changes pushed to `master` run validation only.
+
+The workflow uses the repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The token needs **Cloudflare Pages → Edit** on the EverythingX account. To retry a deployment without rebuilding the desktop packages, run **Validate and deploy website** from **Actions** on the branch or tag matching the latest release.
+
 ## Contributing and attribution
 
 For a bug report, include your operating system, app version, and steps to reproduce it in [GitHub Issues](https://github.com/me-devms/DeployerX/issues). Redact credentials, host addresses, and private terminal output. For UI contributions, see the [settings and shared prompt guide](SETTINGS_UI_GUIDE.md).
